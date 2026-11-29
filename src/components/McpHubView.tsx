@@ -368,7 +368,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     </div>
                     <div>
                       <label className="block text-xs font-medium ui-text-secondary mb-1.5">
-                        OAuth Scopes (Optional)
+                        OAuth Scopes
                       </label>
                       <input
                         type="text"
@@ -377,6 +377,9 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                         placeholder="e.g. files.read projects.read"
                         className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
                       />
+                      <p className="text-[11px] ui-text-muted mt-1">
+                        Enter only the scopes this MCP server requires. Leave blank only when the Authorization Server documents a default scope set.
+                      </p>
                     </div>
                     <div>
                       <label className="block text-xs font-medium ui-text-secondary mb-1.5">
