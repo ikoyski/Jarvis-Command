@@ -22,7 +22,8 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - **Workspace & Host MCP**: Safe workspace file inspection and host/process telemetry.
   - **Spatial & Weather MCP**: Geocoding, coordinates, and live weather forecasts (Open-Meteo).
   - **Web & YouTube MCP**: Searches playable YouTube videos and inspects public webpage embeddability.
-  - **Remote MCP Support**: Connect external MCP servers over **Streamable HTTP** (with automatic fallback), **Stateless HTTP (POST JSON-RPC)**, **SSE**, or **Stdio Config** export for Claude Code. Supports **Client ID**, **Client Secret**, **Bearer Token**, **Cloudflare Access** (`CF-Access-Client-Id` / `CF-Access-Client-Secret`), and **Custom Headers JSON** stored strictly in server memory.
+  - **Remote MCP Support**: Connect external MCP servers over **Streamable HTTP**, **Stateless HTTP (POST JSON-RPC)**, **SSE**, or **Stdio Config** export for Claude Code. Manual connectors support bearer tokens and custom headers.
+  - **OAuth-protected Remote MCP**: Connect to independently configured MCP servers using Authorization Code + PKCE, Authorization Server discovery, Dynamic Client Registration when available, and per-connection token refresh. OAuth is optional; Jarvis itself does not require a central account or a specific service provider.
 - **Dynamic WebUI Stage (`present_webui`)**
   - Renders `home_dashboard`, `tactical_map`, `analytics_dashboard`, `code_workspace`, `briefing_page`, and `web_embed` (YouTube player + webpage iframe viewer with external launch fallback).
 
@@ -79,6 +80,9 @@ Edit `.env` and provide at least `GEMINI_API_KEY` (required for Gemini voice syn
 ```env
 GEMINI_API_KEY="your-gemini-api-key"
 
+# Required in production: SHA-256 hash of your Jarvis application password.
+JARVIS_APP_PASSWORD_HASH="your-64-character-sha256-hash"
+
 # Optional: Use OpenRouter (great if you run Claude models via OpenRouter)
 OPENROUTER_API_KEY=""
 OPENROUTER_MODEL="anthropic/claude-sonnet-4"
@@ -113,18 +117,97 @@ Open `http://localhost:3000` in your browser and allow microphone access if usin
 
 ---
 
+
+## Jarvis Application Password
+
+Production deployments require a single shared application password before anyone can use the Jarvis interface or API. This is separate from OAuth: the application password protects Jarvis itself, while each remote MCP connection can independently use OAuth, a bearer token, or custom headers.
+
+Set `JARVIS_APP_PASSWORD_HASH` in your private `.env` file. Do not put the actual password or its hash in Git, `.env.example`, screenshots, or public documentation. The repository template intentionally leaves this value blank.
+
+### Generate the SHA-256 hash locally
+
+**Windows PowerShell** (built into Windows; no extra software required):
+
+```powershell
+$password = Read-Host "Enter Jarvis password" -AsSecureString
+$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)
+try {
+    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
+        $hash = $sha.ComputeHash($bytes)
+        [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+    Remove-Variable plain, password -ErrorAction SilentlyContinue
+}
+```
+
+**Linux**:
+
+```bash
+read -s -p "Enter Jarvis password: " PASSWORD
+echo
+printf '%s' "$PASSWORD" | sha256sum
+unset PASSWORD
+```
+
+You can also use the [RandomKeygen SHA-256 Generator](https://randomkeygen.com/sha256-generator), but generating the hash locally is preferable because it avoids submitting your password to a third-party website.
+
+Copy the resulting 64-character hexadecimal hash (not the original password) into your private `.env`:
+
+```env
+JARVIS_APP_PASSWORD_HASH=put_your_generated_sha256_hash_here
+```
+
+Restart/recreate Jarvis after changing the value. The login page is served at `/login`; successful sign-in creates a server-side authenticated browser session using the existing signed, HttpOnly session cookie. Sessions expire after 12 hours. Use **Sign out** in the Jarvis header to end the current session. Failed login attempts are rate-limited.
+
+**Security note:** SHA-256 is a general-purpose hash, not a password-hashing algorithm. It is faster to brute-force than Argon2id or bcrypt. Use a unique passphrase of at least 16 characters and keep the hash private. This simple shared-password gate does not provide individual accounts or per-user audit history. HTTPS is strongly recommended: with plain HTTP, the password and session cookie are not encrypted in transit. If using HTTP on a private LAN, restrict access to trusted devices and never expose the port directly to the Internet.
+
+## OAuth for Remote MCP Servers
+
+OAuth is configured per MCP connection in the **MCP Hub**. Jarvis is a standalone application: it does not ship with a default authorization issuer, MCP endpoint, scope set, or dependency on a particular service provider. The Jarvis application password described below is separate from OAuth credentials used to connect individual MCP servers.
+
+When adding a remote MCP server, choose **OAuth 2.1 Authorization Code + PKCE**. Enter the MCP URL and, where needed, the Authorization Server issuer and requested scopes. If the issuer is omitted, Jarvis discovers it through the MCP server's protected-resource metadata. Jarvis selects scopes from the MCP server's 401 challenge first, then from its protected-resource metadata; use the scope field only when the server does not publish scope guidance. For client registration, Jarvis uses a pre-registered Client ID when supplied, then Client ID Metadata Documents (CIMD) when the Authorization Server advertises support and Jarvis has an HTTPS public URL, then Dynamic Client Registration (DCR) as a backward-compatibility fallback. DCR is not used as the preferred path when CIMD is available.
+
+Jarvis uses Authorization Code with PKCE (S256), keeps access and refresh tokens on the server, and isolates OAuth tokens and MCP connections by browser session. It accepts opaque or JWT access tokens and does not assume that different MCP servers share the same user identity. Refresh tokens are used when the provider issues them; otherwise the user must reconnect after the access token expires.
+
+### Deployment and callback configuration
+
+Set JARVIS_PUBLIC_URL to the exact origin users open in their browsers. Jarvis derives the callback as <JARVIS_PUBLIC_URL>/auth/callback. For a Docker host on a LAN, for example:
+
+```env
+JARVIS_PUBLIC_URL=http://192.168.1.100:87
+JARVIS_SESSION_SECRET=<at-least-32-random-characters>
+JARVIS_DATA_DIR=/data
+```
+
+The Authorization Server must allow-list that exact callback URI for DCR or include it in the hosted CIMD document. This is an Authorization Server/operator trust setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet. The application password protects the interface and API. Restrict the port to trusted devices on your LAN, and prefer HTTPS. The shared password is not an individual identity system.
+
+For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only. CIMD identifiers are derived from the HTTPS deployment URL and require no per-server registration. Browser sessions, MCP connection definitions, and access/refresh tokens are memory-only; after a Jarvis restart, users must add their MCP connections and authorize them again. Existing DCR client IDs are reused when the issuer, callback, and scope match.
+
+## MCP Protocol Version Compatibility
+
+The remote MCP transport currently uses `@modelcontextprotocol/sdk` v1.x, which implements the legacy MCP wire protocol through `2025-11-25`. Stateless HTTP requests therefore use `MCP-Protocol-Version: 2025-11-25`. The 2026-07-28 authorization discovery and initial PKCE flow are supported independently, but the modern 2026 MCP wire protocol requires the separate TypeScript SDK v2 packages and a broader transport migration; that migration is not included in this OAuth integration. Automatic scope step-up after a later HTTP 403 `insufficient_scope` challenge is also not included; users must reconnect with the expanded scope set when an MCP server requires additional permissions.
+
 ## Connecting Remote & Stateless MCP Servers
 
 In the **MCP Hub** tab (`+ Add MCP Server`):
 
-1. Enter a **Server Name** (e.g., `homelab-mcp`).
+1. Enter a **Server Name** (e.g., `project-tools`).
 2. Select **Transport Type**:
    - **Streamable HTTP (Auto-Fallback)** — tries MCP Streamable HTTP and automatically falls back to Stateless HTTP POST JSON-RPC, then SSE on non-auth failures.
    - **Stateless HTTP (POST JSON-RPC)** — sends direct JSON-RPC `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` POST requests (supports both `application/json` and `text/event-stream` SSE-framed responses).
    - **SSE Endpoint** — connects using `SSEClientTransport`.
    - **Stdio Entry** — exports a local command/args entry into the Claude Code `.mcp.json` configuration.
-3. Provide the **Public HTTPS MCP URL** (e.g., `https://homelab-mcp.ikoyski.top/mcp`).
-4. Optional credentials (stored in server memory only, never returned to the browser):
+3. Provide the **MCP Server URL** (HTTPS; loopback, private-network, and cloud metadata targets are blocked by the server-side URL safety policy).
+4. Select **Authentication**. Choose OAuth 2.1 + PKCE to discover/register a public client and authorize with the server, or choose Bearer Token / Custom Headers for non-OAuth endpoints.
+5. For OAuth, the issuer may be discovered from protected-resource metadata. Enter the scopes required by the MCP server, unless the Authorization Server documents a suitable default. Supply an existing public Client ID only when DCR is unavailable. The Authorization Server must allow-list the exact Jarvis callback URL.
+6. For manual authentication, optional credentials are stored in server memory only and never returned to the browser:
    - **Client ID** & **Client Secret**
    - **Auth Header Mode**: `Auto` (sends `X-Client-Id` + `CF-Access-Client-Id` and sets `clientInfo.name`), `Cloudflare Access Only`, or `Custom Headers JSON`
    - **Bearer Token**
@@ -151,11 +234,16 @@ docker compose up -d --build
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
+| `GET` | `/api/auth/status` | Returns whether application-password protection is enabled and whether this browser session is authenticated. |
+| `POST` | `/api/auth/login` | Verifies the configured application password and starts an authenticated session. |
+| `POST` | `/api/auth/logout` | Ends the current browser session. |
 | `GET` | `/api/status?mode=auto` | Returns engine readiness, connected MCP servers, recent tool logs, Home Assistant snapshot, and `.mcp.json` config. |
 | `POST` | `/api/assistant/chat` | Executes a turn through the selected engine, runs MCP tool calls + `present_webui`, and returns `{ text, engineUsed, toolCalls, webUi }`. |
 | `POST` | `/api/tts` | Synthesizes persona speech audio (`base64Wav`, `mimeType`) via Gemini TTS (`v1beta`). |
 | `POST` | `/api/transcribe` | Transcribes recorded `base64Audio` clips via `gemini-3.5-transcribe` with fallbacks. |
 | `GET` | `/api/mcp/servers` | Lists connected MCP server summaries (secrets redacted), recent logs, and `.mcp.json`. |
-| `POST` | `/api/mcp/servers` | Connects a remote MCP server (`streamable-http`, `stateless-http`, `sse`) or adds a `stdio-config` entry. |
+| `POST` | `/api/mcp/servers` | Connects a remote MCP server with a bearer token/custom headers or adds a `stdio-config` entry. |
+| `POST` | `/api/mcp/oauth/start` | Discovers/registers a public OAuth client and starts the PKCE flow for one remote MCP connection. |
+| `GET` | `/api/mcp/oauth/status` | Lists OAuth connection state for the current browser session without exposing tokens. |
 | `DELETE` | `/api/mcp/servers/:id` | Disconnects and removes a user-added MCP server. |
 | `POST` | `/api/mcp/call` | Directly executes an MCP tool from the UI Direct Tool Runner. |

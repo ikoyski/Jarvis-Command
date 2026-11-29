@@ -18,6 +18,10 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
   const [bearerToken, setBearerToken] = useState('');
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
+  const [authMode, setAuthMode] = useState<'headers' | 'oauth'>('headers');
+  const [oauthIssuer, setOauthIssuer] = useState('');
+  const [oauthScope, setOauthScope] = useState('');
+  const [oauthClientId, setOauthClientId] = useState('');
   const [headerMode, setHeaderMode] = useState<'auto' | 'cloudflare-access' | 'custom'>('auto');
   const [customHeadersText, setCustomHeadersText] = useState('');
   const [command, setCommand] = useState('npx');
@@ -38,6 +42,27 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
     setFormError(null);
     setSubmitting(true);
     try {
+      if (transport !== 'stdio-config' && authMode === 'oauth') {
+        const res = await fetch('/api/mcp/oauth/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            url,
+            transport,
+            issuer: oauthIssuer.trim() || undefined,
+            scope: oauthScope.trim() || undefined,
+            clientId: oauthClientId.trim() || undefined,
+          }),
+        });
+        const data = await res.json() as { error?: string; authorizationUrl?: string };
+        if (!res.ok || !data.authorizationUrl) {
+          throw new Error(data.error || 'Unable to start OAuth authorization.');
+        }
+        window.location.assign(data.authorizationUrl);
+        return;
+      }
+
       let parsedCustomHeaders: Record<string, string> | undefined;
       if (transport !== 'stdio-config' && customHeadersText.trim()) {
         let rawObj: unknown;
@@ -90,6 +115,9 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
       setBearerToken('');
       setClientId('');
       setClientSecret('');
+      setOauthIssuer('');
+      setOauthScope('');
+      setOauthClientId('');
       setCustomHeadersText('');
       await onRefresh();
     } catch (err) {
@@ -175,6 +203,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                   {srv.url && (
                     <div className="text-xs font-mono ui-text-muted mt-1 truncate">{srv.url}</div>
                   )}
+                  {srv.error && <p className="text-xs text-red-400 mt-2">{srv.error}</p>}
                   {srv.command && (
                     <div className="text-xs font-mono ui-text-muted mt-1">
                       {srv.command} {(srv.args || []).join(' ')}
@@ -263,6 +292,22 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               </select>
             </div>
 
+            {transport !== 'stdio-config' && (
+              <div>
+                <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                  Authentication
+                </label>
+                <select
+                  value={authMode}
+                  onChange={(e) => setAuthMode(e.target.value as 'headers' | 'oauth')}
+                  className="w-full px-3 py-2 text-sm rounded-lg border ui-control focus:outline-none"
+                >
+                  <option value="headers">Bearer Token / Custom Headers</option>
+                  <option value="oauth">OAuth 2.1 Authorization Code + PKCE</option>
+                </select>
+              </div>
+            )}
+
             {transport === 'stdio-config' ? (
               <>
                 <div>
@@ -293,7 +338,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               <>
                 <div>
                   <label className="block text-xs font-medium ui-text-secondary mb-1.5">
-                    Public HTTPS MCP URL
+                    MCP Server URL
                   </label>
                   <input
                     type="url"
@@ -304,6 +349,56 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
                   />
                 </div>
+                {authMode === 'oauth' ? (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                        Authorization Server Issuer (Optional)
+                      </label>
+                      <input
+                        type="url"
+                        value={oauthIssuer}
+                        onChange={(e) => setOauthIssuer(e.target.value)}
+                        placeholder="https://identity.example.com"
+                        className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                      />
+                      <p className="text-[11px] ui-text-muted mt-1">
+                        Leave blank to discover the issuer from the MCP server's protected-resource metadata.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                        OAuth Scopes
+                      </label>
+                      <input
+                        type="text"
+                        value={oauthScope}
+                        onChange={(e) => setOauthScope(e.target.value)}
+                        placeholder="e.g. files.read projects.read"
+                        className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                      />
+                      <p className="text-[11px] ui-text-muted mt-1">
+                        Enter only the scopes this MCP server requires. Leave blank only when the Authorization Server documents a default scope set.
+                      </p>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                        Existing Public Client ID (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={oauthClientId}
+                        onChange={(e) => setOauthClientId(e.target.value)}
+                        placeholder="Leave blank to use Dynamic Client Registration"
+                        className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                      />
+                    </div>
+                    <p className="text-[11px] ui-text-muted">
+                      Jarvis uses PKCE and automatically registers a public client when the Authorization Server supports Dynamic Client Registration. The exact callback URL must be permitted by that server.
+                    </p>
+                  </div>
+                ) : (
+                  <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium ui-text-secondary mb-1.5">
@@ -372,6 +467,8 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     className="w-full px-3 py-2 text-xs font-mono rounded-lg border ui-control focus:outline-none"
                   />
                 </div>
+                  </>
+                )}
               </>
             )}
 

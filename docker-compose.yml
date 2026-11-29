@@ -4,10 +4,14 @@ services:
     container_name: jarvis-command
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "87:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - JARVIS_PUBLIC_URL=${JARVIS_PUBLIC_URL:-http://localhost:87}
+      - JARVIS_SESSION_SECRET=${JARVIS_SESSION_SECRET}
+      - JARVIS_APP_PASSWORD_HASH=${JARVIS_APP_PASSWORD_HASH:?Set JARVIS_APP_PASSWORD_HASH in your private .env file}
+      - JARVIS_DATA_DIR=/data
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-anthropic/claude-sonnet-4}
@@ -16,5 +20,10 @@ services:
       - CLAUDE_CODE_DOCKER_CONTAINER=${CLAUDE_CODE_DOCKER_CONTAINER:-}
       - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
-    # Optional: join your LAN/Docker bridge network or use host networking
-    # network_mode: host
+    volumes:
+      - jarvis_data:/data
+    # For LAN-only HTTP, restrict this port to the trusted local network.
+    # Prefer HTTPS via a trusted reverse proxy when exposing beyond the LAN.
+
+volumes:
+  jarvis_data:
