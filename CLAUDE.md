@@ -68,17 +68,17 @@ Always run `npm run lint` and `npm run build` after modifying TypeScript or serv
    - Legacy Stateless HTTP requests use protocol version `2025-11-25` and send the `MCP-Protocol-Version` header on every POST.
 4. **Gemini API Version Split (`v1` vs `v1beta`)**
    - Keep `synthesizePersonaSpeech` and `transcribeAudioClip` on `getGeminiBetaClient()` (`apiVersion: 'v1beta'`). Standard `v1` rejects `speechMetadata`/`speechConfig` (HTTP 400) and `gemini-3.5-transcribe` (HTTP 404).
-2. **Browser Audio Playback**
+5. **Browser Audio Playback**
    - Never wire `<audio>` through `AudioContext.createMediaElementSource()` unless `AudioContext.state === 'running'`. Unlock `AudioContext` synchronously inside user click/submit handlers before async `fetch` calls.
-3. **Security & Secret Handling**
+6. **Security & Secret Handling**
    - Never return `bearerToken`, `clientSecret`, or `customHeaders` from `mcpManager.toSummary()` or `/api/mcp/servers`. Keep all credentials in server memory or `process.env`.
    - Always validate remote MCP and `web_inspect_url` targets through `validateExternalUrl()` in `server/mcpManager.ts` (blocks loopback, private IPv4/IPv6 ranges, `.local`/`.internal`, and non-HTTP/HTTPS schemes).
    - Sanitize user-provided HTTP header names (`^[a-zA-Z0-9-]+$`) and strip `\r`/`\n` from header values.
    - Use `execFile` / `spawn(..., { shell: false })` with validated binary/container names when invoking CLI or Docker commands—never concatenate shell strings.
-4. **Remote Stateless MCP Support**
+7. **Remote Stateless MCP Support**
    - `stateless-http` sends JSON-RPC 2.0 `POST` requests without relying on a persistent `GET` SSE stream, and parses both `application/json` and `text/event-stream` (`data:` frame) responses.
    - `streamable-http` automatically falls back to `stateless-http` and then `sse` on non-auth connection errors (`401`/`403` still surface immediately).
-5. **WebUI Rendering (`present_webui`)**
+8. **WebUI Rendering (`present_webui`)**
    - Only `http:` / `https:` URLs (and validated 11-char YouTube IDs) may be emitted in `web_embed` payloads. For YouTube requests, call `web_search_youtube` first to retrieve a real `videoId` before calling `present_webui`.
 
 ---
