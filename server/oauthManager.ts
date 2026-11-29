@@ -108,8 +108,11 @@ export class JarvisOAuthManager {
     );
     this.issuer = issuerUrl.toString().replace(/\/$/, '');
 
-    const redirectRaw = process.env.JARVIS_OAUTH_REDIRECT_URI?.trim()
-      || 'http://localhost:3000/auth/callback';
+    const configuredRedirect = process.env.JARVIS_OAUTH_REDIRECT_URI?.trim();
+    if (process.env.NODE_ENV === 'production' && !configuredRedirect) {
+      throw new Error('JARVIS_OAUTH_REDIRECT_URI must be configured to the exact public Jarvis callback URL in production.');
+    }
+    const redirectRaw = configuredRedirect || 'http://localhost:3000/auth/callback';
     const redirect = requiredHttpsUrl(redirectRaw, 'JARVIS_OAUTH_REDIRECT_URI');
     if (!redirect.pathname || redirect.pathname === '/') {
       throw new Error('JARVIS_OAUTH_REDIRECT_URI must include a callback path.');
