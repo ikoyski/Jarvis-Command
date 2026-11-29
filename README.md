@@ -141,14 +141,16 @@ For HTTPS deployments, the session cookie is automatically marked Secure. For an
 
 In the **MCP Hub** tab (`+ Add MCP Server`):
 
-1. Enter a **Server Name** (e.g., `homelab-mcp`).
+1. Enter a **Server Name** (e.g., `project-tools`).
 2. Select **Transport Type**:
    - **Streamable HTTP (Auto-Fallback)** — tries MCP Streamable HTTP and automatically falls back to Stateless HTTP POST JSON-RPC, then SSE on non-auth failures.
    - **Stateless HTTP (POST JSON-RPC)** — sends direct JSON-RPC `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` POST requests (supports both `application/json` and `text/event-stream` SSE-framed responses).
    - **SSE Endpoint** — connects using `SSEClientTransport`.
    - **Stdio Entry** — exports a local command/args entry into the Claude Code `.mcp.json` configuration.
-3. Provide the **Public HTTPS MCP URL** (e.g., `https://homelab-mcp.ikoyski.top/mcp`).
-4. Optional credentials (stored in server memory only, never returned to the browser):
+3. Provide the **MCP Server URL** (normally HTTPS; use an HTTP LAN endpoint only when your deployment explicitly permits it).
+4. Select **Authentication**. Choose OAuth 2.1 + PKCE to discover/register a public client and authorize with the server, or choose Bearer Token / Custom Headers for non-OAuth endpoints.
+5. For OAuth, issuer and scopes are optional when the server publishes protected-resource metadata; supply an existing public Client ID only when DCR is unavailable. The Authorization Server must allow-list the exact Jarvis callback URL.
+6. For manual authentication, optional credentials are stored in server memory only and never returned to the browser:
    - **Client ID** & **Client Secret**
    - **Auth Header Mode**: `Auto` (sends `X-Client-Id` + `CF-Access-Client-Id` and sets `clientInfo.name`), `Cloudflare Access Only`, or `Custom Headers JSON`
    - **Bearer Token**
