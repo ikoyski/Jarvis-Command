@@ -4,7 +4,7 @@ description: Add, configure, debug, and test built-in or remote MCP servers in J
 
 # MCP Integration Skill
 
-Use this skill when connecting remote MCP endpoints (such as `https://homelab-mcp.ikoyski.top/mcp`), extending built-in MCP servers, or exporting `.mcp.json` configurations for Claude Code.
+Use this skill when connecting a remote MCP endpoint, extending built-in MCP servers, or exporting `.mcp.json` configurations for Claude Code.
 
 ## Key Files
 - `server/mcpManager.ts` — `McpHubManager` class, built-in `McpServer` registrations, `sendStatelessJsonRpc()`, `addRemoteMcpServer()`, `callTool()`, and `validateExternalUrl()`.
