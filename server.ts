@@ -341,7 +341,10 @@ async function startServer() {
     const providerError = typeof req.query.error_description === 'string'
       ? req.query.error_description
       : typeof req.query.error === 'string' ? req.query.error : '';
-    if (appPasswordEnabled && (!sessionId || !authenticatedSessions.has(sessionId))) {\n      return res.status(401).send('Sign in to Jarvis before completing an MCP authorization. Return to Jarvis and sign in.');\n    }\n    if (!sessionId || !oauthManager.hasSession(sessionId)) {
+    if (appPasswordEnabled && (!sessionId || !authenticatedSessions.has(sessionId))) {
+      return res.status(401).send('Sign in to Jarvis before completing an MCP authorization. Return to Jarvis and sign in.');
+    }
+    if (!sessionId || !oauthManager.hasSession(sessionId)) {
       return res.status(400).send('The Jarvis browser session is missing or expired. Return to Jarvis and start the connection again.');
     }
     try {
