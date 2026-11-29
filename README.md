@@ -166,7 +166,7 @@ JARVIS_APP_PASSWORD_HASH=put_your_generated_sha256_hash_here
 
 Restart/recreate Jarvis after changing the value. The login page is served at `/login`; successful sign-in creates a server-side authenticated browser session using the existing signed, HttpOnly session cookie. Sessions expire after 12 hours. Use **Sign out** in the Jarvis header to end the current session. Failed login attempts are rate-limited.
 
-**Security note:** SHA-256 is a general-purpose hash, not a password-hashing algorithm. It is faster to brute-force than Argon2id or bcrypt. Use a long, unique passphrase and keep the hash private. This simple shared-password gate does not provide individual accounts or per-user audit history. HTTPS is strongly recommended: with plain HTTP, the password and session cookie are not encrypted in transit. If using HTTP on a private LAN, restrict access to trusted devices and never expose the port directly to the Internet.
+**Security note:** SHA-256 is a general-purpose hash, not a password-hashing algorithm. It is faster to brute-force than Argon2id or bcrypt. Use a unique passphrase of at least 16 characters and keep the hash private. This simple shared-password gate does not provide individual accounts or per-user audit history. HTTPS is strongly recommended: with plain HTTP, the password and session cookie are not encrypted in transit. If using HTTP on a private LAN, restrict access to trusted devices and never expose the port directly to the Internet.
 
 ## OAuth for Remote MCP Servers
 
