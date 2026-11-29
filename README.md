@@ -22,7 +22,8 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - **Workspace & Host MCP**: Safe workspace file inspection and host/process telemetry.
   - **Spatial & Weather MCP**: Geocoding, coordinates, and live weather forecasts (Open-Meteo).
   - **Web & YouTube MCP**: Searches playable YouTube videos and inspects public webpage embeddability.
-  - **Remote MCP Support**: Connect external MCP servers over **Streamable HTTP** (with automatic fallback), **Stateless HTTP (POST JSON-RPC)**, **SSE**, or **Stdio Config** export for Claude Code. Supports **Client ID**, **Client Secret**, **Bearer Token**, **Cloudflare Access** (`CF-Access-Client-Id` / `CF-Access-Client-Secret`), and **Custom Headers JSON** stored strictly in server memory.
+  - **Remote MCP Support**: Connect external MCP servers over **Streamable HTTP**, **Stateless HTTP (POST JSON-RPC)**, **SSE**, or **Stdio Config** export for Claude Code. Manual connectors support bearer tokens and custom headers.
+  - **Production Webtools OAuth**: Uses the production Auth Server, Dynamic Client Registration, Authorization Code + PKCE, refresh-token rotation, and separate least-privilege Kanban and Homelab MCP registrations. OAuth tokens remain server-side and MCP connections are isolated per browser session.
 - **Dynamic WebUI Stage (`present_webui`)**
   - Renders `home_dashboard`, `tactical_map`, `analytics_dashboard`, `code_workspace`, `briefing_page`, and `web_embed` (YouTube player + webpage iframe viewer with external launch fallback).
 
@@ -112,6 +113,65 @@ npm run start
 Open `http://localhost:3000` in your browser and allow microphone access if using voice capture.
 
 ---
+
+
+## Production Webtools OAuth and MCP
+
+Jarvis connects to the production Webtools services only:
+
+| Service | Endpoint |
+|---|---|
+| Auth Server | `https://auth.ikoyski.top` |
+| Kanban MCP | `https://api.ikoyski.top/kanban-mcp/mcp` |
+| Homelab MCP | `https://homelab-mcp.ikoyski.top/mcp` |
+
+Jarvis discovers the production Authorization Server metadata, registers two public OAuth clients through the restricted `/oauth2/register` endpoint, and uses Authorization Code with PKCE (`S256`). The registrations are deliberately separate:
+
+- Kanban: `kanban.read kanban.write`; receives the Kanban MCP and backing Kanban API audiences.
+- Homelab: `homelab.read`; receives only the Homelab MCP audience.
+
+The browser starts at `/login`. Jarvis initiates the two authorization flows in sequence, reusing the Auth Server's SSO session where available. Both tokens must identify the same central Webtools identity. Jarvis stores access and refresh tokens only in server memory, refreshes access tokens before expiry, and supplies the bearer token to the matching MCP connection. Each browser session has its own MCP manager and remote connection set. API endpoints under `/api` require a signed, HttpOnly session cookie; an unauthenticated API request returns HTTP 401.
+
+### Required configuration
+
+Set these values in the Jarvis runtime environment:
+
+```env
+JARVIS_AUTH_ISSUER=https://auth.ikoyski.top
+JARVIS_OAUTH_REDIRECT_URI=https://jarvis.example.net/auth/callback
+JARVIS_KANBAN_MCP_URL=https://api.ikoyski.top/kanban-mcp/mcp
+JARVIS_HOMELAB_MCP_URL=https://homelab-mcp.ikoyski.top/mcp
+JARVIS_SESSION_SECRET=<at-least-32-random-characters>
+JARVIS_COOKIE_SECURE=true
+JARVIS_DATA_DIR=/data
+```
+
+Replace the example Jarvis hostname with the actual HTTPS URL used to access this deployment. The callback must be reachable by the browser and must exactly match the value registered at the Auth Server. Production startup fails if `JARVIS_OAUTH_REDIRECT_URI` or a sufficiently long `JARVIS_SESSION_SECRET` is missing.
+
+In the private Auth Server configuration, add the same exact callback to the operator-controlled DCR allowlist:
+
+```yaml
+auth:
+  mcp:
+    client-registration:
+      enabled: true
+      additional-redirect-uris: https://jarvis.example.net/auth/callback
+```
+
+The Auth Server validates configured callbacks as exact HTTPS URLs (or exact HTTP loopback callbacks for local development); wildcards, query strings, fragments, user-info, and non-loopback HTTP are rejected. Do not broaden this allowlist. The Auth Server source change must be deployed before Jarvis can dynamically register the callback.
+
+The Docker Compose file mounts `jarvis_data` at `/data`. Jarvis stores only the two generated public client IDs and their issuer/callback binding in `/data/oauth-clients.json`, so container restarts do not create duplicate OAuth clients. Access and refresh tokens and browser sessions are intentionally memory-only; after a Jarvis restart, sign in again at `/login`. Keep the named volume backed up as application metadata, but it does not contain OAuth access tokens.
+
+Terminate TLS at a trusted reverse proxy. Restrict direct access to Jarvis's port and do not expose the service directly to the public internet. Keep `JARVIS_COOKIE_SECURE=true` for HTTPS deployments. Setting it to false is only appropriate for isolated local development over HTTP.
+
+### First connection
+
+1. Deploy the Auth Server change and configure the exact Jarvis callback in private Config Server settings.
+2. Configure the Jarvis environment values and persistent `jarvis_data` volume.
+3. Open `https://<your-jarvis-host>/login`.
+4. Select **Connect production services** and complete both OAuth consent flows.
+5. Confirm Kanban and Homelab show as connected, then open Jarvis.
+6. Verify tool discovery and perform a read-only Homelab call and a Kanban board-list call before testing any write operation.
 
 ## Connecting Remote & Stateless MCP Servers
 
