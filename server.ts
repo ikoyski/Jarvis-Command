@@ -188,24 +188,33 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
+  app.get('/oauth/client-metadata.json', (_req, res) => {
+    const clientMetadata = oauthManager.getClientMetadata();
+    if (!clientMetadata) return res.sendStatus(404);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('application/json').json(clientMetadata);
+  });
+
   app.get('/auth/callback', async (req, res) => {
     const sessionId = getSessionId(req);
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const responseIssuer = typeof req.query.iss === 'string' ? req.query.iss : undefined;
     const providerError = typeof req.query.error_description === 'string'
       ? req.query.error_description
       : typeof req.query.error === 'string' ? req.query.error : '';
     if (!sessionId || !oauthManager.hasSession(sessionId)) {
       return res.status(400).send('The Jarvis browser session is missing or expired. Return to Jarvis and start the connection again.');
     }
-    if (providerError) {
-      return res.type('text').status(400).send('OAuth authorization failed: ' + providerError + '. Return to Jarvis and try again.');
-    }
-    if (!code || !state) {
-      return res.type('text').status(400).send('OAuth callback did not include the authorization code and state. Return to Jarvis and try again.');
-    }
     try {
-      await oauthManager.completeAuthorization(sessionId, code, state);
+      if (providerError || !code || !state) {
+        if (state) oauthManager.validateAuthorizationResponse(sessionId, state, responseIssuer);
+        if (providerError) {
+          return res.type('text').status(400).send('OAuth authorization failed: ' + providerError + '. Return to Jarvis and try again.');
+        }
+        return res.type('text').status(400).send('OAuth callback did not include the authorization code and state. Return to Jarvis and try again.');
+      }
+      await oauthManager.completeAuthorization(sessionId, code, state, responseIssuer);
       return res.redirect('/?tab=mcp&oauth_connected=1');
     } catch (err) {
       return res.redirect('/?oauth_error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth callback failed'));
