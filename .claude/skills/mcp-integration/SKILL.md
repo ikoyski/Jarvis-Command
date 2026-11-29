@@ -1,7 +1,6 @@
 ---
 name: mcp-integration
-description: Add, configure, debug, and test built-in or remote MCP servers in Jarvis Command, including production Webtools OAuth, DCR, PKCE, per-session bearer tokens, and manual custom headers.
----
+description: Add, configure, debug, and test built-in or remote MCP servers in Jarvis Command, including provider-neutral OAuth discovery, DCR, PKCE, per-session tokens, and manual custom headers.---
 
 # MCP Integration Skill
 
@@ -13,14 +12,15 @@ Use this skill when connecting remote MCP endpoints (such as `https://homelab-mc
 - `src/components/McpHubView.tsx` — UI for connecting servers, setting `clientId`/`clientSecret`/`headerMode`/`customHeaders`, running tools, and inspecting audit logs.
 - `src/types/assistant.ts` — `McpServerSummary`, `McpToolInfo`, `ToolExecutionLog`.
 
-## Production Webtools OAuth
+## Provider-Neutral OAuth for Remote MCP
 
-- `server/oauthManager.ts` owns production Auth Server metadata discovery, DCR, PKCE state/verifier handling, refresh-token rotation, same-central-identity enforcement, and browser token sessions.
-- The production issuer is `https://auth.ikoyski.top`; do not configure Render-test endpoints here.
-- Jarvis registers separate Kanban (`kanban.read kanban.write`) and Homelab (`homelab.read`) public clients. The Auth Server assigns distinct audiences; do not combine scopes.
-- `JARVIS_OAUTH_REDIRECT_URI` must be the exact deployed HTTPS URL ending in `/auth/callback`, and must also appear in the Auth Server's private `auth.mcp.client-registration.additional-redirect-uris` setting.
-- Only public DCR client IDs are persisted in `JARVIS_DATA_DIR/oauth-clients.json`. Access/refresh tokens remain server-side in memory; after process restart the operator signs in again.
-- All `/api/*` endpoints except auth status/logout are protected. Never return OAuth tokens or auth headers in API summaries.
+- `server/oauthManager.ts` owns protected-resource and Authorization Server metadata discovery, DCR, PKCE state/verifier handling, token refresh, and browser-session token storage.
+- Configure OAuth per MCP connection in the MCP Hub. Do not hardcode a provider issuer, resource URL, scope, audience, or central user identity into code or environment defaults.
+- Use the Authorization Server issuer and scopes discovered from metadata when available. The user may supply the issuer/scopes and an existing public Client ID when needed.
+- Use Authorization Code + PKCE (S256); register a public client with DCR when the Authorization Server advertises a registration endpoint.
+- The exact callback is derived from `JARVIS_PUBLIC_URL` and ends in `/auth/callback`. It must be explicitly allow-listed by the Authorization Server operator. Private-LAN HTTP callbacks must be exact operator-configured URIs on a trusted LAN; HTTPS is preferred.
+- Persist only public DCR client registration metadata in `JARVIS_DATA_DIR/oauth-clients.json`. Access/refresh tokens remain server-side in memory, isolated per browser session. Jarvis itself must remain usable without any OAuth connection.
+- Do not assume tokens from separate MCP servers identify the same user. Do not return OAuth tokens or auth headers in API summaries.
 
 ## Built-in MCP Servers
 1. `home-assistant`: `ha_list_entities`, `ha_control_device` (uses live `HOME_ASSISTANT_URL` + `HOME_ASSISTANT_TOKEN` when set, otherwise local stateful bridge).
