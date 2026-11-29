@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
+import type { NextFunction, Request, Response } from 'express';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -8,15 +10,322 @@ import {
   synthesizePersonaSpeech,
   transcribeAudioClip,
 } from './server/geminiClient.ts';
-import { mcpManager } from './server/mcpManager.ts';
+import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
+import { JarvisOAuthManager, isOAuthResource, type OAuthResource } from './server/oauthManager.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
+
+const oauthManager = new JarvisOAuthManager();
+const sessionManagers = new Map<string, { manager: McpHubManager; lastUsedAt: number }>();
+const connectedTokens = new Map<string, Partial<Record<OAuthResource, string>>>();
+const connectionErrors = new Map<string, Partial<Record<OAuthResource, string>>>();
+const sessionSecret = (() => {
+  const configured = process.env.JARVIS_SESSION_SECRET?.trim();
+  if (process.env.NODE_ENV === 'production' && (!configured || configured.length < 32)) {
+    throw new Error('JARVIS_SESSION_SECRET must contain at least 32 characters in production.');
+  }
+  if (configured) return configured;
+  const generated = crypto.randomBytes(32).toString('base64url');
+  console.warn('JARVIS_SESSION_SECRET is not configured; browser sessions will reset on restart.');
+  return generated;
+})();
+const secureCookies = process.env.JARVIS_COOKIE_SECURE
+  ? process.env.JARVIS_COOKIE_SECURE.trim().toLowerCase() === 'true'
+  : process.env.NODE_ENV === 'production';
+
+function signSessionId(sessionId: string): string {
+  return crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
+}
+
+function setSessionCookie(res: Response, sessionId: string): void {
+  const parts = [
+    'jarvis.sid=' + encodeURIComponent(sessionId + '.' + signSessionId(sessionId)),
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=43200',
+  ];
+  if (secureCookies) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(res: Response): void {
+  const parts = ['jarvis.sid=', 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (secureCookies) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function getSessionId(req: Request): string | undefined {
+  const cookieHeader = req.headers.cookie || '';
+  const cookie = cookieHeader.split(';').map((part) => part.trim())
+    .find((part) => part.startsWith('jarvis.sid='));
+  if (!cookie) return undefined;
+  let value = '';
+  try {
+    value = decodeURIComponent(cookie.slice('jarvis.sid='.length));
+  } catch {
+    return undefined;
+  }
+  const separator = value.lastIndexOf('.');
+  if (separator <= 0) return undefined;
+  const sessionId = value.slice(0, separator);
+  const suppliedSignature = value.slice(separator + 1);
+  const expectedSignature = signSessionId(sessionId);
+  const supplied = Buffer.from(suppliedSignature);
+  const expected = Buffer.from(expectedSignature);
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    return undefined;
+  }
+  return sessionId;
+}
+
+function ensureSessionId(req: Request, res: Response): string {
+  const existing = getSessionId(req);
+  if (existing && oauthManager.hasSession(existing)) return existing;
+  const sessionId = oauthManager.createSession();
+  setSessionCookie(res, sessionId);
+  return sessionId;
+}
+
+async function getSessionMcpManager(sessionId: string): Promise<McpHubManager> {
+  const existing = sessionManagers.get(sessionId);
+  if (existing) {
+    existing.lastUsedAt = Date.now();
+    return existing.manager;
+  }
+  const manager = createMcpManager();
+  await manager.init();
+  sessionManagers.set(sessionId, { manager, lastUsedAt: Date.now() });
+  return manager;
+}
+
+async function removeSessionManager(sessionId: string): Promise<void> {
+  const entry = sessionManagers.get(sessionId);
+  if (entry) await entry.manager.close();
+  sessionManagers.delete(sessionId);
+  connectedTokens.delete(sessionId);
+  connectionErrors.delete(sessionId);
+}
+
+async function cleanupExpiredSessions(): Promise<void> {
+  const cutoff = Date.now() - 12 * 60 * 60 * 1000;
+  for (const [sessionId, entry] of sessionManagers.entries()) {
+    if (entry.lastUsedAt < cutoff) {
+      await removeSessionManager(sessionId);
+      oauthManager.logout(sessionId);
+    }
+  }
+}
+
+async function ensureRemoteMcpConnections(
+  sessionId: string,
+  manager: McpHubManager
+): Promise<void> {
+  const tokens = connectedTokens.get(sessionId) || {};
+  const errors = connectionErrors.get(sessionId) || {};
+
+  for (const resource of ['kanban', 'homelab'] as const) {
+    let accessToken: string;
+    try {
+      accessToken = await oauthManager.getAccessToken(sessionId, resource);
+    } catch (error) {
+      const existing = manager.listServers().find((server) => server.name === 'Jarvis ' + resource + ' MCP');
+      if (existing) await manager.removeServer(existing.id);
+      delete tokens[resource];
+      errors[resource] = error instanceof Error ? error.message : 'OAuth authorization is required.';
+      continue;
+    }
+
+    if (tokens[resource] === accessToken) continue;
+
+    const existing = manager.listServers().find((server) => server.name === 'Jarvis ' + resource + ' MCP');
+    if (existing) await manager.removeServer(existing.id);
+
+    try {
+      await manager.addRemoteMcpServer({
+        name: 'Jarvis ' + resource + ' MCP',
+        transport: 'streamable-http',
+        url: oauthManager.getMcpUrl(resource),
+        bearerToken: accessToken,
+      });
+      tokens[resource] = accessToken;
+      delete errors[resource];
+    } catch (error) {
+      delete tokens[resource];
+      errors[resource] = error instanceof Error ? error.message : 'MCP connection failed.';
+    }
+  }
+
+  connectedTokens.set(sessionId, tokens);
+  connectionErrors.set(sessionId, errors);
+}
+
+const loginPage = String.raw`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis Command — Connect</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #080d16; color: #e7edf7; }
+    main { width: min(92vw, 520px); box-sizing: border-box; padding: 32px; border: 1px solid #26344a; border-radius: 20px; background: #101927; }
+    h1 { margin: 0 0 8px; letter-spacing: .04em; } p { color: #a7b4c8; line-height: 1.55; }
+    a, button { display: block; width: 100%; box-sizing: border-box; margin-top: 14px; padding: 13px 16px; border: 1px solid #39516e; border-radius: 10px; background: #172a43; color: #eef5ff; text-align: center; text-decoration: none; font: inherit; cursor: pointer; }
+    a:hover, button:hover { background: #203a5c; } .muted { color: #8494aa; font-size: 13px; } .status { padding: 12px; border-radius: 10px; background: #0b1421; }
+    .error { color: #ff9c9c; } .ok { color: #9ee6b1; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>JARVIS COMMAND</h1>
+    <p>Connect your production Webtools identity to the MCP services. Kanban and Homelab receive separate, least-privilege OAuth authorizations.</p>
+    <div id="status" class="status">Checking connection status…</div>
+    <a href="/auth/login">Connect production services</a>
+    <a href="/auth/login/kanban">Connect Kanban only</a>
+    <a href="/auth/login/homelab">Connect Homelab only</a>
+    <button id="logout" type="button">Sign out of Jarvis</button>
+    <p class="muted">Tokens remain on the Jarvis server. This browser receives only an HttpOnly session cookie.</p>
+    <p id="error" class="error"></p>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const error = params.get('error');
+    if (error) document.getElementById('error').textContent = error;
+    fetch('/api/auth/status').then(r => r.json()).then(data => {
+      const status = document.getElementById('status');
+      const line = (name, value) => '<div>' + name + ': <strong class="' + (value.connected ? 'ok' : '') + '">' + (value.connected ? 'Connected' : 'Not connected') + '</strong></div>';
+      status.innerHTML = '<div>Identity: ' + (data.email || 'Not signed in') + '</div>' +
+        line('Kanban', data.resources.kanban) + line('Homelab', data.resources.homelab);
+      if (data.authenticated) {
+        const open = document.createElement('a');
+        open.href = '/';
+        open.textContent = 'Open Jarvis Command';
+        status.appendChild(open);
+      }
+      if (data.connectionErrors) {
+        for (const value of Object.values(data.connectionErrors)) {
+          const p = document.createElement('p'); p.className = 'error'; p.textContent = value; status.appendChild(p);
+        }
+      }
+    }).catch(() => { document.getElementById('status').textContent = 'Unable to read connection status.'; });
+    document.getElementById('logout').addEventListener('click', async () => {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      location.assign('/login');
+    });
+  </script>
+</body>
+</html>`;
+
 async function startServer() {
   await mcpManager.init();
+  await oauthManager.initialize();
 
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+
+  app.get('/login', (_req, res) => {
+    res.type('html').send(loginPage);
+  });
+
+  app.get('/auth/login', async (req, res) => {
+    try {
+      const sessionId = ensureSessionId(req, res);
+      const status = oauthManager.getStatus(sessionId);
+      const resource: OAuthResource = status.resources.kanban.connected ? 'homelab' : 'kanban';
+      const authorizationUrl = await oauthManager.createAuthorizationUrl(sessionId, resource);
+      res.redirect(authorizationUrl);
+    } catch (err) {
+      res.redirect('/login?error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth start failed'));
+    }
+  });
+
+  app.get('/auth/login/:resource', async (req, res) => {
+    try {
+      const value = String(req.params.resource || '');
+      if (!isOAuthResource(value)) return res.status(404).send('Unknown OAuth resource.');
+      const sessionId = ensureSessionId(req, res);
+      const authorizationUrl = await oauthManager.createAuthorizationUrl(sessionId, value);
+      res.redirect(authorizationUrl);
+    } catch (err) {
+      res.redirect('/login?error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth start failed'));
+    }
+  });
+
+  app.get('/auth/callback', async (req, res) => {
+    const sessionId = getSessionId(req);
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const providerError = typeof req.query.error_description === 'string'
+      ? req.query.error_description
+      : typeof req.query.error === 'string' ? req.query.error : '';
+    if (!sessionId || !oauthManager.hasSession(sessionId)) {
+      return res.status(400).send('The Jarvis browser session is missing or expired. Start again at /login.');
+    }
+    if (providerError) {
+      return res.redirect('/login?error=' + encodeURIComponent(providerError));
+    }
+    if (!code || !state) {
+      return res.redirect('/login?error=' + encodeURIComponent('The OAuth callback did not include code and state.'));
+    }
+    try {
+      await oauthManager.completeAuthorization(sessionId, code, state);
+      const status = oauthManager.getStatus(sessionId);
+      if (!status.resources.kanban.connected || !status.resources.homelab.connected) {
+        const nextResource: OAuthResource = status.resources.kanban.connected ? 'homelab' : 'kanban';
+        const authorizationUrl = await oauthManager.createAuthorizationUrl(sessionId, nextResource);
+        return res.redirect(authorizationUrl);
+      }
+      const manager = await getSessionMcpManager(sessionId);
+      await ensureRemoteMcpConnections(sessionId, manager);
+      return res.redirect('/');
+    } catch (err) {
+      return res.redirect('/login?error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth callback failed'));
+    }
+  });
+
+  app.get('/api/auth/status', (req, res) => {
+    const sessionId = getSessionId(req);
+    res.json({
+      ...oauthManager.getStatus(sessionId),
+      connectionErrors: sessionId ? connectionErrors.get(sessionId) || {} : {},
+    });
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    const sessionId = getSessionId(req);
+    if (sessionId) {
+      await removeSessionManager(sessionId);
+      oauthManager.logout(sessionId);
+    }
+    clearSessionCookie(res);
+    res.json({ success: true });
+  });
+
+  app.get('/', (req, res, next) => {
+    const sessionId = getSessionId(req);
+    if (!sessionId || !oauthManager.hasAnyToken(sessionId)) return res.redirect('/login');
+    next();
+  });
+
+  app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
+    const sessionId = getSessionId(req);
+    if (!sessionId || !oauthManager.isAuthenticated(sessionId)) {
+      return res.status(401).json({ error: 'Sign in at /login to access Jarvis Command.' });
+    }
+    try {
+      await cleanupExpiredSessions();
+      const manager = await getSessionMcpManager(sessionId);
+      await ensureRemoteMcpConnections(sessionId, manager);
+      if (!oauthManager.isAuthenticated(sessionId)) {
+        return res.status(401).json({ error: 'Your OAuth session expired. Reconnect at /login.' });
+      }
+      runWithMcpManager(manager, () => next());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to initialize your MCP session.' });
+    }
+  });
 
   app.get('/api/status', async (req, res) => {
     try {
