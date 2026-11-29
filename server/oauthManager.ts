@@ -66,8 +66,12 @@ function requiredHttpsUrl(raw: string, settingName: string): URL {
   } catch {
     throw new Error(settingName + ' must be a valid absolute URL.');
   }
-  if (value.protocol !== 'https:' && value.hostname !== 'localhost' && value.hostname !== '127.0.0.1') {
-    throw new Error(settingName + ' must use HTTPS outside local development.');
+  const isHttps = value.protocol === 'https:';
+  const isLocalHttp =
+    value.protocol === 'http:' &&
+    (value.hostname === 'localhost' || value.hostname === '127.0.0.1');
+  if (!isHttps && !isLocalHttp) {
+    throw new Error(settingName + ' must use HTTPS, except HTTP on localhost or 127.0.0.1 for local development.');
   }
   if (value.username || value.password || value.search || value.hash) {
     throw new Error(settingName + ' must not contain credentials, query parameters, or fragments.');
