@@ -16,8 +16,10 @@ Use this skill when connecting remote MCP endpoints (such as `https://homelab-mc
 
 - `server/oauthManager.ts` owns protected-resource and Authorization Server metadata discovery, DCR, PKCE state/verifier handling, token refresh, and browser-session token storage.
 - Configure OAuth per MCP connection in the MCP Hub. Do not hardcode a provider issuer, resource URL, scope, audience, or central user identity into code or environment defaults.
-- Discover the Authorization Server issuer from protected-resource metadata when available. Request only the scopes the MCP server requires; do not request every advertised scope as a default. The user may supply issuer/scopes and an existing public Client ID when needed.
-- Use Authorization Code + PKCE (S256); register a public client with DCR when the Authorization Server advertises a registration endpoint.
+- Discover the Authorization Server through Protected Resource Metadata and support RFC 8414 plus OpenID Connect Discovery. For scopes, use the current MCP order: the 401 challenge scope first, then the Protected Resource Metadata scopes_supported list, then a user-entered scope only when the server provides no guidance.
+- Validate a present RFC 9207 issuer parameter on both success and error callbacks; require it when the validated server metadata advertises authorization_response_iss_parameter_supported=true.
+- Include the canonical Protected Resource Metadata resource URI in authorization, token, and refresh-token requests.
+- Client registration priority: pre-registered Client ID, CIMD when Jarvis is HTTPS and the Authorization Server advertises it, then DCR for older Authorization Servers, then request user-supplied Client ID.
 - The exact callback is derived from `JARVIS_PUBLIC_URL` and ends in `/auth/callback`. It must be explicitly allow-listed by the Authorization Server operator. Private-LAN HTTP callbacks must be exact operator-configured URIs on a trusted LAN; HTTPS is preferred.
 - Persist only public DCR client registration metadata in `JARVIS_DATA_DIR/oauth-clients.json`. Access/refresh tokens remain server-side in memory, isolated per browser session. Jarvis itself must remain usable without any OAuth connection.
 - Do not assume tokens from separate MCP servers identify the same user. Do not return OAuth tokens or auth headers in API summaries.
