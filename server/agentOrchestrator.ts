@@ -676,7 +676,7 @@ async function runClaudeCodeCliTurn(params: {
   toolCalls: ToolExecutionLog[];
   webUi?: WebUiPayload;
 }> {
-  const mcpConfig = mcpManager.buildClaudeCodeMcpConfig();
+  const mcpConfig = mcpManager.buildClaudeCodeMcpConfig(true);
   const tmpFile = path.join(os.tmpdir(), `jarvis-mcp-${Date.now()}.json`);
   await fs.writeFile(tmpFile, JSON.stringify(mcpConfig, null, 2), 'utf8');
 
@@ -755,7 +755,7 @@ async function runClaudeDockerOrBridgeTurn(params: {
 }> {
   const bridgeUrl = getValidatedBridgeUrl();
   const dockerContainer = getValidatedDockerContainer();
-  const mcpConfig = mcpManager.buildClaudeCodeMcpConfig();
+  const mcpConfig = mcpManager.buildClaudeCodeMcpConfig(true);
 
   if (bridgeUrl) {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
