@@ -482,6 +482,14 @@ async function startServer() {
 
   app.delete('/api/mcp/servers/:id', async (req, res) => {
     try {
+      const existing = mcpManager.listServers().find((server) => server.id === req.params.id);
+      const sessionId = ensureSessionId(req, res);
+      if (existing) {
+        const oauthConnection = oauthManager.getConnections(sessionId).find((connection) =>
+          connection.name === existing.name && connection.url === existing.url
+        );
+        if (oauthConnection) oauthManager.removeConnection(sessionId, oauthConnection.id);
+      }
       await mcpManager.removeServer(req.params.id);
       res.json({
         servers: mcpManager.listServers(),
