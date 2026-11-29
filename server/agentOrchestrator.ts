@@ -678,7 +678,8 @@ async function runClaudeCodeCliTurn(params: {
 }> {
   const mcpConfig = mcpManager.buildClaudeCodeMcpConfig(true);
   const tmpFile = path.join(os.tmpdir(), `jarvis-mcp-${Date.now()}.json`);
-  await fs.writeFile(tmpFile, JSON.stringify(mcpConfig, null, 2), 'utf8');
+  await fs.writeFile(tmpFile, JSON.stringify(mcpConfig, null, 2), { encoding: 'utf8', mode: 0o600 });
+  await fs.chmod(tmpFile, 0o600).catch(() => undefined);
 
   const fullPrompt = [
     `System persona: ${params.voicePersona.systemPersonaHint}`,
@@ -758,6 +759,13 @@ async function runClaudeDockerOrBridgeTurn(params: {
   const mcpConfig = mcpManager.buildClaudeCodeMcpConfig(true);
 
   if (bridgeUrl) {
+    const serverConfigs = (mcpConfig as { mcpServers?: Record<string, { headers?: Record<string, string> }> }).mcpServers || {};
+    const hasAuthorizationHeaders = Object.values(serverConfigs).some((server) =>
+      Object.keys(server.headers || {}).some((header) => header.toLowerCase() === 'authorization')
+    );
+    if (hasAuthorizationHeaders && bridgeUrl.protocol !== 'https:') {
+      throw new Error('Authenticated MCP credentials will not be forwarded to a non-HTTPS Claude Code bridge.');
+    }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const bridgeToken = process.env.CLAUDE_CODE_BRIDGE_TOKEN?.trim();
     if (bridgeToken) {
