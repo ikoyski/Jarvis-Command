@@ -8,6 +8,13 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
+      - JARVIS_AUTH_ISSUER=${JARVIS_AUTH_ISSUER:-https://auth.ikoyski.top}
+      - JARVIS_OAUTH_REDIRECT_URI=${JARVIS_OAUTH_REDIRECT_URI}
+      - JARVIS_KANBAN_MCP_URL=${JARVIS_KANBAN_MCP_URL:-https://api.ikoyski.top/kanban-mcp/mcp}
+      - JARVIS_HOMELAB_MCP_URL=${JARVIS_HOMELAB_MCP_URL:-https://homelab-mcp.ikoyski.top/mcp}
+      - JARVIS_SESSION_SECRET=${JARVIS_SESSION_SECRET}
+      - JARVIS_COOKIE_SECURE=${JARVIS_COOKIE_SECURE:-true}
+      - JARVIS_DATA_DIR=/data
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-anthropic/claude-sonnet-4}
@@ -16,5 +23,10 @@ services:
       - CLAUDE_CODE_DOCKER_CONTAINER=${CLAUDE_CODE_DOCKER_CONTAINER:-}
       - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
-    # Optional: join your LAN/Docker bridge network or use host networking
-    # network_mode: host
+    volumes:
+      - jarvis_data:/data
+    # Terminate TLS at a trusted reverse proxy and restrict upstream access.
+    # Do not expose the container directly to the public internet.
+
+volumes:
+  jarvis_data:
