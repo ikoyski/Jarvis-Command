@@ -126,12 +126,12 @@ export class JarvisOAuthManager {
 
     this.resources = {
       kanban: {
-        name: 'Jarvis Command — Kanban',
+        name: 'Jarvis Command - Kanban',
         scope: 'kanban.read kanban.write',
         mcpUrl: process.env.JARVIS_KANBAN_MCP_URL?.trim() || DEFAULT_KANBAN_MCP_URL,
       },
       homelab: {
-        name: 'Jarvis Command — Homelab',
+        name: 'Jarvis Command - Homelab',
         scope: 'homelab.read',
         mcpUrl: process.env.JARVIS_HOMELAB_MCP_URL?.trim() || DEFAULT_HOMELAB_MCP_URL,
       },
