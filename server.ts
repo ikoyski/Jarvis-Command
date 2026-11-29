@@ -196,14 +196,14 @@ async function startServer() {
       return res.status(400).send('The Jarvis browser session is missing or expired. Return to Jarvis and start the connection again.');
     }
     if (providerError) {
-      return res.redirect('/?oauth_error=' + encodeURIComponent(providerError));
+      return res.type('text').status(400).send('OAuth authorization failed: ' + providerError + '. Return to Jarvis and try again.');
     }
     if (!code || !state) {
-      return res.redirect('/?oauth_error=' + encodeURIComponent('The OAuth callback did not include code and state.'));
+      return res.type('text').status(400).send('OAuth callback did not include the authorization code and state. Return to Jarvis and try again.');
     }
     try {
       await oauthManager.completeAuthorization(sessionId, code, state);
-      return res.redirect('/?oauth_connected=1');
+      return res.redirect('/?tab=mcp&oauth_connected=1');
     } catch (err) {
       return res.redirect('/?oauth_error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth callback failed'));
     }
@@ -273,9 +273,25 @@ async function startServer() {
     try {
       const mode = (String(req.query.mode || 'auto') as EngineMode) || 'auto';
       const engine = await getEngineStatus(mode);
+      const sessionId = ensureSessionId(req, res);
+      const listedServers = mcpManager.listServers();
+      const registeredServers = new Set(listedServers.map((server) => server.name + '|' + (server.url || '')));
+      const errors = connectionErrors.get(sessionId) || new Map<string, string>();
+      const pendingOAuthServers = oauthManager.getConnections(sessionId)
+        .filter((connection) => !registeredServers.has(connection.name + '|' + connection.url))
+        .map((connection) => ({
+          id: 'oauth-' + connection.id,
+          name: connection.name,
+          transport: connection.transport,
+          status: errors.has(connection.id) ? 'error' as const : 'disconnected' as const,
+          url: connection.url,
+          description: 'OAuth-authorized remote MCP server',
+          tools: [],
+          error: errors.get(connection.id) || 'OAuth authorization completed; MCP server connection is pending.',
+        }));
       res.json({
         engine,
-        servers: mcpManager.listServers(),
+        servers: [...listedServers, ...pendingOAuthServers],
         recentLogs: mcpManager.getRecentToolLogs(),
         homeEntities: mcpManager.getHomeEntitiesSnapshot(),
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
@@ -488,7 +504,11 @@ async function startServer() {
         const oauthConnection = oauthManager.getConnections(sessionId).find((connection) =>
           connection.name === existing.name && connection.url === existing.url
         );
-        if (oauthConnection) oauthManager.removeConnection(sessionId, oauthConnection.id);
+        if (oauthConnection) {
+          oauthManager.removeConnection(sessionId, oauthConnection.id);
+          connectedTokens.get(sessionId)?.delete(oauthConnection.id);
+          connectionErrors.get(sessionId)?.delete(oauthConnection.id);
+        }
       }
       await mcpManager.removeServer(req.params.id);
       res.json({
