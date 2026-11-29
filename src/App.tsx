@@ -86,9 +86,6 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const oauthError = params.get('oauth_error');
     if (oauthError) setErrorBanner(oauthError);
-    if (params.has('oauth_connected')) {
-      setErrorBanner('OAuth authorization completed. Jarvis is connecting to the MCP server.');
-    }
   }, []);
 
   // Audio & Recording refs
