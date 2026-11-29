@@ -137,7 +137,7 @@ try {
     try {
         $bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
         $hash = $sha.ComputeHash($bytes)
-        [Convert]::ToHexString($hash).ToLowerInvariant()
+        [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
     } finally {
         $sha.Dispose()
     }
