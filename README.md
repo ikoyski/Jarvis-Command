@@ -23,7 +23,7 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - **Spatial & Weather MCP**: Geocoding, coordinates, and live weather forecasts (Open-Meteo).
   - **Web & YouTube MCP**: Searches playable YouTube videos and inspects public webpage embeddability.
   - **Remote MCP Support**: Connect external MCP servers over **Streamable HTTP**, **Stateless HTTP (POST JSON-RPC)**, **SSE**, or **Stdio Config** export for Claude Code. Manual connectors support bearer tokens and custom headers.
-  - **Production Webtools OAuth**: Uses the production Auth Server, Dynamic Client Registration, Authorization Code + PKCE, refresh-token rotation, and separate least-privilege Kanban and Homelab MCP registrations. OAuth tokens remain server-side and MCP connections are isolated per browser session.
+  - **OAuth-protected Remote MCP**: Connect to independently configured MCP servers using Authorization Code + PKCE, Authorization Server discovery, Dynamic Client Registration when available, and per-connection token refresh. OAuth is optional; Jarvis itself does not require a central account or a specific service provider.
 - **Dynamic WebUI Stage (`present_webui`)**
   - Renders `home_dashboard`, `tactical_map`, `analytics_dashboard`, `code_workspace`, `briefing_page`, and `web_embed` (YouTube player + webpage iframe viewer with external launch fallback).
 
@@ -115,63 +115,27 @@ Open `http://localhost:3000` in your browser and allow microphone access if usin
 ---
 
 
-## Production Webtools OAuth and MCP
+## OAuth for Remote MCP Servers
 
-Jarvis connects to the production Webtools services only:
+OAuth is configured per MCP connection in the **MCP Hub**. Jarvis is a standalone application: it does not ship with a default authorization issuer, MCP endpoint, scope set, or dependency on a particular service provider. You can use the MCP Hub without OAuth, and you do not need to sign in to Jarvis before using its built-in features.
 
-| Service | Endpoint |
-|---|---|
-| Auth Server | `https://auth.ikoyski.top` |
-| Kanban MCP | `https://api.ikoyski.top/kanban-mcp/mcp` |
-| Homelab MCP | `https://homelab-mcp.ikoyski.top/mcp` |
+When adding a remote MCP server, choose **OAuth 2.1 Authorization Code + PKCE**. Enter the MCP URL and, where needed, the Authorization Server issuer and requested scopes. If the issuer is omitted, Jarvis attempts discovery through the MCP server's protected-resource metadata. If the Authorization Server advertises Dynamic Client Registration (DCR), Jarvis registers a public client automatically. A pre-existing public Client ID can be supplied when DCR is unavailable or disabled.
 
-Jarvis discovers the production Authorization Server metadata, registers two public OAuth clients through the restricted `/oauth2/register` endpoint, and uses Authorization Code with PKCE (`S256`). The registrations are deliberately separate:
+Jarvis uses Authorization Code with PKCE (S256), keeps access and refresh tokens on the server, and isolates OAuth tokens and MCP connections by browser session. It accepts opaque or JWT access tokens and does not assume that different MCP servers share the same user identity. Refresh tokens are used when the provider issues them; otherwise the user must reconnect after the access token expires.
 
-- Kanban: `kanban.read kanban.write`; receives the Kanban MCP and backing Kanban API audiences.
-- Homelab: `homelab.read`; receives only the Homelab MCP audience.
+### Deployment and callback configuration
 
-The browser starts at `/login`. Jarvis initiates the two authorization flows in sequence, reusing the Auth Server's SSO session where available. Both tokens must identify the same central Webtools identity. Jarvis stores access and refresh tokens only in server memory, refreshes access tokens before expiry, and supplies the bearer token to the matching MCP connection. Each browser session has its own MCP manager and remote connection set. API endpoints under `/api` require a signed, HttpOnly session cookie; an unauthenticated API request returns HTTP 401.
-
-### Required configuration
-
-Set these values in the Jarvis runtime environment:
+Set JARVIS_PUBLIC_URL to the exact origin users open in their browsers. Jarvis derives the callback as <JARVIS_PUBLIC_URL>/auth/callback. For a Docker host on a LAN, for example:
 
 ```env
-JARVIS_AUTH_ISSUER=https://auth.ikoyski.top
-JARVIS_OAUTH_REDIRECT_URI=https://jarvis.example.net/auth/callback
-JARVIS_KANBAN_MCP_URL=https://api.ikoyski.top/kanban-mcp/mcp
-JARVIS_HOMELAB_MCP_URL=https://homelab-mcp.ikoyski.top/mcp
+JARVIS_PUBLIC_URL=http://192.168.1.100:87
 JARVIS_SESSION_SECRET=<at-least-32-random-characters>
-JARVIS_COOKIE_SECURE=true
 JARVIS_DATA_DIR=/data
 ```
 
-Replace the example Jarvis hostname with the actual HTTPS URL used to access this deployment. The callback must be reachable by the browser and must exactly match the value registered at the Auth Server. Production startup fails if `JARVIS_OAUTH_REDIRECT_URI` or a sufficiently long `JARVIS_SESSION_SECRET` is missing.
+The Authorization Server must allow-list that exact callback URI for DCR. This is an Authorization Server operator setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet.
 
-In the private Auth Server configuration, add the same exact callback to the operator-controlled DCR allowlist:
-
-```yaml
-auth:
-  mcp:
-    client-registration:
-      enabled: true
-      additional-redirect-uris: https://jarvis.example.net/auth/callback
-```
-
-The Auth Server validates configured callbacks as exact HTTPS URLs (or exact HTTP loopback callbacks for local development); wildcards, query strings, fragments, user-info, and non-loopback HTTP are rejected. Do not broaden this allowlist. The Auth Server source change must be deployed before Jarvis can dynamically register the callback.
-
-The Docker Compose file mounts `jarvis_data` at `/data`. Jarvis stores only the two generated public client IDs and their issuer/callback binding in `/data/oauth-clients.json`, so container restarts do not create duplicate OAuth clients. Access and refresh tokens and browser sessions are intentionally memory-only; after a Jarvis restart, sign in again at `/login`. Keep the named volume backed up as application metadata, but it does not contain OAuth access tokens.
-
-Terminate TLS at a trusted reverse proxy. Restrict direct access to Jarvis's port and do not expose the service directly to the public internet. Keep `JARVIS_COOKIE_SECURE=true` for HTTPS deployments. Setting it to false is only appropriate for isolated local development over HTTP.
-
-### First connection
-
-1. Deploy the Auth Server change and configure the exact Jarvis callback in private Config Server settings.
-2. Configure the Jarvis environment values and persistent `jarvis_data` volume.
-3. Open `https://<your-jarvis-host>/login`.
-4. Select **Connect production services** and complete both OAuth consent flows.
-5. Confirm Kanban and Homelab show as connected, then open Jarvis.
-6. Verify tool discovery and perform a read-only Homelab call and a Kanban board-list call before testing any write operation.
+For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only; browser sessions and access/refresh tokens are memory-only, so users must reconnect after a Jarvis restart.
 
 ## Connecting Remote & Stateless MCP Servers
 
