@@ -1531,8 +1531,8 @@ export default function App() {
             {/* Right Generative WebUI Stage (only rendered when expanded) */}
             {isWebUiOpen && (
               <section className="lg:col-span-7 flex flex-col gap-3 min-h-0 h-[78dvh] lg:h-full">
-                <div className="flex items-center justify-between gap-2 shrink-0">
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0">
+                {webUiHistory.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0 shrink-0">
                     {webUiHistory.map((item, idx) => (
                       <button
                         key={`${item.title}-${idx}`}
@@ -1546,16 +1546,7 @@ export default function App() {
                       </button>
                     ))}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsWebUiOpen(false)}
-                    className="px-3 py-1.5 text-xs font-medium rounded-md border ui-control flex items-center gap-1.5 whitespace-nowrap shrink-0 ml-auto"
-                  >
-                    <PanelRightClose className="w-3.5 h-3.5 ui-accent-text" />
-                    <span>Hide</span>
-                  </button>
-                </div>
+                )}
 
                 <div className="flex-1 min-h-0 overflow-hidden">
                   <DynamicWebUiStage
