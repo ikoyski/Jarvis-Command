@@ -94,6 +94,30 @@ function absoluteHttpsEndpoint(raw: unknown, label: string): string {
   return parsed.toString();
 }
 
+
+function safePublicUrl(raw: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('JARVIS_PUBLIC_URL must be a valid absolute URL.');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const octets = host.split('.').map(Number);
+  const isPrivateIpv4 = octets.length === 4 && octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) &&
+    (octets[0] === 10 ||
+      (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+      (octets[0] === 192 && octets[1] === 168));
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && (isPrivateIpv4 || isLoopback))) {
+    throw new Error('JARVIS_PUBLIC_URL must use HTTPS, or HTTP on a private LAN/loopback address.');
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('JARVIS_PUBLIC_URL must not contain credentials, query parameters, or fragments.');
+  }
+  return parsed;
+}
+
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
@@ -129,7 +153,7 @@ export class JarvisOAuthManager {
     if (!publicUrlRaw) {
       throw new Error('JARVIS_PUBLIC_URL must be set to the URL users enter in their browser.');
     }
-    const publicUrl = safeUrl(publicUrlRaw, 'JARVIS_PUBLIC_URL', true);
+    const publicUrl = safePublicUrl(publicUrlRaw);
     if (publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash) {
       throw new Error('JARVIS_PUBLIC_URL must contain only the app origin, without a path, query, or fragment.');
     }
