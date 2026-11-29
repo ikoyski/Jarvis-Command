@@ -16,7 +16,7 @@ Use this skill when connecting remote MCP endpoints (such as `https://homelab-mc
 
 - `server/oauthManager.ts` owns protected-resource and Authorization Server metadata discovery, DCR, PKCE state/verifier handling, token refresh, and browser-session token storage.
 - Configure OAuth per MCP connection in the MCP Hub. Do not hardcode a provider issuer, resource URL, scope, audience, or central user identity into code or environment defaults.
-- Use the Authorization Server issuer and scopes discovered from metadata when available. The user may supply the issuer/scopes and an existing public Client ID when needed.
+- Discover the Authorization Server issuer from protected-resource metadata when available. Request only the scopes the MCP server requires; do not request every advertised scope as a default. The user may supply issuer/scopes and an existing public Client ID when needed.
 - Use Authorization Code + PKCE (S256); register a public client with DCR when the Authorization Server advertises a registration endpoint.
 - The exact callback is derived from `JARVIS_PUBLIC_URL` and ends in `/auth/callback`. It must be explicitly allow-listed by the Authorization Server operator. Private-LAN HTTP callbacks must be exact operator-configured URIs on a trusted LAN; HTTPS is preferred.
 - Persist only public DCR client registration metadata in `JARVIS_DATA_DIR/oauth-clients.json`. Access/refresh tokens remain server-side in memory, isolated per browser session. Jarvis itself must remain usable without any OAuth connection.
