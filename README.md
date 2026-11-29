@@ -135,7 +135,7 @@ JARVIS_DATA_DIR=/data
 
 The Authorization Server must allow-list that exact callback URI for DCR. This is an Authorization Server operator setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet.
 
-For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only; browser sessions and access/refresh tokens are memory-only, so users must reconnect after a Jarvis restart.
+For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only. Browser sessions, MCP connection definitions, and access/refresh tokens are memory-only; after a Jarvis restart, users must add their MCP connections and authorize them again. Existing DCR client IDs are reused when the issuer, callback, and scope match.
 
 ## Connecting Remote & Stateless MCP Servers
 
