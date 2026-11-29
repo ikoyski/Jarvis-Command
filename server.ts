@@ -43,7 +43,7 @@ function verifyAppPassword(password: unknown): boolean {
 function isAuthenticated(req: Request): boolean {
   if (!appPasswordEnabled) return true;
   const sessionId = getSessionId(req);
-  return Boolean(sessionId && authenticatedSessions.has(sessionId));
+  return Boolean(sessionId && authenticatedSessions.has(sessionId) && oauthManager.hasSession(sessionId));
 }
 
 function checkLoginRateLimit(req: Request): { allowed: boolean; retryAfterSeconds: number } {
