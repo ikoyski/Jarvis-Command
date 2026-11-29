@@ -9,10 +9,17 @@ export interface OAuthMcpConnection {
   id: string;
   name: string;
   url: string;
+  resourceUri?: string;
   transport: OAuthMcpTransport;
   issuer?: string;
   scope?: string;
   clientId?: string;
+}
+
+interface ProtectedResourceMetadata {
+  resource?: string;
+  authorization_servers?: string[];
+  scopes_supported?: string[];
 }
 
 interface AuthorizationServerMetadata {
@@ -20,6 +27,9 @@ interface AuthorizationServerMetadata {
   authorization_endpoint: string;
   token_endpoint: string;
   registration_endpoint?: string;
+  client_id_metadata_document_supported?: boolean;
+  authorization_response_iss_parameter_supported?: boolean;
+  code_challenge_methods_supported: string[];
 }
 
 interface RegisteredClient {
@@ -43,6 +53,7 @@ interface PendingAuthorization {
   tokenEndpoint: string;
   redirectUri: string;
   codeVerifier: string;
+  requireResponseIssuer: boolean;
 }
 
 interface JarvisSession {
@@ -89,10 +100,8 @@ function absoluteHttpsEndpoint(raw: unknown, label: string): string {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new Error('Authorization Server metadata is missing ' + label + '.');
   }
-  const parsed = safeUrl(raw, label);
-  return parsed.toString();
+  return safeUrl(raw, label).toString();
 }
-
 
 function safePublicUrl(raw: string): URL {
   let parsed: URL;
@@ -121,22 +130,43 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+function normalizeScope(value: string | undefined): string {
+  return (value || '').trim().split(/\s+/).filter(Boolean).join(' ');
+}
+
+function authParameter(header: string, name: string): string | undefined {
+  const pattern = new RegExp('(?:^|[,\\s])' + name + '\\s*=\\s*(?:"((?:\\\\.|[^"])*)"|([^,\\s]+))', 'i');
+  const match = header.match(pattern);
+  if (!match) return undefined;
+  return (match[1] || match[2] || '').replace(/\\(["\\])/g, '$1').trim() || undefined;
+}
+
 function validateConnection(input: Omit<OAuthMcpConnection, 'id'>): Omit<OAuthMcpConnection, 'id'> {
   const name = input.name.trim();
   if (!name || name.length > 100) throw new Error('MCP connection name must contain 1 to 100 characters.');
-  const url = safeUrl(input.url.trim(), 'MCP Server URL').toString();
+  const parsedUrl = safeUrl(input.url.trim(), 'MCP Server URL');
+  const url = parsedUrl.toString();
   if (!['streamable-http', 'stateless-http', 'sse'].includes(input.transport)) {
     throw new Error('Unsupported MCP transport for an OAuth connection.');
   }
-  const issuer = input.issuer?.trim() ? safeUrl(input.issuer.trim(), 'OAuth issuer').toString().replace(/\/$/, '') : undefined;
-  const scope = (input.scope || '').trim().replace(/\s+/g, ' ');
+  const issuerRaw = input.issuer?.trim();
+  if (issuerRaw) safeUrl(issuerRaw, 'OAuth issuer');
+  const scope = normalizeScope(input.scope);
   if (scope.length > 1000) throw new Error('OAuth scopes are too long.');
   const clientId = input.clientId?.trim() || undefined;
-  if (clientId && clientId.length > 512) throw new Error('OAuth Client ID is too long.');
-  return { name, url, transport: input.transport, issuer, scope, clientId };
+  if (clientId && clientId.length > 2048) throw new Error('OAuth Client ID is too long.');
+  return {
+    name,
+    url,
+    transport: input.transport,
+    issuer: issuerRaw,
+    scope: scope || undefined,
+    clientId,
+  };
 }
 
 export class JarvisOAuthManager {
+  private readonly publicUrl: URL;
   private readonly redirectUri: string;
   private readonly dataFile: string;
   private readonly sessions = new Map<string, JarvisSession>();
@@ -152,16 +182,34 @@ export class JarvisOAuthManager {
     if (!publicUrlRaw) {
       throw new Error('JARVIS_PUBLIC_URL must be set to the URL users enter in their browser.');
     }
-    const publicUrl = safePublicUrl(publicUrlRaw);
-    if (publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash) {
+    this.publicUrl = safePublicUrl(publicUrlRaw);
+    if (this.publicUrl.pathname !== '/' || this.publicUrl.search || this.publicUrl.hash) {
       throw new Error('JARVIS_PUBLIC_URL must contain only the app origin, without a path, query, or fragment.');
     }
-    this.redirectUri = new URL('/auth/callback', publicUrl).toString();
+    this.redirectUri = new URL('/auth/callback', this.publicUrl).toString();
 
     this.dataFile = path.resolve(
       process.env.JARVIS_DATA_DIR?.trim() || path.join(process.cwd(), 'data'),
       'oauth-clients.json'
     );
+  }
+
+  getClientMetadata(): Record<string, unknown> | undefined {
+    if (this.publicUrl.protocol !== 'https:') return undefined;
+    const clientId = this.getClientMetadataUrl();
+    return {
+      client_id: clientId,
+      client_name: 'Jarvis Command',
+      client_uri: this.publicUrl.toString(),
+      redirect_uris: [this.redirectUri],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    };
+  }
+
+  private getClientMetadataUrl(): string {
+    return new URL('/oauth/client-metadata.json', this.publicUrl).toString();
   }
 
   async initialize(): Promise<void> {
@@ -237,10 +285,51 @@ export class JarvisOAuthManager {
       ...validated,
       id: crypto.randomBytes(16).toString('hex'),
     };
-    const issuer = connection.issuer || await this.discoverIssuer(connection.url);
+
+    const resourceMetadata = await this.discoverProtectedResource(connection.url)
+      .catch((error) => {
+        if (!connection.issuer) throw error;
+        return undefined;
+      });
+
+    let issuer = connection.issuer;
+    if (resourceMetadata) {
+      const servers = resourceMetadata.authorization_servers || [];
+      if (!servers.length) {
+        throw new Error('Protected Resource Metadata does not advertise an Authorization Server.');
+      }
+      if (issuer && !servers.includes(issuer)) {
+        throw new Error('The configured issuer is not listed by this MCP server in Protected Resource Metadata.');
+      }
+      if (!issuer) {
+        if (servers.length > 1) {
+          throw new Error('This MCP server advertises multiple Authorization Servers. Enter the issuer you want to use.');
+        }
+        issuer = servers[0];
+      }
+
+      const resource = stringValue(resourceMetadata.resource) || connection.url;
+      connection.resourceUri = safeUrl(resource, 'Protected Resource identifier').toString();
+      const scopes = resourceMetadata.selectedScope ||
+        (resourceMetadata.scopes_supported?.length
+          ? resourceMetadata.scopes_supported.join(' ')
+          : '');
+      connection.scope = normalizeScope(scopes || connection.scope) || undefined;
+    } else {
+      connection.resourceUri = connection.url;
+      connection.scope = normalizeScope(connection.scope) || undefined;
+    }
+
+    if (!issuer) {
+      throw new Error('OAuth issuer discovery failed. Enter the Authorization Server issuer URL and try again.');
+    }
+    safeUrl(issuer, 'OAuth issuer');
     connection.issuer = issuer;
+
     const metadata = await this.getMetadata(issuer);
-    const clientId = connection.clientId || (await this.ensureClient(connection, metadata)).clientId;
+    const clientId = await this.resolveClientId(connection, metadata);
+    connection.clientId = clientId;
+
     const codeVerifier = crypto.randomBytes(32).toString('base64url');
     const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
     const state = crypto.randomBytes(32).toString('base64url');
@@ -252,6 +341,7 @@ export class JarvisOAuthManager {
       tokenEndpoint: metadata.token_endpoint,
       redirectUri: this.redirectUri,
       codeVerifier,
+      requireResponseIssuer: metadata.authorization_response_iss_parameter_supported === true,
     });
     session.lastActivityAt = Date.now();
 
@@ -263,21 +353,22 @@ export class JarvisOAuthManager {
     authorizationUrl.searchParams.set('state', state);
     authorizationUrl.searchParams.set('code_challenge', codeChallenge);
     authorizationUrl.searchParams.set('code_challenge_method', 'S256');
-    authorizationUrl.searchParams.set('resource', connection.url);
+    authorizationUrl.searchParams.set('resource', connection.resourceUri || connection.url);
     return { authorizationUrl: authorizationUrl.toString(), connection };
+  }
+
+  validateAuthorizationResponse(sessionId: string, state: string, responseIssuer?: string): void {
+    this.takePendingAuthorization(sessionId, state, responseIssuer);
   }
 
   async completeAuthorization(
     sessionId: string,
     code: string,
-    state: string
+    state: string,
+    responseIssuer?: string
   ): Promise<OAuthMcpConnection> {
     const session = this.requireSession(sessionId);
-    const pending = session.pending.get(state);
-    if (!pending) {
-      throw new Error('The OAuth state is missing, expired, or does not match this browser session.');
-    }
-    session.pending.delete(state);
+    const pending = this.takePendingAuthorization(sessionId, state, responseIssuer);
 
     const body = new URLSearchParams({
       grant_type: 'authorization_code',
@@ -285,13 +376,33 @@ export class JarvisOAuthManager {
       code,
       redirect_uri: pending.redirectUri,
       code_verifier: pending.codeVerifier,
-      resource: pending.connection.url,
+      resource: pending.connection.resourceUri || pending.connection.url,
     });
     const payload = await this.postToken(pending.tokenEndpoint, body);
     session.tokens.set(pending.connection.id, this.parseTokenSet(payload, pending.connection.scope || ''));
     session.connections.set(pending.connection.id, pending.connection);
     session.lastActivityAt = Date.now();
     return pending.connection;
+  }
+
+  private takePendingAuthorization(
+    sessionId: string,
+    state: string,
+    responseIssuer?: string
+  ): PendingAuthorization {
+    const session = this.requireSession(sessionId);
+    const pending = session.pending.get(state);
+    if (!pending) {
+      throw new Error('The OAuth state is missing, expired, or does not match this browser session.');
+    }
+    session.pending.delete(state);
+    if (responseIssuer && responseIssuer !== pending.issuer) {
+      throw new Error('The Authorization Server issuer in the callback does not match the server used to start authorization.');
+    }
+    if (pending.requireResponseIssuer && !responseIssuer) {
+      throw new Error('The Authorization Server metadata requires an issuer parameter, but the callback omitted it.');
+    }
+    return pending;
   }
 
   async getAccessToken(sessionId: string, connectionId: string): Promise<string> {
@@ -366,80 +477,119 @@ export class JarvisOAuthManager {
     return session;
   }
 
-  private async discoverIssuer(resourceUrl: string): Promise<string> {
+  private async discoverProtectedResource(resourceUrl: string): Promise<ProtectedResourceMetadata & { selectedScope?: string }> {
     const resource = new URL(resourceUrl);
-    const initial = await fetch(resource, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(10000) });
-    const challenge = initial.headers.get('www-authenticate') || '';
-    const match = challenge.match(/resource_metadata\s*=\s*"?([^",\s]+)"?/i);
+    let challenge = '';
+    try {
+      const initial = await fetch(resource, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(10000),
+      });
+      challenge = initial.headers.get('www-authenticate') || '';
+    } catch {
+      // Well-known URI discovery below can still succeed when an endpoint rejects GET.
+    }
+
+    const metadataLocation = authParameter(challenge, 'resource_metadata');
     const candidates: string[] = [];
-    if (match?.[1]) {
+    if (metadataLocation) {
       try {
-        candidates.push(safeUrl(new URL(match[1], resource).toString(), 'Protected-resource metadata URL').toString());
+        candidates.push(safeUrl(new URL(metadataLocation, resource).toString(), 'Protected-resource metadata URL').toString());
       } catch {
         // Ignore unsafe metadata URLs supplied by an MCP endpoint.
       }
     }
+
     const resourcePath = resource.pathname === '/' ? '' : resource.pathname;
-    for (const candidate of [
-      new URL('/.well-known/oauth-protected-resource' + resourcePath, resource.origin).toString(),
-      new URL('/.well-known/oauth-protected-resource', resource.origin).toString(),
-    ]) {
-      try {
-        candidates.push(safeUrl(candidate, 'Protected-resource metadata URL').toString());
-      } catch {
-        // Do not fetch private or loopback metadata targets.
+    if (!metadataLocation) {
+      for (const candidate of [
+        new URL('/.well-known/oauth-protected-resource' + resourcePath, resource.origin).toString(),
+        new URL('/.well-known/oauth-protected-resource', resource.origin).toString(),
+      ]) {
+        try {
+          candidates.push(safeUrl(candidate, 'Protected-resource metadata URL').toString());
+        } catch {
+          // Do not fetch private or loopback metadata targets.
+        }
       }
     }
 
     for (const candidate of [...new Set(candidates)]) {
       try {
-        const response = await fetch(candidate, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+        const response = await fetch(candidate, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(10000),
+        });
         if (!response.ok) continue;
-        const metadata = await response.json() as { authorization_servers?: unknown };
-        const servers = metadata.authorization_servers;
-        if (Array.isArray(servers) && typeof servers[0] === 'string') {
-          return safeUrl(servers[0], 'Discovered OAuth issuer').toString().replace(/\/$/, '');
+        const metadata = await response.json() as ProtectedResourceMetadata;
+        if (!Array.isArray(metadata.authorization_servers) ||
+            !metadata.authorization_servers.every((entry) => typeof entry === 'string')) {
+          continue;
         }
+        const issuers = metadata.authorization_servers;
+        for (const value of issuers) safeUrl(value, 'Discovered OAuth issuer');
+        const supportedScopes = Array.isArray(metadata.scopes_supported)
+          ? metadata.scopes_supported.filter((scope) => typeof scope === 'string' && scope.trim())
+          : [];
+        const challengeScope = authParameter(challenge, 'scope');
+        return {
+          resource: metadata.resource,
+          authorization_servers: issuers,
+          scopes_supported: supportedScopes,
+          selectedScope: challengeScope || supportedScopes.join(' '),
+        };
       } catch {
-        // Try the next standards-based protected-resource metadata location.
+        // Continue to the next standards-compliant metadata location.
       }
     }
-    throw new Error('OAuth issuer discovery failed for this MCP server. Enter its Authorization Server issuer URL and try again.');
+    throw new Error('Protected Resource Metadata discovery failed. Enter a supported Authorization Server issuer and retry.');
   }
 
   private async getMetadata(issuer: string): Promise<AuthorizationServerMetadata> {
     const cached = this.metadata.get(issuer);
     if (cached) return cached;
+
     const issuerUrl = safeUrl(issuer, 'OAuth issuer');
-    const wellKnownPath = issuerUrl.pathname === '/'
-      ? '/.well-known/oauth-authorization-server'
-      : '/.well-known/oauth-authorization-server' + issuerUrl.pathname;
+    const issuerPath = issuerUrl.pathname === '/' ? '' : issuerUrl.pathname.replace(/\/$/, '');
     const candidates = [
-      new URL(wellKnownPath, issuerUrl.origin).toString(),
-      new URL('.well-known/oauth-authorization-server', issuerUrl.toString().replace(/\/?$/, '/')).toString(),
+      new URL('/.well-known/oauth-authorization-server' + issuerPath, issuerUrl.origin).toString(),
+      new URL('/.well-known/openid-configuration' + issuerPath, issuerUrl.origin).toString(),
+      new URL((issuerPath || '') + '/.well-known/openid-configuration', issuerUrl.origin).toString(),
     ];
+
     let payload: Record<string, unknown> | undefined;
     for (const candidate of [...new Set(candidates)]) {
       try {
-        const response = await fetch(candidate, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-        if (response.ok) {
-          payload = await response.json() as Record<string, unknown>;
-          break;
-        }
+        const response = await fetch(candidate, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!response.ok) continue;
+        payload = await response.json() as Record<string, unknown>;
+        break;
       } catch {
-        // Continue to the alternate RFC 8414 location.
+        // Continue to the next RFC 8414 or OpenID Connect Discovery URL.
       }
     }
-    if (!payload) throw new Error('Unable to retrieve OAuth Authorization Server metadata from the configured issuer.');
-    const metadataIssuer = stringValue(payload.issuer);
-    const normalizedMetadataIssuer = metadataIssuer?.replace(/\/$/, '');
+
+    if (!payload) throw new Error('Unable to retrieve OAuth or OpenID Connect Authorization Server metadata.');
+    if (payload.issuer !== issuer) {
+      throw new Error('Authorization Server metadata does not declare the exact configured issuer identifier.');
+    }
     if (
-      normalizedMetadataIssuer !== issuer.replace(/\/$/, '') ||
       typeof payload.authorization_endpoint !== 'string' ||
       typeof payload.token_endpoint !== 'string'
     ) {
-      throw new Error('Authorization Server metadata is missing required endpoints or declares a different issuer.');
+      throw new Error('Authorization Server metadata is missing required authorization or token endpoints.');
     }
+    const challengeMethods = Array.isArray(payload.code_challenge_methods_supported)
+      ? payload.code_challenge_methods_supported.filter((method) => typeof method === 'string')
+      : [];
+    if (!challengeMethods.includes('S256')) {
+      throw new Error('Authorization Server metadata does not advertise PKCE S256 support. Jarvis will not start an OAuth flow without advertised PKCE support.');
+    }
+
     const metadata: AuthorizationServerMetadata = {
       issuer,
       authorization_endpoint: absoluteHttpsEndpoint(payload.authorization_endpoint, 'authorization_endpoint'),
@@ -447,32 +597,60 @@ export class JarvisOAuthManager {
       registration_endpoint: payload.registration_endpoint
         ? absoluteHttpsEndpoint(payload.registration_endpoint, 'registration_endpoint')
         : undefined,
+      client_id_metadata_document_supported: payload.client_id_metadata_document_supported === true,
+      authorization_response_iss_parameter_supported: payload.authorization_response_iss_parameter_supported === true,
+      code_challenge_methods_supported: challengeMethods,
     };
     this.metadata.set(issuer, metadata);
     return metadata;
+  }
+
+  private async resolveClientId(
+    connection: OAuthMcpConnection,
+    metadata: AuthorizationServerMetadata
+  ): Promise<string> {
+    if (connection.clientId) return connection.clientId;
+
+    if (
+      this.publicUrl.protocol === 'https:' &&
+      metadata.client_id_metadata_document_supported === true
+    ) {
+      return this.getClientMetadataUrl();
+    }
+
+    const registered = await this.ensureClient(connection, metadata);
+    return registered.clientId;
   }
 
   private async ensureClient(
     connection: OAuthMcpConnection,
     metadata: AuthorizationServerMetadata
   ): Promise<RegisteredClient> {
-    const cacheKey = [connection.issuer || metadata.issuer, this.redirectUri, connection.scope || ''].join('|');
+    const cacheKey = [metadata.issuer, this.redirectUri, connection.scope || ''].join('|');
     const cached = this.clients.get(cacheKey);
     if (cached) return cached;
     if (!metadata.registration_endpoint) {
-      throw new Error('This Authorization Server does not advertise Dynamic Client Registration. Provide an existing public OAuth Client ID.');
+      throw new Error('This Authorization Server supports neither Client ID Metadata Documents for this deployment nor Dynamic Client Registration. Enter a pre-registered public Client ID.');
     }
+
+    const applicationType = this.publicUrl.hostname === 'localhost' ||
+      this.publicUrl.hostname === '127.0.0.1'
+      ? 'native'
+      : 'web';
+    const registrationRequest = {
+      client_name: 'Jarvis Command',
+      redirect_uris: [this.redirectUri],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+      application_type: applicationType,
+      ...(connection.scope ? { scope: connection.scope } : {}),
+    };
+
     const response = await fetch(metadata.registration_endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        client_name: 'Jarvis Command',
-        redirect_uris: [this.redirectUri],
-        grant_types: ['authorization_code', 'refresh_token'],
-        response_types: ['code'],
-        token_endpoint_auth_method: 'none',
-        ...(connection.scope ? { scope: connection.scope } : {}),
-      }),
+      body: JSON.stringify(registrationRequest),
       signal: AbortSignal.timeout(15000),
     });
     const payload = await this.readJsonResponse(response, 'Dynamic Client Registration');
@@ -502,7 +680,7 @@ export class JarvisOAuthManager {
         grant_type: 'refresh_token',
         client_id: connection.clientId || this.findClientId(issuer, connection.scope || ''),
         refresh_token: current.refreshToken || '',
-        resource: connection.url,
+        resource: connection.resourceUri || connection.url,
       });
       if (connection.scope) body.set('scope', connection.scope);
       const payload = await this.postToken(metadata.token_endpoint, body);
