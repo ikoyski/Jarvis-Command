@@ -109,12 +109,14 @@ async function removeSessionManager(sessionId: string): Promise<void> {
 }
 
 async function cleanupExpiredSessions(): Promise<void> {
+  const expired = new Set(oauthManager.cleanupExpiredSessions());
   const cutoff = Date.now() - 12 * 60 * 60 * 1000;
   for (const [sessionId, entry] of sessionManagers.entries()) {
-    if (entry.lastUsedAt < cutoff) {
-      await removeSessionManager(sessionId);
-      oauthManager.logout(sessionId);
-    }
+    if (entry.lastUsedAt < cutoff) expired.add(sessionId);
+  }
+  for (const sessionId of expired) {
+    await removeSessionManager(sessionId);
+    oauthManager.logout(sessionId);
   }
 }
 
@@ -195,9 +197,19 @@ const loginPage = String.raw`<!doctype html>
     if (error) document.getElementById('error').textContent = error;
     fetch('/api/auth/status').then(r => r.json()).then(data => {
       const status = document.getElementById('status');
-      const line = (name, value) => '<div>' + name + ': <strong class="' + (value.connected ? 'ok' : '') + '">' + (value.connected ? 'Connected' : 'Not connected') + '</strong></div>';
-      status.innerHTML = '<div>Identity: ' + (data.email || 'Not signed in') + '</div>' +
-        line('Kanban', data.resources.kanban) + line('Homelab', data.resources.homelab);
+      status.replaceChildren();
+      const identity = document.createElement('div');
+      identity.textContent = 'Identity: ' + (data.email || 'Not signed in');
+      status.appendChild(identity);
+      for (const name of ['kanban', 'homelab']) {
+        const row = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.className = data.resources[name].connected ? 'ok' : '';
+        strong.textContent = data.resources[name].connected ? 'Connected' : 'Not connected';
+        row.textContent = name === 'kanban' ? 'Kanban: ' : 'Homelab: ';
+        row.appendChild(strong);
+        status.appendChild(row);
+      }
       if (data.authenticated) {
         const open = document.createElement('a');
         open.href = '/';
@@ -206,7 +218,10 @@ const loginPage = String.raw`<!doctype html>
       }
       if (data.connectionErrors) {
         for (const value of Object.values(data.connectionErrors)) {
-          const p = document.createElement('p'); p.className = 'error'; p.textContent = value; status.appendChild(p);
+          const p = document.createElement('p');
+          p.className = 'error';
+          p.textContent = value;
+          status.appendChild(p);
         }
       }
     }).catch(() => { document.getElementById('status').textContent = 'Unable to read connection status.'; });
@@ -233,6 +248,9 @@ async function startServer() {
     try {
       const sessionId = ensureSessionId(req, res);
       const status = oauthManager.getStatus(sessionId);
+      if (status.resources.kanban.connected && status.resources.homelab.connected) {
+        return res.redirect('/');
+      }
       const resource: OAuthResource = status.resources.kanban.connected ? 'homelab' : 'kanban';
       const authorizationUrl = await oauthManager.createAuthorizationUrl(sessionId, resource);
       res.redirect(authorizationUrl);
