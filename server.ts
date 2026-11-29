@@ -40,9 +40,12 @@ if (
 }
 const publicUrl = process.env.JARVIS_PUBLIC_URL?.trim() ||
   (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:' + (process.env.PORT || '3000'));
-const publicUrlIsHttps = publicUrl.startsWith('https://');
+const publicUrlIsHttps = publicUrl.toLowerCase().startsWith('https://');
 if (publicUrlIsHttps && configuredCookieSecure === 'false') {
   throw new Error('JARVIS_COOKIE_SECURE cannot be false when JARVIS_PUBLIC_URL uses HTTPS.');
+}
+if (publicUrl && !publicUrlIsHttps && configuredCookieSecure === 'true') {
+  throw new Error('JARVIS_COOKIE_SECURE cannot be true when JARVIS_PUBLIC_URL uses HTTP; browsers will not send Secure cookies over HTTP.');
 }
 const secureCookies = configuredCookieSecure === 'true' || (!configuredCookieSecure && publicUrlIsHttps);
 
@@ -498,19 +501,19 @@ async function startServer() {
 
   app.delete('/api/mcp/servers/:id', async (req, res) => {
     try {
-      const existing = mcpManager.listServers().find((server) => server.id === req.params.id);
+      const requestedId = String(req.params.id || '');
+      const existing = mcpManager.listServers().find((server) => server.id === requestedId);
       const sessionId = ensureSessionId(req, res);
-      if (existing) {
-        const oauthConnection = oauthManager.getConnections(sessionId).find((connection) =>
-          connection.name === existing.name && connection.url === existing.url
-        );
-        if (oauthConnection) {
-          oauthManager.removeConnection(sessionId, oauthConnection.id);
-          connectedTokens.get(sessionId)?.delete(oauthConnection.id);
-          connectionErrors.get(sessionId)?.delete(oauthConnection.id);
-        }
+      const oauthConnection = oauthManager.getConnections(sessionId).find((connection) =>
+        requestedId === 'oauth-' + connection.id ||
+        (existing && connection.name === existing.name && connection.url === existing.url)
+      );
+      if (oauthConnection) {
+        oauthManager.removeConnection(sessionId, oauthConnection.id);
+        connectedTokens.get(sessionId)?.delete(oauthConnection.id);
+        connectionErrors.get(sessionId)?.delete(oauthConnection.id);
       }
-      await mcpManager.removeServer(req.params.id);
+      if (existing) await mcpManager.removeServer(requestedId);
       res.json({
         servers: mcpManager.listServers(),
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
