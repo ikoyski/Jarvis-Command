@@ -760,11 +760,12 @@ async function runClaudeDockerOrBridgeTurn(params: {
 
   if (bridgeUrl) {
     const serverConfigs = (mcpConfig as { mcpServers?: Record<string, { headers?: Record<string, string> }> }).mcpServers || {};
-    const hasAuthorizationHeaders = Object.values(serverConfigs).some((server) =>
-      Object.keys(server.headers || {}).some((header) => header.toLowerCase() === 'authorization')
+    const hasConfiguredHeaders = Object.values(serverConfigs).some((server) =>
+      Object.keys(server.headers || {}).length > 0
     );
-    if (hasAuthorizationHeaders && bridgeUrl.protocol !== 'https:') {
-      throw new Error('Authenticated MCP credentials will not be forwarded to a non-HTTPS Claude Code bridge.');
+    if (hasConfiguredHeaders && bridgeUrl.protocol !== 'https:') {
+      throw new Error('MCP credentials will not be forwarded to a non-HTTPS Claude Code bridge.');
+    }
     }
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const bridgeToken = process.env.CLAUDE_CODE_BRIDGE_TOKEN?.trim();
