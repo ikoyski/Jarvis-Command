@@ -870,6 +870,7 @@ export class McpHubManager {
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
+        'MCP-Protocol-Version': '2025-11-25',
         ...headers,
       },
       body: JSON.stringify(payload),
@@ -978,7 +979,7 @@ export class McpHubManager {
 
     const tryStatelessConnect = async () => {
       await this.sendStatelessJsonRpc(validatedUrl.toString(), headers, 'initialize', {
-        protocolVersion: '2024-11-05',
+        protocolVersion: '2025-11-25',
         capabilities: {},
         clientInfo: { name: clientName, version: '1.0.0' },
       });
