@@ -207,8 +207,11 @@ async function startServer() {
       return res.status(400).send('The Jarvis browser session is missing or expired. Return to Jarvis and start the connection again.');
     }
     try {
-      if (providerError || !code || !state) {
-        if (state) oauthManager.validateAuthorizationResponse(sessionId, state, responseIssuer);
+      if (!state) {
+        return res.type('text').status(400).send('OAuth callback did not include a valid state value. Return to Jarvis and try again.');
+      }
+      if (providerError || !code) {
+        oauthManager.validateAuthorizationResponse(sessionId, state, responseIssuer);
         if (providerError) {
           return res.type('text').status(400).send('OAuth authorization failed: ' + providerError + '. Return to Jarvis and try again.');
         }
