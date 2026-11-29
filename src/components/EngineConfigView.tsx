@@ -1,12 +1,15 @@
-import { Check, Copy, Cpu, Terminal } from 'lucide-react';
+import { Check, Copy, Cpu, Palette, Terminal } from 'lucide-react';
 import { useState } from 'react';
+import { THEME_OPTIONS, type ThemeId } from '../config/themes.ts';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
 interface EngineConfigViewProps {
   status: AgentEngineStatus | null;
   preferredMode: EngineMode;
   claudeMcpConfig: Record<string, unknown>;
+  activeTheme: ThemeId;
   onChangeMode: (mode: EngineMode) => void;
+  onChangeTheme: (theme: ThemeId) => void;
 }
 
 const ENGINE_OPTIONS: Array<{
@@ -63,7 +66,9 @@ export function EngineConfigView({
   status,
   preferredMode,
   claudeMcpConfig,
+  activeTheme,
   onChangeMode,
+  onChangeTheme,
 }: EngineConfigViewProps) {
   const [copied, setCopied] = useState(false);
   const configText = JSON.stringify(claudeMcpConfig, null, 2);
@@ -80,21 +85,49 @@ export function EngineConfigView({
 
   return (
     <div className="max-w-[1200px] mx-auto space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b ui-border">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-100">
-            Agent Engine & LAN Docker Bridge
+          <h1 className="text-2xl font-semibold ui-text-primary">
+            Agent Engine & Console Theme
           </h1>
-          <p className="text-sm text-slate-400 mt-1">
-            Route voice commands to your LAN Claude Code Docker container, OpenRouter, or the built-in MCP orchestrator.
+          <p className="text-sm ui-text-muted mt-1">
+            Route voice commands to your LAN Claude Code container, OpenRouter, or Gemini 4, and customize the interface theme.
           </p>
         </div>
         {status && (
-          <div className="text-xs text-slate-300">
+          <div className="text-xs ui-text-secondary">
             Effective Runtime:{' '}
-            <span className="text-sky-300 font-medium">{status.effectiveEngine}</span>
+            <span className="ui-accent-text font-medium">{status.effectiveEngine}</span>
           </div>
         )}
+      </div>
+
+      <div className="p-5 rounded-xl border ui-surface space-y-4">
+        <div className="flex items-center gap-2">
+          <Palette className="w-4 h-4 ui-accent-text" />
+          <h2 className="text-base font-semibold ui-text-primary">Console Theme</h2>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {THEME_OPTIONS.map((t) => {
+            const isSelected = activeTheme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => onChangeTheme(t.id)}
+                className={`text-left p-3.5 rounded-lg border transition-colors flex flex-col justify-between gap-2 ${
+                  isSelected ? 'ui-accent-soft' : 'ui-subsurface hover:ui-accent-border'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold ui-text-primary">{t.label}</span>
+                  {isSelected && <Check className="w-3.5 h-3.5 ui-accent-text shrink-0" />}
+                </div>
+                <p className="text-[11px] ui-text-muted leading-snug">{t.description}</p>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -115,30 +148,28 @@ export function EngineConfigView({
               type="button"
               onClick={() => onChangeMode(opt.mode)}
               className={`text-left p-5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
-                active
-                  ? 'bg-sky-500/[0.07] border-sky-500/60'
-                  : 'bg-[#0F1521] border-slate-800/80 hover:border-slate-700'
+                active ? 'ui-accent-soft' : 'ui-surface hover:ui-accent-border'
               }`}
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-sky-400 shrink-0" />
-                    <span className="text-sm font-semibold text-slate-100">{opt.title}</span>
+                    <Cpu className="w-4 h-4 ui-accent-text shrink-0" />
+                    <span className="text-sm font-semibold ui-text-primary">{opt.title}</span>
                   </div>
                   {active && (
-                    <span className="text-xs font-medium text-sky-300 flex items-center gap-1 shrink-0">
+                    <span className="text-xs font-medium ui-accent-text flex items-center gap-1 shrink-0">
                       <Check className="w-3.5 h-3.5" />
                       Selected
                     </span>
                   )}
                 </div>
-                <div className="text-[11px] font-mono text-slate-400 mt-1.5">{opt.subtitle}</div>
-                <p className="text-xs text-slate-300 mt-2.5 leading-relaxed">{opt.detail}</p>
+                <div className="text-[11px] font-mono ui-text-muted mt-1.5">{opt.subtitle}</div>
+                <p className="text-xs ui-text-secondary mt-2.5 leading-relaxed">{opt.detail}</p>
               </div>
 
               {unavailable && (
-                <div className="text-[11px] text-amber-300 pt-2 border-t border-slate-800/80">
+                <div className="text-[11px] ui-status-warn pt-2 border-t ui-border">
                   {opt.mode === 'claude-code-cli' && 'No local `claude` binary on PATH.'}
                   {opt.mode === 'claude-docker-bridge' &&
                     'Set CLAUDE_CODE_BRIDGE_URL or CLAUDE_CODE_DOCKER_CONTAINER in env.'}
@@ -153,16 +184,16 @@ export function EngineConfigView({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="p-5 rounded-xl border border-slate-800/80 bg-[#0F1521] space-y-4">
-          <h2 className="text-base font-semibold text-slate-100">Host & LAN Connections</h2>
-          <div className="divide-y divide-slate-800/80 text-xs">
+        <div className="p-5 rounded-xl border ui-surface space-y-4">
+          <h2 className="text-base font-semibold ui-text-primary">Host & LAN Connections</h2>
+          <div className="divide-y ui-border text-xs">
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-slate-400">Claude Code Docker / LAN Bridge</span>
+              <span className="ui-text-muted">Claude Code Docker / LAN Bridge</span>
               <span
                 className={
                   status?.claudeBridgeConfigured || status?.claudeDockerContainer
-                    ? 'text-emerald-400'
-                    : 'text-slate-300'
+                    ? 'ui-status-ok'
+                    : 'ui-text-secondary'
                 }
               >
                 {status?.claudeBridgeConfigured
@@ -173,22 +204,22 @@ export function EngineConfigView({
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-slate-400">OpenRouter Claude</span>
-              <span className={status?.openRouterConfigured ? 'text-emerald-400' : 'text-slate-300'}>
+              <span className="ui-text-muted">OpenRouter Claude</span>
+              <span className={status?.openRouterConfigured ? 'ui-status-ok' : 'ui-text-secondary'}>
                 {status?.openRouterConfigured
                   ? `Ready (${status.openRouterModel})`
                   : 'Optional · Set OPENROUTER_API_KEY'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-slate-400">Home Assistant LAN Bridge</span>
+              <span className="ui-text-muted">Home Assistant LAN Bridge</span>
               <span
                 className={
                   status?.homeAssistantLiveConfigured
-                    ? 'text-emerald-400'
+                    ? 'ui-status-ok'
                     : status?.homeAssistantUrlConfigured
-                      ? 'text-amber-300'
-                      : 'text-slate-300'
+                      ? 'ui-status-warn'
+                      : 'ui-text-secondary'
                 }
               >
                 {status?.homeAssistantLiveConfigured
@@ -199,41 +230,41 @@ export function EngineConfigView({
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="text-slate-400">Gemini Agent & Voice TTS</span>
-              <span className={status?.geminiConfigured ? 'text-emerald-400' : 'text-amber-300'}>
+              <span className="ui-text-muted">Gemini Agent & Voice TTS</span>
+              <span className={status?.geminiConfigured ? 'ui-status-ok' : 'ui-status-warn'}>
                 {status?.geminiConfigured ? 'Ready' : 'Configure GEMINI_API_KEY in Secrets'}
               </span>
             </div>
           </div>
 
-          <p className="text-xs text-slate-400 leading-relaxed pt-2">
-            Because private LAN addresses (such as <code className="text-slate-200">192.168.x.x</code>) are unreachable from the cloud preview sandbox, deploy this container on your LAN Docker host using the included{' '}
-            <code className="text-slate-200">docker-compose.yml</code> or expose your bridge/OpenRouter key via environment secrets.
+          <p className="text-xs ui-text-muted leading-relaxed pt-2">
+            Because private LAN addresses (such as <code className="ui-text-secondary">192.168.x.x</code>) are unreachable from the cloud preview sandbox, deploy this container on your LAN Docker host using the included{' '}
+            <code className="ui-text-secondary">docker-compose.yml</code> or expose your bridge/OpenRouter key via environment secrets.
           </p>
         </div>
 
-        <div className="p-5 rounded-xl border border-slate-800/80 bg-[#0F1521] space-y-3">
+        <div className="p-5 rounded-xl border ui-surface space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-sky-400" />
-              <h2 className="text-base font-semibold text-slate-100">
+              <Terminal className="w-4 h-4 ui-accent-text" />
+              <h2 className="text-base font-semibold ui-text-primary">
                 Generated Claude Code .mcp.json
               </h2>
             </div>
             <button
               type="button"
               onClick={handleCopy}
-              className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-500/60 flex items-center gap-1.5"
+              className="px-3 py-1.5 text-xs font-medium rounded-md border ui-control flex items-center gap-1.5"
             >
               {copied ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                <Check className="w-3.5 h-3.5 ui-status-ok" />
               ) : (
                 <Copy className="w-3.5 h-3.5" />
               )}
               <span>{copied ? 'Copied' : 'Copy JSON'}</span>
             </button>
           </div>
-          <pre className="p-4 rounded-lg border border-slate-800 bg-[#080C14] text-xs font-mono text-slate-200 overflow-x-auto max-h-60">
+          <pre className="p-4 rounded-lg border ui-code text-xs font-mono overflow-x-auto max-h-60">
             <code>{configText}</code>
           </pre>
         </div>

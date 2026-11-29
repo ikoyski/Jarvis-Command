@@ -3,7 +3,11 @@ import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrator.ts';
-import { synthesizePersonaSpeech, transcribeAudioClip } from './server/geminiClient.ts';
+import {
+  TtsQuotaError,
+  synthesizePersonaSpeech,
+  transcribeAudioClip,
+} from './server/geminiClient.ts';
 import { mcpManager } from './server/mcpManager.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
@@ -95,6 +99,9 @@ async function startServer() {
 
       res.json(audio);
     } catch (err) {
+      if (err instanceof TtsQuotaError) {
+        return res.status(429).json({ error: err.message, code: err.code });
+      }
       const message = err instanceof Error ? err.message : 'TTS synthesis failed';
       res.status(500).json({ error: message });
     }
@@ -133,11 +140,27 @@ async function startServer() {
 
   app.post('/api/mcp/servers', async (req, res) => {
     try {
-      const { name, transport, url, bearerToken, command, args, description } = req.body as {
+      const {
+        name,
+        transport,
+        url,
+        bearerToken,
+        clientId,
+        clientSecret,
+        headerMode,
+        customHeaders,
+        command,
+        args,
+        description,
+      } = req.body as {
         name?: string;
-        transport?: 'streamable-http' | 'sse' | 'stdio-config';
+        transport?: 'streamable-http' | 'stateless-http' | 'sse' | 'stdio-config';
         url?: string;
         bearerToken?: string;
+        clientId?: string;
+        clientSecret?: string;
+        headerMode?: 'auto' | 'cloudflare-access' | 'custom';
+        customHeaders?: Record<string, string>;
         command?: string;
         args?: string[];
         description?: string;
@@ -168,11 +191,32 @@ async function startServer() {
         return res.status(400).json({ error: 'MCP Server URL is required.' });
       }
 
+      const resolvedTransport: 'streamable-http' | 'stateless-http' | 'sse' =
+        transport === 'stateless-http'
+          ? 'stateless-http'
+          : transport === 'sse'
+            ? 'sse'
+            : 'streamable-http';
+
+      const resolvedHeaderMode: 'auto' | 'cloudflare-access' | 'custom' =
+        headerMode === 'cloudflare-access' || headerMode === 'custom' ? headerMode : 'auto';
+
+      const sanitizedCustomHeaders =
+        customHeaders && typeof customHeaders === 'object' && !Array.isArray(customHeaders)
+          ? Object.fromEntries(
+              Object.entries(customHeaders).map(([k, v]) => [String(k), String(v)])
+            )
+          : undefined;
+
       const entry = await mcpManager.addRemoteMcpServer({
         name: name.trim(),
-        transport: transport === 'sse' ? 'sse' : 'streamable-http',
+        transport: resolvedTransport,
         url: url.trim(),
-        bearerToken,
+        bearerToken: typeof bearerToken === 'string' ? bearerToken : undefined,
+        clientId: typeof clientId === 'string' ? clientId : undefined,
+        clientSecret: typeof clientSecret === 'string' ? clientSecret : undefined,
+        headerMode: resolvedHeaderMode,
+        customHeaders: sanitizedCustomHeaders,
       });
 
       res.json({

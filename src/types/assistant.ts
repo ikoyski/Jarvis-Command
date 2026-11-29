@@ -13,6 +13,9 @@ export interface VoicePersona {
   webSpeechLang: string;
   webSpeechPitch: number;
   webSpeechRate: number;
+  webSpeechGender?: 'male' | 'female';
+  webSpeechAccentLangs?: string[];
+  audioEffect?: 'none' | 'terran-adjutant' | 'terran-comms';
 }
 
 export interface McpToolInfo {
@@ -25,7 +28,7 @@ export interface McpToolInfo {
 export interface McpServerSummary {
   id: string;
   name: string;
-  transport: 'builtin' | 'streamable-http' | 'sse' | 'stdio-config';
+  transport: 'builtin' | 'streamable-http' | 'stateless-http' | 'sse' | 'stdio-config';
   status: 'connected' | 'disconnected' | 'error';
   url?: string;
   command?: string;

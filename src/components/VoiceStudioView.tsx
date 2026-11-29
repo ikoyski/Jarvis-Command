@@ -65,15 +65,15 @@ export function VoiceStudioView({
 
   return (
     <div className="max-w-[1200px] mx-auto space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b ui-border">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-100">Voice Persona Studio</h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="text-2xl font-semibold ui-text-primary">Voice Persona Studio</h1>
+          <p className="text-sm ui-text-muted mt-1">
             Select a preset character voice or craft a custom accent and cadence for spoken responses.
           </p>
         </div>
         {errorMsg && (
-          <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+          <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
             {errorMsg}
           </div>
         )}
@@ -87,23 +87,21 @@ export function VoiceStudioView({
             <div
               key={persona.id}
               className={`p-5 rounded-xl border transition-colors flex flex-col justify-between gap-4 ${
-                isActive
-                  ? 'bg-sky-500/[0.07] border-sky-500/60'
-                  : 'bg-[#0F1521] border-slate-800/80 hover:border-slate-700'
+                isActive ? 'ui-accent-soft' : 'ui-surface hover:ui-accent-border'
               }`}
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
-                  <h2 className="text-base font-semibold text-slate-100">{persona.name}</h2>
+                  <h2 className="text-base font-semibold ui-text-primary">{persona.name}</h2>
                   {isActive && (
-                    <span className="text-xs font-medium text-sky-300 flex items-center gap-1 shrink-0">
+                    <span className="text-xs font-medium ui-accent-text flex items-center gap-1 shrink-0">
                       <Check className="w-3.5 h-3.5" />
                       Active
                     </span>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 text-xs text-slate-400 mt-1">
+                <div className="flex items-center gap-2 text-xs ui-text-muted mt-1">
                   <span>{persona.originLabel}</span>
                   <span aria-hidden="true">·</span>
                   <span>{persona.accentRegion}</span>
@@ -111,11 +109,11 @@ export function VoiceStudioView({
                   <span className="font-mono">{persona.prebuiltVoice}</span>
                 </div>
 
-                <p className="text-xs text-slate-300 mt-3 leading-relaxed">
+                <p className="text-xs ui-text-secondary mt-3 leading-relaxed">
                   {persona.description}
                 </p>
 
-                <p className="text-xs text-slate-400 italic mt-3 pt-3 border-t border-slate-800/80">
+                <p className="text-xs ui-text-muted italic mt-3 pt-3 border-t ui-border">
                   “{persona.samplePhrase}”
                 </p>
               </div>
@@ -125,9 +123,7 @@ export function VoiceStudioView({
                   type="button"
                   onClick={() => onSelectPreset(persona.id)}
                   className={`flex-1 px-4 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'bg-slate-800 text-slate-100 hover:bg-slate-700'
+                    isActive ? 'ui-accent-btn' : 'ui-control border'
                   }`}
                 >
                   {isActive ? 'Selected' : 'Select Voice'}
@@ -136,10 +132,10 @@ export function VoiceStudioView({
                   type="button"
                   disabled={isAuditioning}
                   onClick={() => handleAudition(persona.id, persona.samplePhrase)}
-                  className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-500/60 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="px-4 py-2 text-xs font-medium rounded-lg border ui-control disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   {isAuditioning ? (
-                    <Volume2 className="w-3.5 h-3.5 text-sky-400" />
+                    <Volume2 className="w-3.5 h-3.5 ui-accent-text" />
                   ) : (
                     <Play className="w-3.5 h-3.5" />
                   )}
@@ -151,14 +147,14 @@ export function VoiceStudioView({
         })}
       </div>
 
-      <div className="p-6 rounded-xl border border-slate-800/80 bg-[#0F1521]">
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+      <div className="p-6 rounded-xl border ui-surface">
+        <div className="flex items-center justify-between gap-4 pb-4 border-b ui-border">
           <div className="flex items-center gap-2.5">
-            <Sliders className="w-4 h-4 text-sky-400" />
-            <h2 className="text-base font-semibold text-slate-100">Custom Voice Designer</h2>
+            <Sliders className="w-4 h-4 ui-accent-text" />
+            <h2 className="text-base font-semibold ui-text-primary">Custom Voice Designer</h2>
           </div>
           {useCustomVoice && (
-            <span className="text-xs font-medium text-sky-300 flex items-center gap-1">
+            <span className="text-xs font-medium ui-accent-text flex items-center gap-1">
               <Check className="w-3.5 h-3.5" />
               Custom Persona Active
             </span>
@@ -167,13 +163,13 @@ export function VoiceStudioView({
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-5">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-2">
+            <label className="block text-xs font-medium ui-text-secondary mb-2">
               Base Acoustic Timbre
             </label>
             <select
               value={draftPrebuilt}
               onChange={(e) => setDraftPrebuilt(e.target.value as PrebuiltVoiceName)}
-              className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+              className="w-full px-3 py-2.5 text-sm rounded-lg border ui-control focus:outline-none"
             >
               {PREBUILT_VOICES.map((v) => (
                 <option key={v.name} value={v.name}>
@@ -184,7 +180,7 @@ export function VoiceStudioView({
           </div>
 
           <div className="md:col-span-2">
-            <label className="block text-xs font-medium text-slate-300 mb-2">
+            <label className="block text-xs font-medium ui-text-secondary mb-2">
               Accent, Character & Delivery Style Prompt
             </label>
             <input
@@ -192,13 +188,13 @@ export function VoiceStudioView({
               value={draftStyle}
               onChange={(e) => setDraftStyle(e.target.value)}
               placeholder="e.g. Warm South African Johannesburg accent, calm engineering precision"
-              className="w-full px-3 py-2.5 text-sm rounded-lg border border-slate-700 bg-slate-900 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+              className="w-full px-3 py-2.5 text-sm rounded-lg border ui-control focus:outline-none"
             />
           </div>
         </div>
 
         <div className="mt-4">
-          <label className="block text-xs font-medium text-slate-300 mb-2">
+          <label className="block text-xs font-medium ui-text-secondary mb-2">
             Audition Phrase
           </label>
           <div className="flex flex-col sm:flex-row gap-3">
@@ -206,7 +202,7 @@ export function VoiceStudioView({
               type="text"
               value={draftSample}
               onChange={(e) => setDraftSample(e.target.value)}
-              className="flex-1 px-3 py-2.5 text-sm rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+              className="flex-1 px-3 py-2.5 text-sm rounded-lg border ui-control focus:outline-none"
             />
             <button
               type="button"
@@ -214,14 +210,14 @@ export function VoiceStudioView({
               onClick={() =>
                 handleAudition('custom-draft', draftSample, draftPrebuilt, draftStyle)
               }
-              className="px-4 py-2.5 text-xs font-medium rounded-lg border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-500/60 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="px-4 py-2.5 text-xs font-medium rounded-lg border ui-control disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {auditioningId === 'custom-draft' ? 'Synthesizing...' : 'Test Custom Voice'}
             </button>
             <button
               type="button"
               onClick={() => onApplyCustomVoice(draftPrebuilt, draftStyle)}
-              className="px-4 py-2.5 text-xs font-medium rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
+              className="px-4 py-2.5 text-xs font-medium rounded-lg ui-accent-btn transition-colors whitespace-nowrap shrink-0"
             >
               Activate Custom Voice
             </button>

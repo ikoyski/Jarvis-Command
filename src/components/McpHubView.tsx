@@ -11,11 +11,15 @@ interface McpHubViewProps {
 
 export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHubViewProps) {
   const [name, setName] = useState('');
-  const [transport, setTransport] = useState<'streamable-http' | 'sse' | 'stdio-config'>(
-    'streamable-http'
-  );
+  const [transport, setTransport] = useState<
+    'streamable-http' | 'stateless-http' | 'sse' | 'stdio-config'
+  >('streamable-http');
   const [url, setUrl] = useState('');
   const [bearerToken, setBearerToken] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [clientSecret, setClientSecret] = useState('');
+  const [headerMode, setHeaderMode] = useState<'auto' | 'cloudflare-access' | 'custom'>('auto');
+  const [customHeadersText, setCustomHeadersText] = useState('');
   const [command, setCommand] = useState('npx');
   const [argsText, setArgsText] = useState('-y @modelcontextprotocol/server-filesystem /workspace');
   const [submitting, setSubmitting] = useState(false);
@@ -34,6 +38,22 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
     setFormError(null);
     setSubmitting(true);
     try {
+      let parsedCustomHeaders: Record<string, string> | undefined;
+      if (transport !== 'stdio-config' && customHeadersText.trim()) {
+        let rawObj: unknown;
+        try {
+          rawObj = JSON.parse(customHeadersText);
+        } catch {
+          throw new Error('Custom Headers must be valid JSON (e.g. {"X-Client-Id": "my-id"}).');
+        }
+        if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) {
+          throw new Error('Custom Headers must be a JSON object mapping header names to values.');
+        }
+        parsedCustomHeaders = Object.fromEntries(
+          Object.entries(rawObj as Record<string, unknown>).map(([k, v]) => [k, String(v)])
+        );
+      }
+
       const payload =
         transport === 'stdio-config'
           ? {
@@ -50,6 +70,10 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               transport,
               url,
               bearerToken: bearerToken.trim() || undefined,
+              clientId: clientId.trim() || undefined,
+              clientSecret: clientSecret.trim() || undefined,
+              headerMode,
+              customHeaders: parsedCustomHeaders,
             };
 
       const res = await fetch('/api/mcp/servers', {
@@ -64,6 +88,9 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
       setName('');
       setUrl('');
       setBearerToken('');
+      setClientId('');
+      setClientSecret('');
+      setCustomHeadersText('');
       await onRefresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to connect MCP server.');
@@ -99,14 +126,14 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
 
   return (
     <div className="max-w-[1200px] mx-auto space-y-8">
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-slate-800/80">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b ui-border">
         <div>
-          <h1 className="text-2xl font-semibold text-slate-100">MCP Server Hub</h1>
-          <p className="text-sm text-slate-400 mt-1">
+          <h1 className="text-2xl font-semibold ui-text-primary">MCP Server Hub</h1>
+          <p className="text-sm ui-text-muted mt-1">
             Connect Model Context Protocol servers, inspect discovered tools, and execute live RPC calls.
           </p>
         </div>
-        <div className="text-xs text-slate-400 tabular-nums">
+        <div className="text-xs ui-text-muted tabular-nums">
           <span>{servers.length} servers</span>
           <span aria-hidden="true" className="mx-2">·</span>
           <span>{allTools.length} active tools</span>
@@ -116,24 +143,21 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
           {servers.map((srv) => (
-            <div
-              key={srv.id}
-              className="p-5 rounded-xl border border-slate-800/80 bg-[#0F1521]"
-            >
+            <div key={srv.id} className="p-5 rounded-xl border ui-surface">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <div className="flex items-center gap-2">
-                    <Server className="w-4 h-4 text-sky-400 shrink-0" />
-                    <h2 className="text-base font-semibold text-slate-100">{srv.name}</h2>
+                    <Server className="w-4 h-4 ui-accent-text shrink-0" />
+                    <h2 className="text-base font-semibold ui-text-primary">{srv.name}</h2>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs ui-text-muted mt-1">
                     <span
                       className={
                         srv.status === 'connected'
-                          ? 'text-emerald-400 font-medium'
+                          ? 'ui-status-ok font-medium'
                           : srv.status === 'error'
                             ? 'text-red-400 font-medium'
-                            : 'text-amber-300 font-medium'
+                            : 'ui-status-warn font-medium'
                       }
                     >
                       {srv.status === 'connected'
@@ -147,12 +171,12 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{srv.tools.length} tools</span>
                   </div>
-                  <p className="text-xs text-slate-300 mt-2">{srv.description}</p>
+                  <p className="text-xs ui-text-secondary mt-2">{srv.description}</p>
                   {srv.url && (
-                    <div className="text-xs font-mono text-slate-400 mt-1 truncate">{srv.url}</div>
+                    <div className="text-xs font-mono ui-text-muted mt-1 truncate">{srv.url}</div>
                   )}
                   {srv.command && (
-                    <div className="text-xs font-mono text-slate-400 mt-1">
+                    <div className="text-xs font-mono ui-text-muted mt-1">
                       {srv.command} {(srv.args || []).join(' ')}
                     </div>
                   )}
@@ -163,7 +187,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     type="button"
                     aria-label={`Remove ${srv.name}`}
                     onClick={() => handleDeleteServer(srv.id)}
-                    className="p-2 rounded-lg border border-slate-800 text-slate-400 hover:text-red-300 hover:border-red-500/40 transition-colors"
+                    className="p-2 rounded-lg border ui-control ui-text-muted hover:text-red-400 transition-colors"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -171,7 +195,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               </div>
 
               {srv.tools.length > 0 && (
-                <div className="mt-4 pt-3 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="mt-4 pt-3 border-t ui-border grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {srv.tools.map((tool) => (
                     <button
                       key={tool.name}
@@ -180,10 +204,10 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                         setSelectedToolName(tool.name);
                         setToolArgsJson('{}');
                       }}
-                      className="text-left p-2.5 rounded-lg border border-slate-800 bg-slate-900/50 hover:border-sky-500/50 transition-colors"
+                      className="text-left p-2.5 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors"
                     >
-                      <div className="text-xs font-mono text-sky-300">{tool.name}</div>
-                      <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-2">
+                      <div className="text-xs font-mono ui-accent-text">{tool.name}</div>
+                      <div className="text-[11px] ui-text-muted mt-0.5 line-clamp-2">
                         {tool.description}
                       </div>
                     </button>
@@ -195,17 +219,14 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
         </div>
 
         <div className="space-y-6">
-          <form
-            onSubmit={handleAddServer}
-            className="p-5 rounded-xl border border-slate-800/80 bg-[#0F1521] space-y-4"
-          >
+          <form onSubmit={handleAddServer} className="p-5 rounded-xl border ui-surface space-y-4">
             <div className="flex items-center gap-2">
-              <Plus className="w-4 h-4 text-sky-400" />
-              <h2 className="text-base font-semibold text-slate-100">Add MCP Server</h2>
+              <Plus className="w-4 h-4 ui-accent-text" />
+              <h2 className="text-base font-semibold ui-text-primary">Add MCP Server</h2>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                 Server Name
               </label>
               <input
@@ -214,22 +235,29 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. home-assistant-cloud"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full px-3 py-2 text-sm rounded-lg border ui-control focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                 Transport Type
               </label>
               <select
                 value={transport}
                 onChange={(e) =>
-                  setTransport(e.target.value as 'streamable-http' | 'sse' | 'stdio-config')
+                  setTransport(
+                    e.target.value as
+                      | 'streamable-http'
+                      | 'stateless-http'
+                      | 'sse'
+                      | 'stdio-config'
+                  )
                 }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full px-3 py-2 text-sm rounded-lg border ui-control focus:outline-none"
               >
-                <option value="streamable-http">Streamable HTTP (Remote MCP)</option>
+                <option value="streamable-http">Streamable HTTP (Auto-Fallback)</option>
+                <option value="stateless-http">Stateless HTTP (POST JSON-RPC)</option>
                 <option value="sse">SSE Endpoint (Remote MCP)</option>
                 <option value="stdio-config">Stdio Entry (Claude Code .mcp.json)</option>
               </select>
@@ -238,7 +266,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
             {transport === 'stdio-config' ? (
               <>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                     Command
                   </label>
                   <input
@@ -246,25 +274,25 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     required
                     value={command}
                     onChange={(e) => setCommand(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                     Arguments
                   </label>
                   <input
                     type="text"
                     value={argsText}
                     onChange={(e) => setArgsText(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
                   />
                 </div>
               </>
             ) : (
               <>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                     Public HTTPS MCP URL
                   </label>
                   <input
@@ -273,11 +301,55 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
                     placeholder="https://mcp.example.com/mcp"
-                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                      Client ID (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={clientId}
+                      onChange={(e) => setClientId(e.target.value)}
+                      placeholder="e.g. jarvis-client"
+                      className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                      Auth Header Mode
+                    </label>
+                    <select
+                      value={headerMode}
+                      onChange={(e) =>
+                        setHeaderMode(
+                          e.target.value as 'auto' | 'cloudflare-access' | 'custom'
+                        )
+                      }
+                      className="w-full px-3 py-2 text-xs rounded-lg border ui-control focus:outline-none"
+                    >
+                      <option value="auto">Auto (X-Client-Id + CF-Access)</option>
+                      <option value="cloudflare-access">Cloudflare Access Only</option>
+                      <option value="custom">Custom Headers JSON</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                    Client Secret (Optional)
+                  </label>
+                  <input
+                    type="password"
+                    value={clientSecret}
+                    onChange={(e) => setClientSecret(e.target.value)}
+                    placeholder="Stored in server memory only"
+                    className="w-full px-3 py-2 text-sm rounded-lg border ui-control focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                  <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                     Bearer Token (Optional)
                   </label>
                   <input
@@ -285,14 +357,26 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     value={bearerToken}
                     onChange={(e) => setBearerToken(e.target.value)}
                     placeholder="Stored in server memory only"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 text-sm rounded-lg border ui-control focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                    Custom Headers JSON (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={customHeadersText}
+                    onChange={(e) => setCustomHeadersText(e.target.value)}
+                    placeholder='{"X-Client-Id": "my-id", "X-Api-Key": "..."}'
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border ui-control focus:outline-none"
                   />
                 </div>
               </>
             )}
 
             {formError && (
-              <div className="text-xs text-red-300 bg-red-500/10 border border-red-500/30 rounded-lg p-2.5">
+              <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg p-2.5">
                 {formError}
               </div>
             )}
@@ -300,24 +384,24 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
             <button
               type="submit"
               disabled={submitting}
-              className="w-full px-4 py-2 text-xs font-medium rounded-lg bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:opacity-50 transition-colors"
+              className="w-full px-4 py-2 text-xs font-medium rounded-lg ui-accent-btn disabled:opacity-50 transition-colors"
             >
               {submitting ? 'Connecting...' : 'Connect MCP Server'}
             </button>
           </form>
 
-          <div className="p-5 rounded-xl border border-slate-800/80 bg-[#0F1521] space-y-4">
+          <div className="p-5 rounded-xl border ui-surface space-y-4">
             <div className="flex items-center gap-2">
-              <Wrench className="w-4 h-4 text-sky-400" />
-              <h2 className="text-base font-semibold text-slate-100">Direct Tool Runner</h2>
+              <Wrench className="w-4 h-4 ui-accent-text" />
+              <h2 className="text-base font-semibold ui-text-primary">Direct Tool Runner</h2>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">Tool</label>
+              <label className="block text-xs font-medium ui-text-secondary mb-1.5">Tool</label>
               <select
                 value={selectedToolName}
                 onChange={(e) => setSelectedToolName(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border ui-control focus:outline-none"
               >
                 {allTools.map((t) => (
                   <option key={t.name} value={t.name}>
@@ -328,14 +412,14 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1.5">
+              <label className="block text-xs font-medium ui-text-secondary mb-1.5">
                 JSON Arguments
               </label>
               <textarea
                 rows={4}
                 value={toolArgsJson}
                 onChange={(e) => setToolArgsJson(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-700 bg-slate-900 text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border ui-control focus:outline-none"
               />
             </div>
 
@@ -343,14 +427,14 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               type="button"
               disabled={runningTool || allTools.length === 0}
               onClick={handleRunTool}
-              className="w-full px-4 py-2 text-xs font-medium rounded-lg border border-sky-500/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 flex items-center justify-center gap-1.5"
+              className="w-full px-4 py-2 text-xs font-medium rounded-lg border ui-accent-soft disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{runningTool ? 'Running Tool...' : 'Execute MCP Tool'}</span>
             </button>
 
             {toolResult && (
-              <pre className="p-3 rounded-lg border border-slate-800 bg-[#080C14] text-[11px] font-mono text-slate-200 overflow-x-auto max-h-56">
+              <pre className="p-3 rounded-lg border ui-code text-[11px] font-mono overflow-x-auto max-h-56">
                 <code>{toolResult}</code>
               </pre>
             )}
@@ -358,19 +442,19 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-800/80 bg-[#0F1521] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-800/80 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-100">MCP Execution Audit Log</h2>
-          <span className="text-xs text-slate-400 tabular-nums">{recentLogs.length} entries</span>
+      <div className="rounded-xl border ui-surface overflow-hidden">
+        <div className="px-5 py-3.5 border-b ui-border flex items-center justify-between">
+          <h2 className="text-sm font-semibold ui-text-primary">MCP Execution Audit Log</h2>
+          <span className="text-xs ui-text-muted tabular-nums">{recentLogs.length} entries</span>
         </div>
         {recentLogs.length === 0 ? (
-          <div className="p-6 text-xs text-slate-400">
+          <div className="p-6 text-xs ui-text-muted">
             No MCP tool executions recorded yet. Issue a voice command or run a tool above.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-900/70 text-slate-400 border-b border-slate-800/80">
+              <thead className="ui-subsurface ui-text-muted border-b ui-border">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Tool</th>
                   <th className="px-4 py-2.5 font-medium">Server</th>
@@ -379,22 +463,22 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                   <th className="px-4 py-2.5 font-medium">Timestamp</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/80">
+              <tbody className="divide-y ui-border">
                 {recentLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-900/40">
-                    <td className="px-4 py-2.5 font-mono text-sky-300">{log.toolName}</td>
-                    <td className="px-4 py-2.5 font-mono text-slate-300">{log.serverId}</td>
+                  <tr key={log.id} className="hover:opacity-90">
+                    <td className="px-4 py-2.5 font-mono ui-accent-text">{log.toolName}</td>
+                    <td className="px-4 py-2.5 font-mono ui-text-secondary">{log.serverId}</td>
                     <td
                       className={`px-4 py-2.5 font-medium ${
-                        log.status === 'ok' ? 'text-emerald-400' : 'text-red-400'
+                        log.status === 'ok' ? 'ui-status-ok' : 'text-red-400'
                       }`}
                     >
                       {log.status === 'ok' ? 'Success' : 'Error'}
                     </td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums text-right text-slate-300">
+                    <td className="px-4 py-2.5 font-mono tabular-nums text-right ui-text-secondary">
                       {log.durationMs} ms
                     </td>
-                    <td className="px-4 py-2.5 font-mono tabular-nums text-slate-400">
+                    <td className="px-4 py-2.5 font-mono tabular-nums ui-text-muted">
                       {new Date(log.timestamp).toLocaleTimeString()}
                     </td>
                   </tr>

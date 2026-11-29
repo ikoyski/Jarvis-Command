@@ -846,11 +846,95 @@ class McpHubManager {
     );
   }
 
+  private async sendStatelessJsonRpc(
+    url: string,
+    headers: Record<string, string>,
+    method: string,
+    params?: Record<string, unknown>,
+    isNotification = false
+  ): Promise<unknown> {
+    const payload: Record<string, unknown> = {
+      jsonrpc: '2.0',
+      method,
+    };
+    if (!isNotification) {
+      payload.id = Date.now() + Math.floor(Math.random() * 1000);
+    }
+    if (params !== undefined) {
+      payload.params = params;
+    }
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        ...headers,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (isNotification && (res.status === 202 || res.status === 204 || res.ok)) {
+      return null;
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    const rawText = await res.text();
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${rawText.slice(0, 300) || res.statusText}`);
+    }
+
+    if (!rawText.trim()) {
+      return {};
+    }
+
+    let parsed: { result?: unknown; error?: { code?: number; message?: string } } | null = null;
+    if (contentType.includes('text/event-stream') || rawText.includes('\ndata:') || rawText.startsWith('data:')) {
+      const dataLines = rawText
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trim())
+        .filter(Boolean);
+      for (let i = dataLines.length - 1; i >= 0; i--) {
+        try {
+          const candidate = JSON.parse(dataLines[i]) as {
+            result?: unknown;
+            error?: { code?: number; message?: string };
+          };
+          if (candidate && (candidate.result !== undefined || candidate.error !== undefined)) {
+            parsed = candidate;
+            break;
+          }
+        } catch {
+          // continue scanning SSE data frames
+        }
+      }
+    } else {
+      parsed = JSON.parse(rawText) as {
+        result?: unknown;
+        error?: { code?: number; message?: string };
+      };
+    }
+
+    if (!parsed) {
+      throw new Error('Stateless MCP endpoint returned an unreadable response.');
+    }
+    if (parsed.error) {
+      throw new Error(parsed.error.message || `MCP JSON-RPC error ${parsed.error.code ?? ''}`);
+    }
+    return parsed.result;
+  }
+
   async addRemoteMcpServer(input: {
     name: string;
-    transport: 'streamable-http' | 'sse';
+    transport: 'streamable-http' | 'stateless-http' | 'sse';
     url: string;
     bearerToken?: string;
+    clientId?: string;
+    clientSecret?: string;
+    headerMode?: 'auto' | 'cloudflare-access' | 'custom';
+    customHeaders?: Record<string, string>;
   }): Promise<McpServerSummary> {
     const validatedUrl = validateExternalUrl(input.url);
     const id = `ext-${input.name
@@ -862,9 +946,70 @@ class McpHubManager {
     if (input.bearerToken && input.bearerToken.trim()) {
       headers.Authorization = `Bearer ${input.bearerToken.trim()}`;
     }
+    const cleanClientId = input.clientId?.trim() || '';
+    const cleanClientSecret = input.clientSecret?.trim() || '';
 
-    const tryConnect = async (mode: 'streamable-http' | 'sse') => {
-      const client = new Client({ name: 'jarvis-command-host', version: '1.0.0' });
+    if (cleanClientId) {
+      if (input.headerMode === 'cloudflare-access') {
+        headers['CF-Access-Client-Id'] = cleanClientId;
+        if (cleanClientSecret) headers['CF-Access-Client-Secret'] = cleanClientSecret;
+      } else {
+        headers['X-Client-Id'] = cleanClientId;
+        headers['CF-Access-Client-Id'] = cleanClientId;
+        if (cleanClientSecret) {
+          headers['X-Client-Secret'] = cleanClientSecret;
+          headers['CF-Access-Client-Secret'] = cleanClientSecret;
+        }
+      }
+    }
+
+    if (input.customHeaders && typeof input.customHeaders === 'object') {
+      for (const [k, v] of Object.entries(input.customHeaders)) {
+        const cleanKey = k.trim();
+        const cleanVal = String(v).trim();
+        if (/^[a-zA-Z0-9-]+$/.test(cleanKey) && !/[\r\n]/.test(cleanVal) && cleanVal.length > 0) {
+          headers[cleanKey] = cleanVal;
+        }
+      }
+    }
+
+    const clientName = cleanClientId || 'jarvis-command-host';
+
+    const tryStatelessConnect = async () => {
+      await this.sendStatelessJsonRpc(validatedUrl.toString(), headers, 'initialize', {
+        protocolVersion: '2024-11-05',
+        capabilities: {},
+        clientInfo: { name: clientName, version: '1.0.0' },
+      });
+      await this.sendStatelessJsonRpc(
+        validatedUrl.toString(),
+        headers,
+        'notifications/initialized',
+        undefined,
+        true
+      ).catch(() => undefined);
+
+      const toolsResult = (await this.sendStatelessJsonRpc(
+        validatedUrl.toString(),
+        headers,
+        'tools/list',
+        {}
+      )) as {
+        tools?: Array<{
+          name: string;
+          description?: string;
+          inputSchema?: Record<string, unknown>;
+        }>;
+      };
+      return {
+        client: null as Client | null,
+        listed: { tools: toolsResult?.tools || [] },
+        mode: 'stateless-http' as const,
+      };
+    };
+
+    const trySdkConnect = async (mode: 'streamable-http' | 'sse') => {
+      const client = new Client({ name: clientName, version: '1.0.0' });
       const transport =
         mode === 'streamable-http'
           ? new StreamableHTTPClientTransport(validatedUrl, {
@@ -880,15 +1025,24 @@ class McpHubManager {
 
     try {
       let connected;
-      try {
-        connected = await tryConnect(input.transport);
-      } catch (primaryErr) {
-        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        const isAuthFailure = msg.includes('401') || msg.includes('403') || msg.includes('Unauthorized');
-        if (input.transport === 'streamable-http' && !isAuthFailure) {
-          connected = await tryConnect('sse');
-        } else {
-          throw primaryErr;
+      if (input.transport === 'stateless-http') {
+        connected = await tryStatelessConnect();
+      } else {
+        try {
+          connected = await trySdkConnect(input.transport);
+        } catch (primaryErr) {
+          const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+          const isAuthFailure =
+            msg.includes('401') || msg.includes('403') || msg.includes('Unauthorized');
+          if (input.transport === 'streamable-http' && !isAuthFailure) {
+            try {
+              connected = await tryStatelessConnect();
+            } catch {
+              connected = await trySdkConnect('sse');
+            }
+          } else {
+            throw primaryErr;
+          }
         }
       }
 
@@ -978,7 +1132,7 @@ class McpHubManager {
   buildClaudeCodeMcpConfig(): Record<string, unknown> {
     const mcpServers: Record<string, unknown> = {};
     for (const srv of this.servers.values()) {
-      if (srv.transport === 'streamable-http' && srv.url) {
+      if ((srv.transport === 'streamable-http' || srv.transport === 'stateless-http') && srv.url) {
         mcpServers[srv.name] = { type: 'http', url: srv.url };
       } else if (srv.transport === 'sse' && srv.url) {
         mcpServers[srv.name] = { type: 'sse', url: srv.url };
@@ -1005,7 +1159,10 @@ class McpHubManager {
       }
     }
 
-    if (!targetServer || !targetServer.client) {
+    if (
+      !targetServer ||
+      (targetServer.transport !== 'stateless-http' && !targetServer.client)
+    ) {
       const errLog: ToolExecutionLog = {
         id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         serverId: 'unknown',
@@ -1021,10 +1178,18 @@ class McpHubManager {
     }
 
     try {
-      const response = await targetServer.client.callTool({
-        name: toolName,
-        arguments: args,
-      });
+      const response =
+        targetServer.transport === 'stateless-http' && targetServer.url
+          ? ((await this.sendStatelessJsonRpc(
+              targetServer.url,
+              targetServer.customHeaders || {},
+              'tools/call',
+              { name: toolName, arguments: args }
+            )) as { content?: Array<{ type?: string; text?: string }>; isError?: boolean })
+          : await targetServer.client!.callTool({
+              name: toolName,
+              arguments: args,
+            });
 
       const textParts = Array.isArray(response.content)
         ? response.content

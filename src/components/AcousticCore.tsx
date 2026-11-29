@@ -7,6 +7,9 @@ interface AcousticCoreProps {
   state: AssistantActivityState;
   audioLevel: number;
   voiceLabel: string;
+  continuousMode?: boolean;
+  continuousActive?: boolean;
+  speechDetected?: boolean;
   onToggleListening: () => void;
   onStopSpeaking: () => void;
 }
@@ -15,6 +18,9 @@ export function AcousticCore({
   state,
   audioLevel,
   voiceLabel,
+  continuousMode = false,
+  continuousActive = false,
+  speechDetected = false,
   onToggleListening,
   onStopSpeaking,
 }: AcousticCoreProps) {
@@ -51,6 +57,13 @@ export function AcousticCore({
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, size, size);
 
+      const styles = getComputedStyle(document.documentElement);
+      const accentColor = styles.getPropertyValue('--accent').trim() || '#38bdf8';
+      const okColor = styles.getPropertyValue('--status-ok').trim() || '#34d399';
+      const warnColor = styles.getPropertyValue('--status-warn').trim() || '#fbbf24';
+      const ringMuted =
+        styles.getPropertyValue('--ring-muted').trim() || 'rgba(148, 163, 184, 0.16)';
+
       const cx = size / 2;
       const cy = size / 2;
       const targetLevel = levelRef.current;
@@ -62,20 +75,19 @@ export function AcousticCore({
       // Subtle outer telemetry ring
       ctx.beginPath();
       ctx.arc(cx, cy, 88, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.strokeStyle = ringMuted;
       ctx.lineWidth = 1;
       ctx.stroke();
 
       // Segmented orbital arc
       const arcColor =
-        currentState === 'listening'
-          ? 'rgba(56, 189, 248, 0.85)'
-          : currentState === 'speaking'
-            ? 'rgba(16, 185, 129, 0.85)'
-            : currentState === 'thinking'
-              ? 'rgba(245, 158, 11, 0.85)'
-              : 'rgba(56, 189, 248, 0.35)';
+        currentState === 'speaking'
+          ? okColor
+          : currentState === 'thinking'
+            ? warnColor
+            : accentColor;
 
+      ctx.globalAlpha = currentState === 'idle' ? 0.42 : 0.9;
       ctx.beginPath();
       ctx.arc(cx, cy, 78, phase, phase + Math.PI * 1.15);
       ctx.strokeStyle = arcColor;
@@ -115,6 +127,7 @@ export function AcousticCore({
         ctx.stroke();
       }
 
+      ctx.globalAlpha = 1;
       ctx.restore();
       rafId = requestAnimationFrame(render);
     };
@@ -125,12 +138,20 @@ export function AcousticCore({
 
   const statusText =
     state === 'listening'
-      ? 'Listening'
+      ? continuousActive
+        ? speechDetected
+          ? 'Open Convo · Capturing'
+          : 'Open Convo · Listening'
+        : 'Listening'
       : state === 'thinking'
         ? 'Executing Tools'
         : state === 'speaking'
-          ? 'Speaking'
-          : 'Standby';
+          ? continuousActive
+            ? 'Speaking · Tap ring to interrupt'
+            : 'Speaking'
+          : continuousMode
+            ? 'Standby · Open Convo Ready'
+            : 'Standby';
 
   return (
     <div className="flex flex-col items-center justify-center py-4">
@@ -145,19 +166,25 @@ export function AcousticCore({
           onClick={state === 'speaking' ? onStopSpeaking : onToggleListening}
           aria-label={
             state === 'listening'
-              ? 'Stop listening'
+              ? continuousActive
+                ? 'End open conversation'
+                : 'Stop listening'
               : state === 'speaking'
-                ? 'Stop voice playback'
-                : 'Start voice input'
+                ? continuousActive
+                  ? 'Interrupt and speak'
+                  : 'Stop voice playback'
+                : continuousMode
+                  ? 'Start open voice conversation'
+                  : 'Start voice input'
           }
-          className={`absolute w-20 h-20 rounded-full flex items-center justify-center border transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+          className={`absolute w-20 h-20 rounded-full flex items-center justify-center border transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 ${
             state === 'listening'
-              ? 'bg-sky-500/20 border-sky-400 text-sky-200 scale-105'
+              ? 'ui-accent-soft scale-105'
               : state === 'speaking'
-                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                ? 'ui-control ui-status-ok border-current'
                 : state === 'thinking'
-                  ? 'bg-amber-500/15 border-amber-400/70 text-amber-200'
-                  : 'bg-slate-900/90 border-slate-700 text-slate-200 hover:border-sky-400/70 hover:text-sky-200'
+                  ? 'ui-control ui-status-warn border-current'
+                  : 'ui-control ui-text-primary hover:ui-accent-border'
           }`}
         >
           {state === 'listening' ? (
@@ -170,22 +197,22 @@ export function AcousticCore({
         </button>
       </div>
 
-      <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
+      <div className="mt-1 flex items-center gap-2 text-xs ui-text-muted">
         <span
           className={
             state === 'listening'
-              ? 'text-sky-300 font-medium'
+              ? 'ui-accent-text font-medium'
               : state === 'speaking'
-                ? 'text-emerald-300 font-medium'
+                ? 'ui-status-ok font-medium'
                 : state === 'thinking'
-                  ? 'text-amber-300 font-medium'
-                  : 'text-slate-300 font-medium'
+                  ? 'ui-status-warn font-medium'
+                  : 'ui-text-secondary font-medium'
           }
         >
           {statusText}
         </span>
         <span aria-hidden="true">·</span>
-        <span className="truncate max-w-[180px]">{voiceLabel}</span>
+        <span className="truncate max-w-[200px]">{voiceLabel}</span>
       </div>
     </div>
   );

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+echo "=== Jarvis Command Setup ==="
+
+# 1. Check Node.js and npm
+if ! command -v node >/dev/null 2>&1; then
+  echo "Error: Node.js is not installed. Please install Node.js 20+ (22 recommended)."
+  exit 1
+fi
+
+NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
+if [ "$NODE_MAJOR" -lt 20 ]; then
+  echo "Warning: Detected Node.js v$(node -v). Node.js 20+ is recommended."
+else
+  echo "[OK] Node.js $(node -v)"
+fi
+
+if ! command -v npm >/dev/null 2>&1; then
+  echo "Error: npm is not installed."
+  exit 1
+fi
+echo "[OK] npm $(npm -v)"
+
+# 2. Prepare .env from .env.example without overwriting existing secrets
+if [ ! -f ".env" ]; then
+  if [ -f ".env.example" ]; then
+    cp .env.example .env
+    echo "[CREATED] .env from .env.example"
+  else
+    echo "Warning: .env.example not found; skipping .env creation."
+  fi
+else
+  echo "[OK] Existing .env preserved"
+fi
+
+# 3. Install dependencies
+echo "Installing npm packages..."
+npm install
+
+# 4. Run TypeScript check
+echo "Running TypeScript typecheck (npm run lint)..."
+npm run lint
+
+# 5. Detect optional local/LAN integrations
+echo ""
+echo "=== Optional Runtime Checks ==="
+if command -v claude >/dev/null 2>&1; then
+  echo "[OK] Claude Code CLI detected: $(claude --version 2>/dev/null || echo 'installed')"
+else
+  echo "[INFO] Local 'claude' CLI not found on PATH (use OpenRouter, LAN Bridge, Docker Exec, or Gemini 4)."
+fi
+
+if command -v docker >/dev/null 2>&1; then
+  echo "[OK] Docker detected: $(docker --version)"
+else
+  echo "[INFO] Docker not found locally."
+fi
+
+if [ -f ".env" ]; then
+  if grep -qE '^GEMINI_API_KEY="?(MY_GEMINI_API_KEY|"")?' .env; then
+    echo "[ACTION NEEDED] Set GEMINI_API_KEY in .env for Gemini TTS, STT, and Gemini 4 orchestration."
+  fi
+fi
+
+echo ""
+echo "=== Setup Complete ==="
+echo "Next steps:"
+echo "  1. Review .env and add GEMINI_API_KEY (plus optional OPENROUTER_API_KEY / HOME_ASSISTANT_URL)."
+echo "  2. Start development server: npm run dev"
+echo "  3. Or run in Docker:         docker compose up -d --build"
+echo "  4. Open http://localhost:3000"

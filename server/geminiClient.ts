@@ -95,6 +95,34 @@ export async function withExponentialBackoff<T>(
   throw lastErr;
 }
 
+export class TtsQuotaError extends Error {
+  readonly statusCode = 429;
+  readonly code = 'TTS_QUOTA_EXCEEDED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'TtsQuotaError';
+  }
+}
+
+export function isDailyQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('exceeded your current quota') ||
+    msg.includes('free_tier_requests') ||
+    msg.includes('PerDay')
+  );
+}
+
+const ttsAudioCache = new Map<string, { base64Wav: string; mimeType: string }>();
+
+function setTtsCache(key: string, value: { base64Wav: string; mimeType: string }) {
+  if (ttsAudioCache.size >= 64) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (oldestKey) ttsAudioCache.delete(oldestKey);
+  }
+  ttsAudioCache.set(key, value);
+}
+
 export async function synthesizePersonaSpeech(params: {
   text: string;
   prebuiltVoice: PrebuiltVoiceName;
@@ -104,6 +132,12 @@ export async function synthesizePersonaSpeech(params: {
   const cleanText = params.text.trim().slice(0, 1500);
   if (!cleanText) {
     throw new Error('Cannot synthesize empty text.');
+  }
+
+  const cacheKey = `${params.prebuiltVoice}::${params.stylePrompt.trim()}::${cleanText}`;
+  const cached = ttsAudioCache.get(cacheKey);
+  if (cached) {
+    return cached;
   }
 
   const callTts = async (model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts') =>
@@ -136,7 +170,7 @@ export async function synthesizePersonaSpeech(params: {
 
   let response;
   try {
-    response = await withExponentialBackoff(() => callTts('gemini-3.8-flash-tts'), 2, 400);
+    response = await callTts('gemini-3.8-flash-tts');
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const isNotFound = msg.includes('404') || msg.includes('NOT_FOUND') || msg.includes('not found');
@@ -144,8 +178,15 @@ export async function synthesizePersonaSpeech(params: {
       throw new Error(formatApiErrorMessage(err));
     }
     try {
-      response = await withExponentialBackoff(() => callTts('gemini-3.8-flash-lite-tts'), 2, 400);
+      response = isDailyQuotaError(err)
+        ? await callTts('gemini-3.8-flash-lite-tts')
+        : await withExponentialBackoff(() => callTts('gemini-3.8-flash-lite-tts'), 2, 400);
     } catch (fallbackErr) {
+      if (isDailyQuotaError(fallbackErr)) {
+        throw new TtsQuotaError(
+          'Gemini TTS free-tier daily quota (10 requests/day) reached. Using browser speech fallback until quota resets or billing is enabled.'
+        );
+      }
       throw new Error(formatApiErrorMessage(fallbackErr));
     }
   }
@@ -159,10 +200,12 @@ export async function synthesizePersonaSpeech(params: {
     throw new Error('TTS model did not return audio data.');
   }
 
-  return {
+  const result = {
     base64Wav,
     mimeType: audioPart?.inlineData?.mimeType || 'audio/wav',
   };
+  setTtsCache(cacheKey, result);
+  return result;
 }
 
 export async function transcribeAudioClip(params: {

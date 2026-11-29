@@ -16,26 +16,31 @@ export const VOICE_PERSONAS: VoicePersona[] = [
     samplePhrase:
       'All telemetry systems are nominal. Home Assistant lights and workspace diagnostics are ready on your mark.',
     webSpeechLang: 'en-GB',
-    webSpeechPitch: 0.85,
+    webSpeechPitch: 0.8,
     webSpeechRate: 0.98,
+    webSpeechGender: 'male',
+    webSpeechAccentLangs: ['en-GB', 'en-AU', 'en-IE', 'en-US'],
   },
   {
     id: 'terran-adjutant',
     name: 'Terran Adjutant (StarCraft Inspired)',
     originLabel: 'Tactical Synthetic',
-    accentRegion: 'Koprulu Comms · Alto',
+    accentRegion: 'Koprulu Comms · Vocoded Soprano-Alto',
     description:
-      'Crisp, slightly clipped Terran Command computer voice with steady military-grade radio precision.',
+      'Brisk, crisp, higher-pitched StarCraft-style Terran ship computer with datalink chirp, synthetic carrier resonance, and flat cadence.',
     prebuiltVoice: 'Kore',
     stylePrompt:
-      'Cool, slightly clipped female tactical military AI computer over starship command-deck radio comms, synthetic precision, steady authoritative enunciation',
+      'Brisk, crisp, slightly higher-pitched robotic female starship computer AI, completely flat emotionless monotone pitch, fast clean tactical telemetry cadence, sharp clipped synthetic diction over a starship intercom',
     systemPersonaHint:
-      'Speak like a crisp Terran tactical command AI—concise, operational, structured briefings with zero filler.',
+      'Speak strictly like the StarCraft Terran Adjutant ship computer—cold, emotionless, formal, clipped tactical readouts (e.g. "Receiving incoming transmission.", "Telemetry online.", "Directive acknowledged."), zero small talk.',
     samplePhrase:
-      'Receiving transmission. Sector telemetry online. Awaiting operational directive.',
+      'Receiving incoming transmission. Command telemetry online. Additional operational directives required.',
     webSpeechLang: 'en-US',
-    webSpeechPitch: 1.08,
-    webSpeechRate: 1.06,
+    webSpeechPitch: 1.16,
+    webSpeechRate: 1.12,
+    webSpeechGender: 'female',
+    webSpeechAccentLangs: ['en-US', 'en-GB'],
+    audioEffect: 'terran-adjutant',
   },
   {
     id: 'terran-commander',
@@ -43,17 +48,20 @@ export const VOICE_PERSONAS: VoicePersona[] = [
     originLabel: 'Gravelly Fleet',
     accentRegion: 'Orbital Command · Bass',
     description:
-      'Deep, seasoned Terran fleet officer cadence with calm battlefield composure and gravelly warmth.',
+      'Deep, seasoned Terran fleet officer cadence with calm battlefield composure and radio comms warmth.',
     prebuiltVoice: 'Fenrir',
     stylePrompt:
-      'Deep, seasoned male space fleet commander, gravelly bass-baritone, steady tactical radio comms cadence, calm battlefield authority',
+      'Deep, seasoned male space fleet commander over tactical cockpit radio, gravelly bass-baritone, steady calm battlefield authority, clipped military cadence',
     systemPersonaHint:
       'Speak like a calm, seasoned Terran fleet commander—direct, confident, practical, and succinct.',
     samplePhrase:
       'Battlecruiser operational. All reactor arrays and external MCP relays are standing by.',
     webSpeechLang: 'en-US',
-    webSpeechPitch: 0.72,
-    webSpeechRate: 0.94,
+    webSpeechPitch: 0.68,
+    webSpeechRate: 0.92,
+    webSpeechGender: 'male',
+    webSpeechAccentLangs: ['en-US', 'en-GB'],
+    audioEffect: 'terran-comms',
   },
   {
     id: 'british-female',
@@ -70,8 +78,10 @@ export const VOICE_PERSONAS: VoicePersona[] = [
     samplePhrase:
       'Good afternoon. I have pulled the latest sensor readings and prepared your workspace overview.',
     webSpeechLang: 'en-GB',
-    webSpeechPitch: 1.12,
+    webSpeechPitch: 1.14,
     webSpeechRate: 1.0,
+    webSpeechGender: 'female',
+    webSpeechAccentLangs: ['en-GB', 'en-AU', 'en-US'],
   },
   {
     id: 'west-african',
@@ -89,7 +99,9 @@ export const VOICE_PERSONAS: VoicePersona[] = [
       'Everything is in place. I have checked the connected MCP tools and your dashboard is ready.',
     webSpeechLang: 'en-NG',
     webSpeechPitch: 1.02,
-    webSpeechRate: 0.97,
+    webSpeechRate: 0.96,
+    webSpeechGender: 'female',
+    webSpeechAccentLangs: ['en-NG', 'en-GH', 'en-ZA', 'en-GB'],
   },
   {
     id: 'east-african',
@@ -106,8 +118,10 @@ export const VOICE_PERSONAS: VoicePersona[] = [
     samplePhrase:
       'Systems verified. Let me walk you through the map coordinates and active device states.',
     webSpeechLang: 'en-KE',
-    webSpeechPitch: 1.04,
-    webSpeechRate: 0.96,
+    webSpeechPitch: 1.08,
+    webSpeechRate: 0.95,
+    webSpeechGender: 'female',
+    webSpeechAccentLangs: ['en-KE', 'en-TZ', 'en-ZA', 'en-GB'],
   },
   {
     id: 'chinese-accent',
@@ -123,9 +137,11 @@ export const VOICE_PERSONAS: VoicePersona[] = [
       'Respond clearly, concisely, and thoughtfully with calm technical focus.',
     samplePhrase:
       'Diagnostics complete. All connected MCP endpoints and home sensors are reporting normal status.',
-    webSpeechLang: 'en-US',
-    webSpeechPitch: 1.0,
+    webSpeechLang: 'zh-CN',
+    webSpeechPitch: 1.02,
     webSpeechRate: 0.98,
+    webSpeechGender: 'male',
+    webSpeechAccentLangs: ['zh-CN', 'zh-TW', 'en-SG', 'en-US'],
   },
   {
     id: 'russian-accent',
@@ -141,9 +157,11 @@ export const VOICE_PERSONAS: VoicePersona[] = [
       'Speak directly and decisively with dry, practical analytical clarity.',
     samplePhrase:
       'Telemetry link established. Reactor load and workspace diagnostics are within safe parameters.',
-    webSpeechLang: 'en-US',
-    webSpeechPitch: 0.8,
-    webSpeechRate: 0.95,
+    webSpeechLang: 'ru-RU',
+    webSpeechPitch: 0.78,
+    webSpeechRate: 0.94,
+    webSpeechGender: 'male',
+    webSpeechAccentLangs: ['ru-RU', 'en-GB', 'en-US'],
   },
   {
     id: 'french-accent',
@@ -159,9 +177,11 @@ export const VOICE_PERSONAS: VoicePersona[] = [
       'Respond with poised, warm clarity and well-structured spoken phrasing.',
     samplePhrase:
       'Bonjour. I have prepared your smart home overview and plotted the requested waypoints.',
-    webSpeechLang: 'en-GB',
-    webSpeechPitch: 1.06,
-    webSpeechRate: 0.98,
+    webSpeechLang: 'fr-FR',
+    webSpeechPitch: 1.1,
+    webSpeechRate: 0.97,
+    webSpeechGender: 'female',
+    webSpeechAccentLangs: ['fr-FR', 'fr-CA', 'en-GB'],
   },
   {
     id: 'middle-eastern-accent',
@@ -177,9 +197,11 @@ export const VOICE_PERSONAS: VoicePersona[] = [
       'Respond with warm authority, clarity, and concise executive precision.',
     samplePhrase:
       'Everything is ready. Your climate controls, security locks, and spatial telemetry are online.',
-    webSpeechLang: 'en-GB',
-    webSpeechPitch: 0.9,
-    webSpeechRate: 0.96,
+    webSpeechLang: 'ar-SA',
+    webSpeechPitch: 0.85,
+    webSpeechRate: 0.95,
+    webSpeechGender: 'male',
+    webSpeechAccentLangs: ['ar-SA', 'ar-AE', 'en-GB', 'en-US'],
   },
 ];
 
