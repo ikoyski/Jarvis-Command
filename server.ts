@@ -20,6 +20,88 @@ const oauthManager = new JarvisOAuthManager();
 const sessionManagers = new Map<string, { manager: McpHubManager; lastUsedAt: number }>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
+const authenticatedSessions = new Set<string>();
+const loginAttempts = new Map<string, { count: number; windowStartedAt: number; blockedUntil: number }>();
+const appPasswordHash = process.env.JARVIS_APP_PASSWORD_HASH?.trim().toLowerCase() || '';
+if (appPasswordHash && !/^[a-f0-9]{64}$/.test(appPasswordHash)) {
+  throw new Error('JARVIS_APP_PASSWORD_HASH must be a 64-character hexadecimal SHA-256 hash.');
+}
+if (process.env.NODE_ENV === 'production' && !appPasswordHash) {
+  throw new Error('JARVIS_APP_PASSWORD_HASH is required in production. See README.md for setup instructions.');
+}
+const appPasswordEnabled = Boolean(appPasswordHash);
+
+function verifyAppPassword(password: unknown): boolean {
+  if (!appPasswordEnabled || typeof password !== 'string' || password.length === 0 || password.length > 1024) {
+    return false;
+  }
+  const candidate = crypto.createHash('sha256').update(password, 'utf8').digest();
+  const expected = Buffer.from(appPasswordHash, 'hex');
+  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
+}
+
+function isAuthenticated(req: Request): boolean {
+  if (!appPasswordEnabled) return true;
+  const sessionId = getSessionId(req);
+  return Boolean(sessionId && authenticatedSessions.has(sessionId));
+}
+
+function checkLoginRateLimit(req: Request): { allowed: boolean; retryAfterSeconds: number } {
+  const key = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const current = loginAttempts.get(key);
+  if (!current || now - current.windowStartedAt >= 15 * 60 * 1000) {
+    loginAttempts.set(key, { count: 0, windowStartedAt: now, blockedUntil: 0 });
+  }
+  const attempt = loginAttempts.get(key)!;
+  if (attempt.blockedUntil > now) {
+    return { allowed: false, retryAfterSeconds: Math.ceil((attempt.blockedUntil - now) / 1000) };
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function recordFailedLogin(req: Request): void {
+  const key = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const attempt = loginAttempts.get(key) || { count: 0, windowStartedAt: now, blockedUntil: 0 };
+  attempt.count += 1;
+  if (attempt.count >= 5) {
+    attempt.blockedUntil = now + 15 * 60 * 1000;
+    attempt.count = 0;
+    attempt.windowStartedAt = now;
+  }
+  loginAttempts.set(key, attempt);
+}
+
+function clearLoginAttempts(req: Request): void {
+  loginAttempts.delete(req.socket.remoteAddress || 'unknown');
+}
+
+function loginPage(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis Command — Sign in</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090e18;color:#e5e7eb;font:15px system-ui,sans-serif}
+main{width:min(92vw,390px);padding:32px;border:1px solid #293548;border-radius:16px;background:#111a29;box-shadow:0 24px 70px #0006}
+h1{margin:0 0 8px;font-size:24px}p{color:#9ca3af;line-height:1.5}label{display:block;margin:24px 0 8px;font-size:13px}
+input{width:100%;padding:12px;border:1px solid #46556c;border-radius:8px;background:#0b1220;color:#fff;font:inherit}
+button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:8px;background:#38bdf8;color:#082032;font-weight:700;cursor:pointer}
+#error{min-height:20px;color:#f87171;font-size:13px}
+</style>
+</head>
+<body><main><h1>Jarvis Command</h1><p>Enter the application password to continue.</p>
+<form id="login"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+<button type="submit">Sign in</button><p id="error" role="alert"></p></form></main>
+<script>
+document.getElementById('login').addEventListener('submit',async(e)=>{e.preventDefault();const button=e.target.querySelector('button');const error=document.getElementById('error');button.disabled=true;error.textContent='';
+try{const response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('password').value})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Sign-in failed.');window.location.replace('/');}
+catch(err){error.textContent=err.message||'Sign-in failed.';button.disabled=false;document.getElementById('password').select();}});
+</script></body></html>`;
+}
+
 const sessionSecret = (() => {
   const configured = process.env.JARVIS_SESSION_SECRET?.trim();
   if (process.env.NODE_ENV === 'production' && (!configured || configured.length < 32)) {
@@ -187,6 +269,62 @@ async function startServer() {
 
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+  app.get('/login', (req, res) => {
+    if (isAuthenticated(req)) return res.redirect('/');
+    ensureSessionId(req, res);
+    res.setHeader('Cache-Control', 'no-store');
+    res.type('html').send(loginPage());
+  });
+
+  app.get('/api/auth/status', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ enabled: appPasswordEnabled, authenticated: isAuthenticated(req) });
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const origin = req.get('origin');
+    if (origin) {
+      try {
+        if (new URL(origin).host !== req.get('host')) return res.status(403).json({ error: 'Cross-origin login is not allowed.' });
+      } catch {
+        return res.status(403).json({ error: 'Invalid request origin.' });
+      }
+    }
+    const limit = checkLoginRateLimit(req);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+      return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' });
+    }
+    if (!verifyAppPassword(req.body?.password)) {
+      recordFailedLogin(req);
+      return res.status(401).json({ error: 'Incorrect password.' });
+    }
+    clearLoginAttempts(req);
+    const previousSessionId = getSessionId(req);
+    if (previousSessionId) {
+      authenticatedSessions.delete(previousSessionId);
+      oauthManager.logout(previousSessionId);
+      await removeSessionManager(previousSessionId);
+    }
+    const sessionId = oauthManager.createSession();
+    authenticatedSessions.add(sessionId);
+    setSessionCookie(res, sessionId);
+    res.json({ authenticated: true });
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    const sessionId = getSessionId(req);
+    if (sessionId) {
+      authenticatedSessions.delete(sessionId);
+      oauthManager.logout(sessionId);
+      await removeSessionManager(sessionId);
+    }
+    clearSessionCookie(res);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ authenticated: false });
+  });
+
 
   app.get('/oauth/client-metadata.json', (_req, res) => {
     const clientMetadata = oauthManager.getClientMetadata();
@@ -203,7 +341,7 @@ async function startServer() {
     const providerError = typeof req.query.error_description === 'string'
       ? req.query.error_description
       : typeof req.query.error === 'string' ? req.query.error : '';
-    if (!sessionId || !oauthManager.hasSession(sessionId)) {
+    if (appPasswordEnabled && (!sessionId || !authenticatedSessions.has(sessionId))) {\n      return res.status(401).send('Sign in to Jarvis before completing an MCP authorization. Return to Jarvis and sign in.');\n    }\n    if (!sessionId || !oauthManager.hasSession(sessionId)) {
       return res.status(400).send('The Jarvis browser session is missing or expired. Return to Jarvis and start the connection again.');
     }
     try {
@@ -222,6 +360,18 @@ async function startServer() {
     } catch (err) {
       return res.redirect('/?oauth_error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth callback failed'));
     }
+  });
+
+
+  app.use((req, res, next) => {
+    if (!appPasswordEnabled || req.path === '/login' || req.path === '/api/auth/status' ||
+        req.path === '/api/auth/login' || req.path === '/api/auth/logout' ||
+        req.path === '/oauth/client-metadata.json') {
+      return next();
+    }
+    if (isAuthenticated(req)) return next();
+    if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Authentication required.' });
+    return res.redirect('/login');
   });
 
   app.get('/', (req, res, next) => {
