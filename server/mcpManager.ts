@@ -1100,6 +1100,20 @@ export class McpHubManager {
     return this.toSummary(entry);
   }
 
+  async close(): Promise<void> {
+    for (const entry of this.servers.values()) {
+      if (entry.client) {
+        try {
+          await entry.client.close();
+        } catch {
+          // Ignore transport shutdown errors while releasing a session.
+        }
+      }
+    }
+    this.servers.clear();
+    this.recentLogs.length = 0;
+  }
+
   async removeServer(id: string): Promise<void> {
     const existing = this.servers.get(id);
     if (!existing) return;
