@@ -119,7 +119,7 @@ Open `http://localhost:3000` in your browser and allow microphone access if usin
 
 OAuth is configured per MCP connection in the **MCP Hub**. Jarvis is a standalone application: it does not ship with a default authorization issuer, MCP endpoint, scope set, or dependency on a particular service provider. You can use the MCP Hub without OAuth, and you do not need to sign in to Jarvis before using its built-in features.
 
-When adding a remote MCP server, choose **OAuth 2.1 Authorization Code + PKCE**. Enter the MCP URL and, where needed, the Authorization Server issuer and requested scopes. If the issuer is omitted, Jarvis attempts discovery through the MCP server's protected-resource metadata. If the Authorization Server advertises Dynamic Client Registration (DCR), Jarvis registers a public client automatically. A pre-existing public Client ID can be supplied when DCR is unavailable or disabled.
+When adding a remote MCP server, choose **OAuth 2.1 Authorization Code + PKCE**. Enter the MCP URL and, where needed, the Authorization Server issuer and requested scopes. If the issuer is omitted, Jarvis attempts discovery through the MCP server's protected-resource metadata. Enter only the scopes required by that MCP server; leave scopes blank only when the Authorization Server documents a suitable default. If the Authorization Server advertises Dynamic Client Registration (DCR), Jarvis registers a public client automatically. A pre-existing public Client ID can be supplied when DCR is unavailable or disabled.
 
 Jarvis uses Authorization Code with PKCE (S256), keeps access and refresh tokens on the server, and isolates OAuth tokens and MCP connections by browser session. It accepts opaque or JWT access tokens and does not assume that different MCP servers share the same user identity. Refresh tokens are used when the provider issues them; otherwise the user must reconnect after the access token expires.
 
@@ -149,7 +149,7 @@ In the **MCP Hub** tab (`+ Add MCP Server`):
    - **Stdio Entry** — exports a local command/args entry into the Claude Code `.mcp.json` configuration.
 3. Provide the **MCP Server URL** (HTTPS; loopback, private-network, and cloud metadata targets are blocked by the server-side URL safety policy).
 4. Select **Authentication**. Choose OAuth 2.1 + PKCE to discover/register a public client and authorize with the server, or choose Bearer Token / Custom Headers for non-OAuth endpoints.
-5. For OAuth, issuer and scopes are optional when the server publishes protected-resource metadata; supply an existing public Client ID only when DCR is unavailable. The Authorization Server must allow-list the exact Jarvis callback URL.
+5. For OAuth, the issuer may be discovered from protected-resource metadata. Enter the scopes required by the MCP server, unless the Authorization Server documents a suitable default. Supply an existing public Client ID only when DCR is unavailable. The Authorization Server must allow-list the exact Jarvis callback URL.
 6. For manual authentication, optional credentials are stored in server memory only and never returned to the browser:
    - **Client ID** & **Client Secret**
    - **Auth Header Mode**: `Auto` (sends `X-Client-Id` + `CF-Access-Client-Id` and sets `clientInfo.name`), `Cloudflare Access Only`, or `Custom Headers JSON`
