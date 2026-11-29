@@ -145,6 +145,9 @@ function validateConnection(input: Omit<OAuthMcpConnection, 'id'>): Omit<OAuthMc
   const name = input.name.trim();
   if (!name || name.length > 100) throw new Error('MCP connection name must contain 1 to 100 characters.');
   const parsedUrl = safeUrl(input.url.trim(), 'MCP Server URL');
+  if (parsedUrl.username || parsedUrl.password || parsedUrl.hash) {
+    throw new Error('MCP Server URL must not contain credentials or a fragment.');
+  }
   const url = parsedUrl.toString();
   if (!['streamable-http', 'stateless-http', 'sse'].includes(input.transport)) {
     throw new Error('Unsupported MCP transport for an OAuth connection.');
@@ -529,6 +532,13 @@ export class JarvisOAuthManager {
         }
         const issuers = metadata.authorization_servers;
         for (const value of issuers) safeUrl(value, 'Discovered OAuth issuer');
+        const declaredResource = stringValue(metadata.resource);
+        if (declaredResource) {
+          const canonicalResource = safeUrl(declaredResource, 'Protected Resource identifier').toString();
+          if (canonicalResource !== resourceUrl) {
+            throw new Error('Protected Resource Metadata resource does not exactly match the configured MCP server URL.');
+          }
+        }
         const supportedScopes = Array.isArray(metadata.scopes_supported)
           ? metadata.scopes_supported.filter((scope) => typeof scope === 'string' && scope.trim())
           : [];
