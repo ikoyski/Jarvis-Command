@@ -33,7 +33,11 @@ import type {
 type NavTab = 'console' | 'voices' | 'mcp' | 'engine';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('console');
+  const [activeTab, setActiveTab] = useState<NavTab>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'mcp'
+      ? 'mcp'
+      : 'console'
+  );
   const [activityState, setActivityState] = useState<AssistantActivityState>('idle');
   const [audioLevel, setAudioLevel] = useState(0);
 
@@ -76,6 +80,16 @@ export default function App() {
     return THEME_OPTIONS.some((t) => t.id === saved) && saved ? saved : DEFAULT_THEME_ID;
   });
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const oauthError = params.get('oauth_error');
+    if (oauthError) setErrorBanner(oauthError);
+    if (params.has('oauth_connected')) {
+      setErrorBanner('OAuth authorization completed. Jarvis is connecting to the MCP server.');
+    }
+  }, []);
 
   // Audio & Recording refs
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
