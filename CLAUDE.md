@@ -61,9 +61,12 @@ Always run `npm run lint` and `npm run build` after modifying TypeScript or serv
    - Keep tokens in the server-side browser session. Never return access tokens, refresh tokens, bearer headers, client secrets, or DCR credentials to the browser.
    - Every browser session gets its own `McpHubManager`; use `runWithMcpManager()` around request execution. Never use a process-global mutable bearer token or remote connection for all users.
    - DCR client IDs may be persisted under `JARVIS_DATA_DIR/oauth-clients.json`; access/refresh tokens and browser sessions remain memory-only.
-2. **Jarvis Session Isolation**
-   - Jarvis does not require a central login. Signed HttpOnly browser sessions isolate MCP connections and optional OAuth tokens; unconnected Jarvis features remain usable.
-   - Production requires `JARVIS_PUBLIC_URL` and `JARVIS_SESSION_SECRET` (at least 32 characters). Cookie Secure behavior follows HTTPS unless explicitly configured for a private-LAN HTTP deployment.
+2. **Jarvis Application Authentication & Session Isolation**
+   - Production requires `JARVIS_APP_PASSWORD_HASH`, a 64-character hexadecimal SHA-256 digest of the shared application password. Verify with `crypto.createHash('sha256').update(password, 'utf8')`; compare digests with `crypto.timingSafeEqual`.
+   - Never store or commit the plaintext password or production hash. `.env.example` must contain only an empty placeholder. The README documents local PowerShell/Linux generation.
+   - The application password is separate from per-MCP OAuth credentials. Gate the SPA, static assets, and all application APIs; only the login/status/logout endpoints and public CIMD metadata are unauthenticated. The OAuth callback must require an authenticated browser session.
+   - Rate-limit failed login attempts. Rotate the session ID after successful login; use the signed HttpOnly SameSite=Lax cookie and invalidate the server-side authenticated session on logout. Keep the 12-hour session lifetime.
+   - Production also requires `JARVIS_PUBLIC_URL` and `JARVIS_SESSION_SECRET` (at least 32 characters). Cookie Secure behavior follows HTTPS unless explicitly configured for a private-LAN HTTP deployment. HTTP does not encrypt passwords or cookies in transit; prefer HTTPS.
 3. **MCP Protocol Compatibility**
    - Prefer Streamable HTTP for remote MCP servers. Stateless HTTP requests use protocol version `2025-11-25` and send the `MCP-Protocol-Version` header on every POST.
    - Do not assume a remote MCP endpoint is stateless or unauthenticated. A 401 must be handled through the server's advertised authorization flow rather than by switching transports to bypass authentication.
