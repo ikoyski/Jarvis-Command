@@ -147,7 +147,7 @@ In the **MCP Hub** tab (`+ Add MCP Server`):
    - **Stateless HTTP (POST JSON-RPC)** — sends direct JSON-RPC `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` POST requests (supports both `application/json` and `text/event-stream` SSE-framed responses).
    - **SSE Endpoint** — connects using `SSEClientTransport`.
    - **Stdio Entry** — exports a local command/args entry into the Claude Code `.mcp.json` configuration.
-3. Provide the **MCP Server URL** (normally HTTPS; use an HTTP LAN endpoint only when your deployment explicitly permits it).
+3. Provide the **MCP Server URL** (HTTPS; loopback, private-network, and cloud metadata targets are blocked by the server-side URL safety policy).
 4. Select **Authentication**. Choose OAuth 2.1 + PKCE to discover/register a public client and authorize with the server, or choose Bearer Token / Custom Headers for non-OAuth endpoints.
 5. For OAuth, issuer and scopes are optional when the server publishes protected-resource metadata; supply an existing public Client ID only when DCR is unavailable. The Authorization Server must allow-list the exact Jarvis callback URL.
 6. For manual authentication, optional credentials are stored in server memory only and never returned to the browser:
@@ -182,6 +182,8 @@ docker compose up -d --build
 | `POST` | `/api/tts` | Synthesizes persona speech audio (`base64Wav`, `mimeType`) via Gemini TTS (`v1beta`). |
 | `POST` | `/api/transcribe` | Transcribes recorded `base64Audio` clips via `gemini-3.5-transcribe` with fallbacks. |
 | `GET` | `/api/mcp/servers` | Lists connected MCP server summaries (secrets redacted), recent logs, and `.mcp.json`. |
-| `POST` | `/api/mcp/servers` | Connects a remote MCP server (`streamable-http`, `stateless-http`, `sse`) or adds a `stdio-config` entry. |
+| `POST` | `/api/mcp/servers` | Connects a remote MCP server with a bearer token/custom headers or adds a `stdio-config` entry. |
+| `POST` | `/api/mcp/oauth/start` | Discovers/registers a public OAuth client and starts the PKCE flow for one remote MCP connection. |
+| `GET` | `/api/mcp/oauth/status` | Lists OAuth connection state for the current browser session without exposing tokens. |
 | `DELETE` | `/api/mcp/servers/:id` | Disconnects and removes a user-added MCP server. |
 | `POST` | `/api/mcp/call` | Directly executes an MCP tool from the UI Direct Tool Runner. |
