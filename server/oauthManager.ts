@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { validateExternalUrl } from './mcpManager.ts';
 
 export type OAuthMcpTransport = 'streamable-http' | 'stateless-http' | 'sse';
 
@@ -67,18 +68,16 @@ export interface OAuthConnectionStatus {
 const TOKEN_EXPIRY_SKEW_MS = 60_000;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
-function safeUrl(raw: string, label: string, allowLoopbackHttp = false): URL {
+function safeUrl(raw: string, label: string): URL {
   let parsed: URL;
   try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(label + ' must be a valid absolute URL.');
+    parsed = validateExternalUrl(raw);
+  } catch (error) {
+    throw new Error(label + ' is not a permitted remote URL: ' +
+      (error instanceof Error ? error.message : String(error)));
   }
-  const loopbackHttp = allowLoopbackHttp &&
-    parsed.protocol === 'http:' &&
-    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]');
-  if (parsed.protocol !== 'https:' && !loopbackHttp) {
-    throw new Error(label + ' must use HTTPS. HTTP is supported only for localhost development.');
+  if (parsed.protocol !== 'https:') {
+    throw new Error(label + ' must use HTTPS.');
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error(label + ' must not contain credentials, query parameters, or fragments.');
@@ -374,13 +373,23 @@ export class JarvisOAuthManager {
     const match = challenge.match(/resource_metadata\s*=\s*"?([^",\s]+)"?/i);
     const candidates: string[] = [];
     if (match?.[1]) {
-      candidates.push(new URL(match[1], resource).toString());
+      try {
+        candidates.push(safeUrl(new URL(match[1], resource).toString(), 'Protected-resource metadata URL').toString());
+      } catch {
+        // Ignore unsafe metadata URLs supplied by an MCP endpoint.
+      }
     }
     const resourcePath = resource.pathname === '/' ? '' : resource.pathname;
-    candidates.push(
+    for (const candidate of [
       new URL('/.well-known/oauth-protected-resource' + resourcePath, resource.origin).toString(),
-      new URL('/.well-known/oauth-protected-resource', resource.origin).toString()
-    );
+      new URL('/.well-known/oauth-protected-resource', resource.origin).toString(),
+    ]) {
+      try {
+        candidates.push(safeUrl(candidate, 'Protected-resource metadata URL').toString());
+      } catch {
+        // Do not fetch private or loopback metadata targets.
+      }
+    }
 
     for (const candidate of [...new Set(candidates)]) {
       try {
