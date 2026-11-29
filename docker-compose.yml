@@ -4,16 +4,12 @@ services:
     container_name: jarvis-command
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "87:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - JARVIS_AUTH_ISSUER=${JARVIS_AUTH_ISSUER:-https://auth.ikoyski.top}
-      - JARVIS_OAUTH_REDIRECT_URI=${JARVIS_OAUTH_REDIRECT_URI}
-      - JARVIS_KANBAN_MCP_URL=${JARVIS_KANBAN_MCP_URL:-https://api.ikoyski.top/kanban-mcp/mcp}
-      - JARVIS_HOMELAB_MCP_URL=${JARVIS_HOMELAB_MCP_URL:-https://homelab-mcp.ikoyski.top/mcp}
+      - JARVIS_PUBLIC_URL=${JARVIS_PUBLIC_URL:-http://localhost:87}
       - JARVIS_SESSION_SECRET=${JARVIS_SESSION_SECRET}
-      - JARVIS_COOKIE_SECURE=${JARVIS_COOKIE_SECURE:-true}
       - JARVIS_DATA_DIR=/data
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
@@ -25,8 +21,8 @@ services:
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
     volumes:
       - jarvis_data:/data
-    # Terminate TLS at a trusted reverse proxy and restrict upstream access.
-    # Do not expose the container directly to the public internet.
+    # For LAN-only HTTP, restrict this port to the trusted local network.
+    # Prefer HTTPS via a trusted reverse proxy when exposing beyond the LAN.
 
 volumes:
   jarvis_data:
