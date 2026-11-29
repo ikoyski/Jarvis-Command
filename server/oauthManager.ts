@@ -114,8 +114,8 @@ export class JarvisOAuthManager {
     }
     const redirectRaw = configuredRedirect || 'http://localhost:3000/auth/callback';
     const redirect = requiredHttpsUrl(redirectRaw, 'JARVIS_OAUTH_REDIRECT_URI');
-    if (!redirect.pathname || redirect.pathname === '/') {
-      throw new Error('JARVIS_OAUTH_REDIRECT_URI must include a callback path.');
+    if (redirect.pathname !== '/auth/callback') {
+      throw new Error('JARVIS_OAUTH_REDIRECT_URI must use the Jarvis callback path /auth/callback.');
     }
     this.redirectUri = redirect.toString();
 
@@ -288,6 +288,18 @@ export class JarvisOAuthManager {
     for (const key of this.refreshOperations.keys()) {
       if (key.startsWith(sessionId + ':')) this.refreshOperations.delete(key);
     }
+  }
+
+  cleanupExpiredSessions(): string[] {
+    const expired: string[] = [];
+    const cutoff = Date.now() - 12 * 60 * 60 * 1000;
+    for (const [sessionId, session] of this.sessions.entries()) {
+      if (session.lastActivityAt < cutoff) {
+        this.sessions.delete(sessionId);
+        expired.push(sessionId);
+      }
+    }
+    return expired;
   }
 
   getMcpUrl(resource: OAuthResource): string {
