@@ -1,0 +1,20 @@
+services:
+  jarvis-command:
+    build: .
+    container_name: jarvis-command
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-anthropic/claude-sonnet-4}
+      - CLAUDE_CODE_BRIDGE_URL=${CLAUDE_CODE_BRIDGE_URL:-}
+      - CLAUDE_CODE_BRIDGE_TOKEN=${CLAUDE_CODE_BRIDGE_TOKEN:-}
+      - CLAUDE_CODE_DOCKER_CONTAINER=${CLAUDE_CODE_DOCKER_CONTAINER:-}
+      - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
+      - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
+    # Optional: join your LAN/Docker bridge network or use host networking
+    # network_mode: host

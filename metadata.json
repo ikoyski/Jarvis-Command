@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis Command",
+  "description": "Voice-first AI command console with selectable voice personas, Claude Code and Gemini agent routing, MCP tool orchestration, and dynamic WebUI canvases.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

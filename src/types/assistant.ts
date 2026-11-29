@@ -1,0 +1,206 @@
+export type PrebuiltVoiceName = 'Charon' | 'Fenrir' | 'Kore' | 'Puck' | 'Zephyr';
+
+export interface VoicePersona {
+  id: string;
+  name: string;
+  originLabel: string;
+  accentRegion: string;
+  description: string;
+  prebuiltVoice: PrebuiltVoiceName;
+  stylePrompt: string;
+  systemPersonaHint: string;
+  samplePhrase: string;
+  webSpeechLang: string;
+  webSpeechPitch: number;
+  webSpeechRate: number;
+}
+
+export interface McpToolInfo {
+  serverId: string;
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpServerSummary {
+  id: string;
+  name: string;
+  transport: 'builtin' | 'streamable-http' | 'sse' | 'stdio-config';
+  status: 'connected' | 'disconnected' | 'error';
+  url?: string;
+  command?: string;
+  args?: string[];
+  description: string;
+  tools: McpToolInfo[];
+  error?: string;
+}
+
+export interface ToolExecutionLog {
+  id: string;
+  serverId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  result: unknown;
+  durationMs: number;
+  status: 'ok' | 'error';
+  timestamp: string;
+}
+
+export interface HomeEntity {
+  entityId: string;
+  name: string;
+  room: string;
+  domain: 'light' | 'climate' | 'lock' | 'sensor' | 'switch' | 'media_player';
+  state: string;
+  attributes: {
+    brightness?: number;
+    temperature?: number;
+    targetTemperature?: number;
+    unit?: string;
+    powerWatts?: number;
+    battery?: number;
+  };
+}
+
+export interface MapMarker {
+  id: string;
+  label: string;
+  category: string;
+  lat: number;
+  lng: number;
+  status: 'nominal' | 'warning' | 'alert';
+  details: string;
+}
+
+export interface MapRoute {
+  id: string;
+  label: string;
+  fromId: string;
+  toId: string;
+  distanceKm: number;
+  etaMinutes: number;
+}
+
+export interface KpiItem {
+  label: string;
+  value: string;
+  delta?: string;
+  tone?: 'nominal' | 'warning' | 'alert' | 'neutral';
+}
+
+export interface ChartPoint {
+  label: string;
+  value: number;
+  secondaryValue?: number;
+}
+
+export interface CodeFile {
+  path: string;
+  language: string;
+  content: string;
+}
+
+export interface BriefingSection {
+  heading: string;
+  body: string;
+  items?: string[];
+}
+
+export interface BriefingAction {
+  label: string;
+  prompt: string;
+}
+
+export type WebUiPayload =
+  | {
+      kind: 'home_dashboard';
+      title: string;
+      subtitle: string;
+      entities: HomeEntity[];
+      scenes: string[];
+      totalPowerWatts: number;
+      connectionMode: 'live-ha' | 'local-mcp-bridge';
+    }
+  | {
+      kind: 'tactical_map';
+      title: string;
+      subtitle: string;
+      centerLat: number;
+      centerLng: number;
+      markers: MapMarker[];
+      routes: MapRoute[];
+      weatherSummary?: string;
+    }
+  | {
+      kind: 'analytics_dashboard';
+      title: string;
+      subtitle: string;
+      kpis: KpiItem[];
+      series: ChartPoint[];
+      seriesLabel: string;
+      tableHeaders: string[];
+      tableRows: string[][];
+    }
+  | {
+      kind: 'code_workspace';
+      title: string;
+      subtitle: string;
+      files: CodeFile[];
+      terminalOutput: string;
+      commandRan?: string;
+    }
+  | {
+      kind: 'briefing_page';
+      title: string;
+      subtitle: string;
+      summary: string;
+      sections: BriefingSection[];
+      actions: BriefingAction[];
+    }
+  | {
+      kind: 'web_embed';
+      title: string;
+      subtitle: string;
+      url: string;
+      embedMode: 'youtube' | 'webpage';
+      youtubeVideoId?: string;
+      channel?: string;
+      autoplay?: boolean;
+    };
+
+export type EngineMode =
+  | 'auto'
+  | 'claude-code-cli'
+  | 'claude-docker-bridge'
+  | 'openrouter-claude'
+  | 'anthropic-api'
+  | 'gemini-mcp';
+
+export interface AgentEngineStatus {
+  preferredMode: EngineMode;
+  effectiveEngine: string;
+  claudeCliAvailable: boolean;
+  claudeCliVersion: string | null;
+  claudeDockerContainer: string | null;
+  claudeBridgeConfigured: boolean;
+  openRouterConfigured: boolean;
+  openRouterModel: string;
+  anthropicApiConfigured: boolean;
+  geminiConfigured: boolean;
+  homeAssistantUrlConfigured: boolean;
+  homeAssistantTokenConfigured: boolean;
+  homeAssistantLiveConfigured: boolean;
+  mcpServerCount: number;
+  mcpToolCount: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  spokenText?: string;
+  timestamp: string;
+  engineUsed?: string;
+  toolCalls: ToolExecutionLog[];
+  webUi?: WebUiPayload;
+}

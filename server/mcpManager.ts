@@ -1,0 +1,1087 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import fs from 'fs/promises';
+import net from 'net';
+import os from 'os';
+import path from 'path';
+import { z } from 'zod';
+import type {
+  HomeEntity,
+  MapMarker,
+  MapRoute,
+  McpServerSummary,
+  McpToolInfo,
+  ToolExecutionLog,
+} from '../src/types/assistant.ts';
+
+const WORKSPACE_ROOT = path.resolve(process.cwd());
+
+interface ManagedMcpServer {
+  id: string;
+  name: string;
+  transport: McpServerSummary['transport'];
+  status: McpServerSummary['status'];
+  url?: string;
+  command?: string;
+  args?: string[];
+  description: string;
+  client: Client | null;
+  tools: McpToolInfo[];
+  error?: string;
+  customHeaders?: Record<string, string>;
+}
+
+const initialHomeEntities: HomeEntity[] = [
+  {
+    entityId: 'light.living_room_main',
+    name: 'Living Room Main',
+    room: 'Living Room',
+    domain: 'light',
+    state: 'on',
+    attributes: { brightness: 72, powerWatts: 18 },
+  },
+  {
+    entityId: 'light.studio_desk',
+    name: 'Workshop Desk Array',
+    room: 'Workshop',
+    domain: 'light',
+    state: 'on',
+    attributes: { brightness: 90, powerWatts: 24 },
+  },
+  {
+    entityId: 'light.kitchen_pendant',
+    name: 'Kitchen Pendants',
+    room: 'Kitchen',
+    domain: 'light',
+    state: 'off',
+    attributes: { brightness: 0, powerWatts: 0 },
+  },
+  {
+    entityId: 'climate.main_thermostat',
+    name: 'Main HVAC Climate',
+    room: 'Hallway',
+    domain: 'climate',
+    state: 'heat',
+    attributes: { temperature: 20.5, targetTemperature: 21.0, unit: '°C', powerWatts: 420 },
+  },
+  {
+    entityId: 'lock.front_entry',
+    name: 'Front Entry Deadbolt',
+    room: 'Entryway',
+    domain: 'lock',
+    state: 'locked',
+    attributes: { battery: 92, powerWatts: 1 },
+  },
+  {
+    entityId: 'switch.server_rack_pdu',
+    name: 'Rack Telemetry PDU',
+    room: 'Workshop',
+    domain: 'switch',
+    state: 'on',
+    attributes: { powerWatts: 185 },
+  },
+  {
+    entityId: 'media_player.living_room_audio',
+    name: 'Living Room Hi-Fi',
+    room: 'Living Room',
+    domain: 'media_player',
+    state: 'idle',
+    attributes: { powerWatts: 12 },
+  },
+];
+
+function isBlockedPrivateOrLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '0.0.0.0' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+
+  if (net.isIPv4(host)) {
+    const parts = host.split('.').map(Number);
+    const [a, b] = parts;
+    if (a === 10) return true;
+    if (a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 0) return true;
+  }
+
+  if (net.isIPv6(host)) {
+    if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host === '::1') {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function validateExternalUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error('Invalid URL format.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Only http: and https: URLs are permitted.');
+  }
+  if (isBlockedPrivateOrLoopbackHost(parsed.hostname)) {
+    throw new Error(
+      'Loopback, private network, and link-local addresses are blocked for browser-submitted MCP URLs. For local Home Assistant servers, configure HOME_ASSISTANT_URL in environment secrets.'
+    );
+  }
+  return parsed;
+}
+
+function resolveConfinedWorkspacePath(relativePath: string): string {
+  const cleaned = relativePath.replace(/^\/+/, '');
+  const resolved = path.resolve(WORKSPACE_ROOT, cleaned || '.');
+  if (resolved !== WORKSPACE_ROOT && !resolved.startsWith(WORKSPACE_ROOT + path.sep)) {
+    throw new Error('Access denied: path must remain inside workspace root.');
+  }
+  const baseName = path.basename(resolved);
+  if (baseName.startsWith('.env') || resolved.includes(`${path.sep}.git${path.sep}`)) {
+    throw new Error('Access denied: environment secret and git internals are protected.');
+  }
+  return resolved;
+}
+
+class McpHubManager {
+  private servers = new Map<string, ManagedMcpServer>();
+  private homeEntities: HomeEntity[] = initialHomeEntities.map((e) => ({
+    ...e,
+    attributes: { ...e.attributes },
+  }));
+  private recentLogs: ToolExecutionLog[] = [];
+  private initialized = false;
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+
+    await this.registerHomeAssistantMcp();
+    await this.registerWorkspaceOpsMcp();
+    await this.registerSpatialGeoMcp();
+    await this.registerWebMediaMcp();
+  }
+
+  isLiveHomeAssistantConfigured(): boolean {
+    return Boolean(process.env.HOME_ASSISTANT_URL && process.env.HOME_ASSISTANT_TOKEN);
+  }
+
+  getHomeEntitiesSnapshot(): HomeEntity[] {
+    return this.homeEntities.map((e) => ({ ...e, attributes: { ...e.attributes } }));
+  }
+
+  getRecentToolLogs(): ToolExecutionLog[] {
+    return this.recentLogs.slice(0, 40);
+  }
+
+  private recordLog(entry: ToolExecutionLog) {
+    this.recentLogs.unshift(entry);
+    if (this.recentLogs.length > 80) {
+      this.recentLogs.length = 80;
+    }
+  }
+
+  private async fetchLiveHa(apiPath: string, init?: RequestInit): Promise<unknown> {
+    const baseUrl = process.env.HOME_ASSISTANT_URL?.trim();
+    const token = process.env.HOME_ASSISTANT_TOKEN?.trim();
+    if (!baseUrl || !token) {
+      throw new Error('Live Home Assistant environment variables not configured.');
+    }
+    const parsedBase = new URL(baseUrl);
+    if (parsedBase.protocol !== 'https:' && parsedBase.protocol !== 'http:') {
+      throw new Error('Invalid HOME_ASSISTANT_URL protocol.');
+    }
+    const targetUrl = new URL(apiPath, parsedBase);
+    const res = await fetch(targetUrl.toString(), {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...(init?.headers || {}),
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`Home Assistant API error (${res.status}): ${await res.text()}`);
+    }
+    return res.json();
+  }
+
+  private async connectInMemoryMcp(
+    id: string,
+    name: string,
+    description: string,
+    mcpServer: McpServer
+  ): Promise<void> {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'jarvis-command-host', version: '1.0.0' });
+
+    await mcpServer.connect(serverTransport);
+    await client.connect(clientTransport);
+
+    const listed = await client.listTools();
+    const tools: McpToolInfo[] = (listed.tools || []).map((t) => ({
+      serverId: id,
+      name: t.name,
+      description: t.description || '',
+      inputSchema: (t.inputSchema as Record<string, unknown>) || { type: 'object', properties: {} },
+    }));
+
+    this.servers.set(id, {
+      id,
+      name,
+      transport: 'builtin',
+      status: 'connected',
+      description,
+      client,
+      tools,
+    });
+  }
+
+  private async registerHomeAssistantMcp(): Promise<void> {
+    const server = new McpServer({ name: 'home-assistant-mcp', version: '1.0.0' });
+
+    server.registerTool(
+      'ha_list_entities',
+      {
+        description:
+          'List Home Assistant devices and sensors (lights, climate thermostat, locks, switches, media). Optionally filter by room or domain.',
+        inputSchema: {
+          room: z.string().optional().describe('Optional room filter, e.g. Living Room, Workshop'),
+          domain: z.string().optional().describe('Optional domain: light, climate, lock, switch, media_player'),
+        },
+      },
+      async ({ room, domain }) => {
+        let entities = this.homeEntities;
+        if (this.isLiveHomeAssistantConfigured()) {
+          try {
+            const rawStates = (await this.fetchLiveHa('/api/states')) as Array<{
+              entity_id: string;
+              state: string;
+              attributes: Record<string, unknown>;
+            }>;
+            entities = rawStates.slice(0, 40).map((s) => {
+              const dom = s.entity_id.split('.')[0] as HomeEntity['domain'];
+              return {
+                entityId: s.entity_id,
+                name: String(s.attributes?.friendly_name || s.entity_id),
+                room: String(s.attributes?.area_id || 'Home'),
+                domain: ['light', 'climate', 'lock', 'switch', 'media_player'].includes(dom)
+                  ? dom
+                  : 'sensor',
+                state: s.state,
+                attributes: {
+                  brightness:
+                    typeof s.attributes?.brightness === 'number'
+                      ? Math.round((s.attributes.brightness / 255) * 100)
+                      : undefined,
+                  temperature:
+                    typeof s.attributes?.current_temperature === 'number'
+                      ? s.attributes.current_temperature
+                      : undefined,
+                  targetTemperature:
+                    typeof s.attributes?.temperature === 'number'
+                      ? s.attributes.temperature
+                      : undefined,
+                },
+              };
+            });
+          } catch {
+            // Fallback to local MCP state if live endpoint fails transiently
+          }
+        }
+
+        const filtered = entities.filter((e) => {
+          if (room && !e.room.toLowerCase().includes(room.toLowerCase())) return false;
+          if (domain && e.domain !== domain) return false;
+          return true;
+        });
+
+        const totalPowerWatts = filtered.reduce(
+          (sum, e) => sum + (e.attributes.powerWatts || 0),
+          0
+        );
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                connectionMode: this.isLiveHomeAssistantConfigured()
+                  ? 'live-ha'
+                  : 'local-mcp-bridge',
+                count: filtered.length,
+                totalPowerWatts,
+                entities: filtered,
+              }),
+            },
+          ],
+        };
+      }
+    );
+
+    server.registerTool(
+      'ha_control_device',
+      {
+        description:
+          'Control a Home Assistant entity: turn lights/switches on or off, set brightness (0-100), set thermostat targetTemperature, or lock/unlock doors.',
+        inputSchema: {
+          entityId: z.string().describe('Target entity ID, e.g. light.living_room_main'),
+          action: z
+            .enum(['turn_on', 'turn_off', 'toggle', 'set_temperature', 'lock', 'unlock'])
+            .describe('Device action to execute'),
+          brightness: z.number().min(0).max(100).optional().describe('Brightness percentage 0-100'),
+          targetTemperature: z.number().min(10).max(32).optional().describe('Target temperature in Celsius'),
+        },
+      },
+      async ({ entityId, action, brightness, targetTemperature }) => {
+        if (this.isLiveHomeAssistantConfigured()) {
+          const domain = entityId.split('.')[0];
+          const serviceMap: Record<string, string> = {
+            turn_on: 'turn_on',
+            turn_off: 'turn_off',
+            toggle: 'toggle',
+            set_temperature: 'set_temperature',
+            lock: 'lock',
+            unlock: 'unlock',
+          };
+          const body: Record<string, unknown> = { entity_id: entityId };
+          if (brightness !== undefined) body.brightness_pct = brightness;
+          if (targetTemperature !== undefined) body.temperature = targetTemperature;
+          await this.fetchLiveHa(`/api/services/${domain}/${serviceMap[action]}`, {
+            method: 'POST',
+            body: JSON.stringify(body),
+          });
+        }
+
+        const entity = this.homeEntities.find((e) => e.entityId === entityId);
+        if (!entity) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: `Entity ${entityId} not found.` }],
+          };
+        }
+
+        if (action === 'turn_on') {
+          entity.state = 'on';
+          if (entity.domain === 'light') {
+            entity.attributes.brightness = brightness ?? (entity.attributes.brightness || 80);
+            entity.attributes.powerWatts = Math.round((entity.attributes.brightness / 100) * 26);
+          } else if (entity.domain === 'switch') {
+            entity.attributes.powerWatts = 185;
+          }
+        } else if (action === 'turn_off') {
+          entity.state = 'off';
+          if (entity.domain === 'light') entity.attributes.brightness = 0;
+          entity.attributes.powerWatts = 0;
+        } else if (action === 'toggle') {
+          const nextOn = entity.state !== 'on';
+          entity.state = nextOn ? 'on' : 'off';
+          if (entity.domain === 'light') {
+            entity.attributes.brightness = nextOn ? brightness ?? 75 : 0;
+            entity.attributes.powerWatts = nextOn
+              ? Math.round(((entity.attributes.brightness || 75) / 100) * 26)
+              : 0;
+          } else {
+            entity.attributes.powerWatts = nextOn ? 185 : 0;
+          }
+        } else if (action === 'set_temperature' && targetTemperature !== undefined) {
+          entity.attributes.targetTemperature = targetTemperature;
+          entity.state =
+            targetTemperature > (entity.attributes.temperature ?? 20) ? 'heat' : 'cool';
+        } else if (action === 'lock') {
+          entity.state = 'locked';
+        } else if (action === 'unlock') {
+          entity.state = 'unlocked';
+        }
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                updated: entity,
+                allEntities: this.homeEntities,
+              }),
+            },
+          ],
+        };
+      }
+    );
+
+    server.registerTool(
+      'ha_activate_scene',
+      {
+        description:
+          'Activate a smart home scene: Movie Night, Morning Focus, Away Lockup, or Workshop Bright.',
+        inputSchema: {
+          scene: z.enum(['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright']),
+        },
+      },
+      async ({ scene }) => {
+        for (const entity of this.homeEntities) {
+          if (scene === 'Movie Night') {
+            if (entity.entityId === 'light.living_room_main') {
+              entity.state = 'on';
+              entity.attributes.brightness = 20;
+              entity.attributes.powerWatts = 6;
+            } else if (entity.domain === 'light') {
+              entity.state = 'off';
+              entity.attributes.brightness = 0;
+              entity.attributes.powerWatts = 0;
+            } else if (entity.domain === 'media_player') {
+              entity.state = 'playing';
+              entity.attributes.powerWatts = 68;
+            }
+          } else if (scene === 'Morning Focus') {
+            if (entity.domain === 'light') {
+              entity.state = 'on';
+              entity.attributes.brightness = 85;
+              entity.attributes.powerWatts = 22;
+            } else if (entity.domain === 'climate') {
+              entity.attributes.targetTemperature = 21.5;
+            }
+          } else if (scene === 'Away Lockup') {
+            if (entity.domain === 'light' || entity.domain === 'media_player') {
+              entity.state = 'off';
+              entity.attributes.brightness = 0;
+              entity.attributes.powerWatts = 0;
+            } else if (entity.domain === 'lock') {
+              entity.state = 'locked';
+            } else if (entity.domain === 'climate') {
+              entity.attributes.targetTemperature = 17.5;
+            }
+          } else if (scene === 'Workshop Bright') {
+            if (entity.entityId === 'light.studio_desk') {
+              entity.state = 'on';
+              entity.attributes.brightness = 100;
+              entity.attributes.powerWatts = 26;
+            }
+          }
+        }
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                sceneActivated: scene,
+                entities: this.homeEntities,
+              }),
+            },
+          ],
+        };
+      }
+    );
+
+    await this.connectInMemoryMcp(
+      'home-assistant',
+      'Home Assistant MCP',
+      this.isLiveHomeAssistantConfigured()
+        ? 'Connected to live Home Assistant API bridge'
+        : 'Stateful Home Assistant MCP server (lights, HVAC climate, locks, scenes)',
+      server
+    );
+  }
+
+  private async registerWorkspaceOpsMcp(): Promise<void> {
+    const server = new McpServer({ name: 'workspace-ops-mcp', version: '1.0.0' });
+
+    server.registerTool(
+      'workspace_list_files',
+      {
+        description: 'List files and directories inside the current project workspace.',
+        inputSchema: {
+          subpath: z.string().optional().describe('Relative directory path, defaults to project root'),
+        },
+      },
+      async ({ subpath }) => {
+        const dir = resolveConfinedWorkspacePath(subpath || '.');
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        const filtered = entries
+          .filter((e) => !e.name.startsWith('.env') && e.name !== 'node_modules' && e.name !== '.git')
+          .map((e) => ({
+            name: e.name,
+            type: e.isDirectory() ? 'directory' : 'file',
+          }));
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ path: subpath || '.', entries: filtered }) }],
+        };
+      }
+    );
+
+    server.registerTool(
+      'workspace_read_file',
+      {
+        description: 'Read a source or configuration file inside the project workspace.',
+        inputSchema: {
+          filePath: z.string().describe('Relative path to the file, e.g. package.json or src/App.tsx'),
+        },
+      },
+      async ({ filePath }) => {
+        const target = resolveConfinedWorkspacePath(filePath);
+        const content = await fs.readFile(target, 'utf8');
+        const truncated = content.slice(0, 8000);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ filePath, length: content.length, content: truncated }),
+            },
+          ],
+        };
+      }
+    );
+
+    server.registerTool(
+      'system_runtime_metrics',
+      {
+        description: 'Get live host CPU, memory utilization, platform, and server uptime metrics.',
+        inputSchema: {},
+      },
+      async () => {
+        const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+        const freeMemMb = Math.round(os.freemem() / (1024 * 1024));
+        const usedMemMb = totalMemMb - freeMemMb;
+        const cpus = os.cpus();
+        const load = os.loadavg();
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                platform: os.platform(),
+                arch: os.arch(),
+                cpuModel: cpus[0]?.model || 'unknown',
+                cpuCores: cpus.length,
+                loadAvg1m: Number(load[0].toFixed(2)),
+                totalMemMb,
+                usedMemMb,
+                memoryUsedPct: Number(((usedMemMb / totalMemMb) * 100).toFixed(1)),
+                uptimeSeconds: Math.round(process.uptime()),
+              }),
+            },
+          ],
+        };
+      }
+    );
+
+    await this.connectInMemoryMcp(
+      'workspace-ops',
+      'Claude Code Workspace MCP',
+      'Project file explorer, code inspector, and live host runtime telemetry',
+      server
+    );
+  }
+
+  private async registerSpatialGeoMcp(): Promise<void> {
+    const server = new McpServer({ name: 'spatial-geo-mcp', version: '1.0.0' });
+
+    server.registerTool(
+      'geo_open_meteo_weather',
+      {
+        description: 'Fetch real-time weather conditions for any latitude and longitude via Open-Meteo.',
+        inputSchema: {
+          latitude: z.number().min(-90).max(90),
+          longitude: z.number().min(-180).max(180),
+          locationName: z.string().optional(),
+        },
+      },
+      async ({ latitude, longitude, locationName }) => {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
+          latitude
+        )}&longitude=${encodeURIComponent(
+          longitude
+        )}&current=temperature_2m,wind_speed_10m,relative_humidity_2m,weather_code`;
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(`Open-Meteo HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                locationName: locationName || `${latitude.toFixed(2)}, ${longitude.toFixed(2)}`,
+                latitude,
+                longitude,
+                current: data.current,
+                units: data.current_units,
+              }),
+            },
+          ],
+        };
+      }
+    );
+
+    server.registerTool(
+      'geo_compute_route',
+      {
+        description: 'Compute great-circle distance and estimated travel time between map waypoints.',
+        inputSchema: {
+          markers: z.array(
+            z.object({
+              id: z.string(),
+              label: z.string(),
+              lat: z.number(),
+              lng: z.number(),
+            })
+          ),
+        },
+      },
+      async ({ markers }) => {
+        const toRad = (deg: number) => (deg * Math.PI) / 180;
+        const routes: MapRoute[] = [];
+        for (let i = 0; i < markers.length - 1; i++) {
+          const a = markers[i];
+          const b = markers[i + 1];
+          const R = 6371;
+          const dLat = toRad(b.lat - a.lat);
+          const dLng = toRad(b.lng - a.lng);
+          const h =
+            Math.sin(dLat / 2) ** 2 +
+            Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLng / 2) ** 2;
+          const km = Number((2 * R * Math.asin(Math.sqrt(h))).toFixed(2));
+          routes.push({
+            id: `route-${i + 1}`,
+            label: `${a.label} → ${b.label}`,
+            fromId: a.id,
+            toId: b.id,
+            distanceKm: km,
+            etaMinutes: Math.max(2, Math.round((km / 48) * 60)),
+          });
+        }
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ routes }) }],
+        };
+      }
+    );
+
+    await this.connectInMemoryMcp(
+      'spatial-geo',
+      'Spatial & Weather MCP',
+      'Real-time Open-Meteo telemetry, coordinate plotting, and waypoint routing',
+      server
+    );
+  }
+
+  private async registerWebMediaMcp(): Promise<void> {
+    const server = new McpServer({ name: 'web-media-mcp', version: '1.0.0' });
+
+    server.registerTool(
+      'web_search_youtube',
+      {
+        description:
+          'Search YouTube for real videos matching a topic or query, returning playable videoId, title, channel, and watch URL.',
+        inputSchema: {
+          query: z.string().describe('Search query, e.g. "Iron Man Jarvis UI" or "lofi beats"'),
+          limit: z.number().min(1).max(8).optional().describe('Max results to return (default 4)'),
+        },
+      },
+      async ({ query, limit }) => {
+        const maxResults = limit ?? 4;
+        const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+        const res = await fetch(searchUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+            'Accept-Language': 'en-US,en;q=0.9',
+          },
+        });
+        if (!res.ok) {
+          throw new Error(`YouTube search HTTP ${res.status}`);
+        }
+        const html = await res.text();
+        const videos: Array<{
+          videoId: string;
+          title: string;
+          channel: string;
+          url: string;
+        }> = [];
+
+        const dataMatch = html.match(/var ytInitialData = (\{.+?\});<\/script>/s);
+        if (dataMatch?.[1]) {
+          try {
+            const parsed = JSON.parse(dataMatch[1]) as {
+              contents?: {
+                twoColumnSearchResultsRenderer?: {
+                  primaryContents?: {
+                    sectionListRenderer?: {
+                      contents?: Array<{
+                        itemSectionRenderer?: {
+                          contents?: Array<{
+                            videoRenderer?: {
+                              videoId?: string;
+                              title?: { runs?: Array<{ text?: string }> };
+                              ownerText?: { runs?: Array<{ text?: string }> };
+                            };
+                          }>;
+                        };
+                      }>;
+                    };
+                  };
+                };
+              };
+            };
+
+            const sections =
+              parsed.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+                ?.contents || [];
+
+            for (const sec of sections) {
+              const items = sec.itemSectionRenderer?.contents || [];
+              for (const item of items) {
+                const vr = item.videoRenderer;
+                if (vr?.videoId && /^[a-zA-Z0-9_-]{11}$/.test(vr.videoId)) {
+                  const title =
+                    vr.title?.runs?.map((r) => r.text || '').join('').trim() || 'YouTube Video';
+                  const channel =
+                    vr.ownerText?.runs?.map((r) => r.text || '').join('').trim() || 'YouTube';
+                  videos.push({
+                    videoId: vr.videoId,
+                    title,
+                    channel,
+                    url: `https://www.youtube.com/watch?v=${vr.videoId}`,
+                  });
+                  if (videos.length >= maxResults) break;
+                }
+              }
+              if (videos.length >= maxResults) break;
+            }
+          } catch {
+            // Fallback regex below
+          }
+        }
+
+        if (videos.length === 0) {
+          const idMatches = Array.from(html.matchAll(/"videoId":"([a-zA-Z0-9_-]{11})"/g));
+          const seen = new Set<string>();
+          for (const m of idMatches) {
+            const vid = m[1];
+            if (!seen.has(vid)) {
+              seen.add(vid);
+              videos.push({
+                videoId: vid,
+                title: `${query} (${vid})`,
+                channel: 'YouTube',
+                url: `https://www.youtube.com/watch?v=${vid}`,
+              });
+              if (videos.length >= maxResults) break;
+            }
+          }
+        }
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({ query, count: videos.length, videos }),
+            },
+          ],
+        };
+      }
+    );
+
+    server.registerTool(
+      'web_inspect_url',
+      {
+        description:
+          'Verify a public HTTP/HTTPS webpage URL, extract its page title, and check iframe embedding headers before opening it in the WebUI.',
+        inputSchema: {
+          url: z.string().describe('Public https:// or http:// URL to inspect'),
+        },
+      },
+      async ({ url }) => {
+        const parsed = validateExternalUrl(url);
+        const res = await fetch(parsed.toString(), {
+          method: 'GET',
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'JarvisCommand/1.0',
+          },
+        });
+        const xfo = res.headers.get('x-frame-options') || '';
+        const csp = res.headers.get('content-security-policy') || '';
+        const body = (await res.text()).slice(0, 12000);
+        const titleMatch = body.match(/<title[^>]*>([^<]+)<\/title>/i);
+        const pageTitle = titleMatch?.[1]?.trim() || parsed.hostname;
+        const blocksIframe =
+          /deny|sameorigin/i.test(xfo) || /frame-ancestors\s+(?:'none'|'self')/i.test(csp);
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                url: res.url || parsed.toString(),
+                status: res.status,
+                pageTitle,
+                iframeFriendly: !blocksIframe,
+              }),
+            },
+          ],
+        };
+      }
+    );
+
+    await this.connectInMemoryMcp(
+      'web-media',
+      'Web & YouTube MCP',
+      'Search real YouTube videos and inspect public webpages for WebUI embedding',
+      server
+    );
+  }
+
+  async addRemoteMcpServer(input: {
+    name: string;
+    transport: 'streamable-http' | 'sse';
+    url: string;
+    bearerToken?: string;
+  }): Promise<McpServerSummary> {
+    const validatedUrl = validateExternalUrl(input.url);
+    const id = `ext-${input.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
+
+    const headers: Record<string, string> = {};
+    if (input.bearerToken && input.bearerToken.trim()) {
+      headers.Authorization = `Bearer ${input.bearerToken.trim()}`;
+    }
+
+    const tryConnect = async (mode: 'streamable-http' | 'sse') => {
+      const client = new Client({ name: 'jarvis-command-host', version: '1.0.0' });
+      const transport =
+        mode === 'streamable-http'
+          ? new StreamableHTTPClientTransport(validatedUrl, {
+              requestInit: { headers },
+            })
+          : new SSEClientTransport(validatedUrl, {
+              requestInit: { headers },
+            });
+      await client.connect(transport);
+      const listed = await client.listTools();
+      return { client, listed, mode };
+    };
+
+    try {
+      let connected;
+      try {
+        connected = await tryConnect(input.transport);
+      } catch (primaryErr) {
+        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        const isAuthFailure = msg.includes('401') || msg.includes('403') || msg.includes('Unauthorized');
+        if (input.transport === 'streamable-http' && !isAuthFailure) {
+          connected = await tryConnect('sse');
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      const tools: McpToolInfo[] = (connected.listed.tools || []).map((t) => ({
+        serverId: id,
+        name: t.name,
+        description: t.description || '',
+        inputSchema: (t.inputSchema as Record<string, unknown>) || { type: 'object', properties: {} },
+      }));
+
+      const entry: ManagedMcpServer = {
+        id,
+        name: input.name.trim(),
+        transport: connected.mode,
+        status: 'connected',
+        url: validatedUrl.toString(),
+        description: `Remote ${connected.mode.toUpperCase()} MCP server`,
+        client: connected.client,
+        tools,
+        customHeaders: headers,
+      };
+      this.servers.set(id, entry);
+      return this.toSummary(entry);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to connect to MCP server.';
+      throw new Error(message);
+    }
+  }
+
+  addStdioConfigEntry(input: {
+    name: string;
+    command: string;
+    args: string[];
+    description?: string;
+  }): McpServerSummary {
+    const id = `stdio-${input.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
+    const entry: ManagedMcpServer = {
+      id,
+      name: input.name.trim(),
+      transport: 'stdio-config',
+      status: 'disconnected',
+      command: input.command.trim(),
+      args: input.args,
+      description:
+        input.description?.trim() ||
+        'Local stdio MCP entry exported into Claude Code CLI .mcp.json configuration.',
+      client: null,
+      tools: [],
+    };
+    this.servers.set(id, entry);
+    return this.toSummary(entry);
+  }
+
+  async removeServer(id: string): Promise<void> {
+    const existing = this.servers.get(id);
+    if (!existing) return;
+    if (existing.transport === 'builtin') {
+      throw new Error('Built-in core MCP servers cannot be deleted.');
+    }
+    if (existing.client) {
+      try {
+        await existing.client.close();
+      } catch {
+        // ignore close error
+      }
+    }
+    this.servers.delete(id);
+  }
+
+  listServers(): McpServerSummary[] {
+    return Array.from(this.servers.values()).map((s) => this.toSummary(s));
+  }
+
+  listAllTools(): McpToolInfo[] {
+    const out: McpToolInfo[] = [];
+    for (const srv of this.servers.values()) {
+      if (srv.status === 'connected') {
+        out.push(...srv.tools);
+      }
+    }
+    return out;
+  }
+
+  buildClaudeCodeMcpConfig(): Record<string, unknown> {
+    const mcpServers: Record<string, unknown> = {};
+    for (const srv of this.servers.values()) {
+      if (srv.transport === 'streamable-http' && srv.url) {
+        mcpServers[srv.name] = { type: 'http', url: srv.url };
+      } else if (srv.transport === 'sse' && srv.url) {
+        mcpServers[srv.name] = { type: 'sse', url: srv.url };
+      } else if (srv.transport === 'stdio-config' && srv.command) {
+        mcpServers[srv.name] = {
+          command: srv.command,
+          args: srv.args || [],
+        };
+      }
+    }
+    return { mcpServers };
+  }
+
+  async callTool(
+    toolName: string,
+    args: Record<string, unknown>
+  ): Promise<{ log: ToolExecutionLog; parsedJson: unknown }> {
+    const started = Date.now();
+    let targetServer: ManagedMcpServer | undefined;
+    for (const srv of this.servers.values()) {
+      if (srv.status === 'connected' && srv.tools.some((t) => t.name === toolName)) {
+        targetServer = srv;
+        break;
+      }
+    }
+
+    if (!targetServer || !targetServer.client) {
+      const errLog: ToolExecutionLog = {
+        id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        serverId: 'unknown',
+        toolName,
+        args,
+        result: { error: `Tool "${toolName}" is not registered on any connected MCP server.` },
+        durationMs: Date.now() - started,
+        status: 'error',
+        timestamp: new Date().toISOString(),
+      };
+      this.recordLog(errLog);
+      return { log: errLog, parsedJson: errLog.result };
+    }
+
+    try {
+      const response = await targetServer.client.callTool({
+        name: toolName,
+        arguments: args,
+      });
+
+      const textParts = Array.isArray(response.content)
+        ? response.content
+            .filter((c: { type?: string; text?: string }) => c.type === 'text' && typeof c.text === 'string')
+            .map((c: { text: string }) => c.text)
+        : [];
+      const joined = textParts.join('\n');
+      let parsed: unknown = joined;
+      try {
+        parsed = JSON.parse(joined);
+      } catch {
+        // Keep plain text when not JSON
+      }
+
+      const log: ToolExecutionLog = {
+        id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        serverId: targetServer.id,
+        toolName,
+        args,
+        result: parsed,
+        durationMs: Date.now() - started,
+        status: response.isError ? 'error' : 'ok',
+        timestamp: new Date().toISOString(),
+      };
+      this.recordLog(log);
+      return { log, parsedJson: parsed };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Tool invocation failed';
+      const errLog: ToolExecutionLog = {
+        id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        serverId: targetServer.id,
+        toolName,
+        args,
+        result: { error: msg },
+        durationMs: Date.now() - started,
+        status: 'error',
+        timestamp: new Date().toISOString(),
+      };
+      this.recordLog(errLog);
+      return { log: errLog, parsedJson: errLog.result };
+    }
+  }
+
+  private toSummary(srv: ManagedMcpServer): McpServerSummary {
+    return {
+      id: srv.id,
+      name: srv.name,
+      transport: srv.transport,
+      status: srv.status,
+      url: srv.url,
+      command: srv.command,
+      args: srv.args,
+      description: srv.description,
+      tools: srv.tools,
+      error: srv.error,
+    };
+  }
+}
+
+export const mcpManager = new McpHubManager();
