@@ -53,35 +53,27 @@ Always run `npm run lint` and `npm run build` after modifying TypeScript or serv
 
 ## Critical Engineering Invariants
 
-1. **Production Webtools OAuth**
-   - Use only `https://auth.ikoyski.top`, the production Kanban MCP, and the production Homelab MCP. Do not add Render-test endpoints to this integration.
-   - Register two separate public PKCE clients through Auth Server DCR: Kanban (`kanban.read kanban.write`) and Homelab (`homelab.read`). Never combine their scopes or audiences.
-   - The Jarvis callback must exactly match the operator-configured `auth.mcp.client-registration.additional-redirect-uris` entry and use `/auth/callback`.
-   - Keep OAuth tokens in the server-side session. Never return access tokens, refresh tokens, bearer headers or DCR secrets to the browser.
-   - Every authenticated browser session gets its own `McpHubManager`; use `runWithMcpManager()` around request execution. Never use a process-global mutable bearer token or remote connection for all users.
-   - `buildClaudeCodeMcpConfig()` is redacted by default. Only local server-side agent execution may request `buildClaudeCodeMcpConfig(true)`; protect temporary files and require HTTPS before forwarding configured MCP headers to a remote Claude bridge.
-2. **Jarvis API Authentication**
-   - All `/api/*` endpoints except `/api/auth/status` and `/api/auth/logout` must remain behind the signed HttpOnly session middleware.
-   - Production requires `JARVIS_SESSION_SECRET`, `JARVIS_OAUTH_REDIRECT_URI`, HTTPS, and persistent `/data` for the DCR client cache.
+1. **Provider-neutral MCP OAuth**
+   - OAuth is optional and configured per remote MCP connection in the MCP Hub. Never add a default issuer, service endpoint, scope, audience, or account identity for a particular deployment.
+   - Discover Authorization Server metadata from protected-resource metadata where available; allow explicit issuer/scope and an existing public Client ID when discovery or DCR is unavailable.
+   - Use Authorization Code with PKCE (S256). Use DCR when the Authorization Server advertises it. Never require that separate MCP servers share the same user identity.
+   - The callback is derived from `JARVIS_PUBLIC_URL` and ends in `/auth/callback`. The Authorization Server operator must allow-list that exact URI; do not use wildcard callbacks. Private-LAN HTTP is only an explicit trusted-network option; HTTPS is preferred.
+   - Keep tokens in the server-side browser session. Never return access tokens, refresh tokens, bearer headers, client secrets, or DCR credentials to the browser.
+   - Every browser session gets its own `McpHubManager`; use `runWithMcpManager()` around request execution. Never use a process-global mutable bearer token or remote connection for all users.
+   - DCR client IDs may be persisted under `JARVIS_DATA_DIR/oauth-clients.json`; access/refresh tokens and browser sessions remain memory-only.
+2. **Jarvis Session Isolation**
+   - Jarvis does not require a central login. Signed HttpOnly browser sessions isolate MCP connections and optional OAuth tokens; unconnected Jarvis features remain usable.
+   - Production requires `JARVIS_PUBLIC_URL` and `JARVIS_SESSION_SECRET` (at least 32 characters). Cookie Secure behavior follows HTTPS unless explicitly configured for a private-LAN HTTP deployment.
 3. **MCP Protocol Compatibility**
-   - Use Streamable HTTP for the production Kanban and Homelab connections.
-   - Legacy Stateless HTTP requests use protocol version `2025-11-25` and send the `MCP-Protocol-Version` header on every POST.
+   - Prefer Streamable HTTP for remote MCP servers. Stateless HTTP requests use protocol version `2025-11-25` and send the `MCP-Protocol-Version` header on every POST.
+   - Do not assume a remote MCP endpoint is stateless or unauthenticated. A 401 must be handled through the server's advertised authorization flow rather than by switching transports to bypass authentication.
 4. **Gemini API Version Split (`v1` vs `v1beta`)**
-   - Keep `synthesizePersonaSpeech` and `transcribeAudioClip` on `getGeminiBetaClient()` (`apiVersion: 'v1beta'`). Standard `v1` rejects `speechMetadata`/`speechConfig` (HTTP 400) and `gemini-3.5-transcribe` (HTTP 404).
+   - Keep `synthesizePersonaSpeech` and `transcribeAudioClip` on `getGeminiBetaClient()` (`apiVersion: 'v1beta'`). Standard `v1` rejects `speechMetadata`/`speechConfig` and `gemini-3.5-transcribe`.
 5. **Browser Audio Playback**
    - Never wire `<audio>` through `AudioContext.createMediaElementSource()` unless `AudioContext.state === 'running'`. Unlock `AudioContext` synchronously inside user click/submit handlers before async `fetch` calls.
 6. **Security & Secret Handling**
    - Never return `bearerToken`, `clientSecret`, or `customHeaders` from `mcpManager.toSummary()` or `/api/mcp/servers`. Keep all credentials in server memory or `process.env`.
-   - Always validate remote MCP and `web_inspect_url` targets through `validateExternalUrl()` in `server/mcpManager.ts` (blocks loopback, private IPv4/IPv6 ranges, `.local`/`.internal`, and non-HTTP/HTTPS schemes).
-   - Sanitize user-provided HTTP header names (`^[a-zA-Z0-9-]+$`) and strip `\r`/`\n` from header values.
-   - Use `execFile` / `spawn(..., { shell: false })` with validated binary/container names when invoking CLI or Docker commands—never concatenate shell strings.
-7. **Remote Stateless MCP Support**
-   - `stateless-http` sends JSON-RPC 2.0 `POST` requests without relying on a persistent `GET` SSE stream, and parses both `application/json` and `text/event-stream` (`data:` frame) responses.
-   - `streamable-http` automatically falls back to `stateless-http` and then `sse` on non-auth connection errors (`401`/`403` still surface immediately).
-8. **WebUI Rendering (`present_webui`)**
-   - Only `http:` / `https:` URLs (and validated 11-char YouTube IDs) may be emitted in `web_embed` payloads. For YouTube requests, call `web_search_youtube` first to retrieve a real `videoId` before calling `present_webui`.
-
----
+   - Always validate remote MCP and `web_inspect_url` targets through `validateExternalUrl()` in `server/mcpManager.ts` (blocks loopback/private IPv4/IPv6 ranges, `.local`/`.internal`, and non-HTTP/HTTPS schemes).
 
 ## Project Skills
 
