@@ -53,7 +53,20 @@ Always run `npm run lint` and `npm run build` after modifying TypeScript or serv
 
 ## Critical Engineering Invariants
 
-1. **Gemini API Version Split (`v1` vs `v1beta`)**
+1. **Production Webtools OAuth**
+   - Use only `https://auth.ikoyski.top`, the production Kanban MCP, and the production Homelab MCP. Do not add Render-test endpoints to this integration.
+   - Register two separate public PKCE clients through Auth Server DCR: Kanban (`kanban.read kanban.write`) and Homelab (`homelab.read`). Never combine their scopes or audiences.
+   - The Jarvis callback must exactly match the operator-configured `auth.mcp.client-registration.additional-redirect-uris` entry and use `/auth/callback`.
+   - Keep OAuth tokens in the server-side session. Never return access tokens, refresh tokens, bearer headers or DCR secrets to the browser.
+   - Every authenticated browser session gets its own `McpHubManager`; use `runWithMcpManager()` around request execution. Never use a process-global mutable bearer token or remote connection for all users.
+   - `buildClaudeCodeMcpConfig()` is redacted by default. Only local server-side agent execution may request `buildClaudeCodeMcpConfig(true)`; protect temporary files and require HTTPS before forwarding configured MCP headers to a remote Claude bridge.
+2. **Jarvis API Authentication**
+   - All `/api/*` endpoints except `/api/auth/status` and `/api/auth/logout` must remain behind the signed HttpOnly session middleware.
+   - Production requires `JARVIS_SESSION_SECRET`, `JARVIS_OAUTH_REDIRECT_URI`, HTTPS, and persistent `/data` for the DCR client cache.
+3. **MCP Protocol Compatibility**
+   - Use Streamable HTTP for the production Kanban and Homelab connections.
+   - Legacy Stateless HTTP requests use protocol version `2025-11-25` and send the `MCP-Protocol-Version` header on every POST.
+4. **Gemini API Version Split (`v1` vs `v1beta`)**
    - Keep `synthesizePersonaSpeech` and `transcribeAudioClip` on `getGeminiBetaClient()` (`apiVersion: 'v1beta'`). Standard `v1` rejects `speechMetadata`/`speechConfig` (HTTP 400) and `gemini-3.5-transcribe` (HTTP 404).
 2. **Browser Audio Playback**
    - Never wire `<audio>` through `AudioContext.createMediaElementSource()` unless `AudioContext.state === 'running'`. Unlock `AudioContext` synchronously inside user click/submit handlers before async `fetch` calls.
