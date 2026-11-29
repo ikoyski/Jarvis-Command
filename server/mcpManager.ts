@@ -1144,13 +1144,17 @@ export class McpHubManager {
     return out;
   }
 
-  buildClaudeCodeMcpConfig(): Record<string, unknown> {
+  buildClaudeCodeMcpConfig(includeAuthHeaders = false): Record<string, unknown> {
     const mcpServers: Record<string, unknown> = {};
     for (const srv of this.servers.values()) {
+      const headers =
+        includeAuthHeaders && srv.customHeaders && Object.keys(srv.customHeaders).length > 0
+          ? { headers: { ...srv.customHeaders } }
+          : {};
       if ((srv.transport === 'streamable-http' || srv.transport === 'stateless-http') && srv.url) {
-        mcpServers[srv.name] = { type: 'http', url: srv.url };
+        mcpServers[srv.name] = { type: 'http', url: srv.url, ...headers };
       } else if (srv.transport === 'sse' && srv.url) {
-        mcpServers[srv.name] = { type: 'sse', url: srv.url };
+        mcpServers[srv.name] = { type: 'sse', url: srv.url, ...headers };
       } else if (srv.transport === 'stdio-config' && srv.command) {
         mcpServers[srv.name] = {
           command: srv.command,
