@@ -80,6 +80,9 @@ Edit `.env` and provide at least `GEMINI_API_KEY` (required for Gemini voice syn
 ```env
 GEMINI_API_KEY="your-gemini-api-key"
 
+# Required in production: SHA-256 hash of your Jarvis application password.
+JARVIS_APP_PASSWORD_HASH="your-64-character-sha256-hash"
+
 # Optional: Use OpenRouter (great if you run Claude models via OpenRouter)
 OPENROUTER_API_KEY=""
 OPENROUTER_MODEL="anthropic/claude-sonnet-4"
@@ -115,9 +118,59 @@ Open `http://localhost:3000` in your browser and allow microphone access if usin
 ---
 
 
+## Jarvis Application Password
+
+Production deployments require a single shared application password before anyone can use the Jarvis interface or API. This is separate from OAuth: the application password protects Jarvis itself, while each remote MCP connection can independently use OAuth, a bearer token, or custom headers.
+
+Set `JARVIS_APP_PASSWORD_HASH` in your private `.env` file. Do not put the actual password or its hash in Git, `.env.example`, screenshots, or public documentation. The repository template intentionally leaves this value blank.
+
+### Generate the SHA-256 hash locally
+
+**Windows PowerShell** (built into Windows; no extra software required):
+
+```powershell
+$password = Read-Host "Enter Jarvis password" -AsSecureString
+$pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)
+try {
+    $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
+        $hash = $sha.ComputeHash($bytes)
+        [Convert]::ToHexString($hash).ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+    Remove-Variable plain, password -ErrorAction SilentlyContinue
+}
+```
+
+**Linux**:
+
+```bash
+read -s -p "Enter Jarvis password: " PASSWORD
+echo
+printf '%s' "$PASSWORD" | sha256sum
+unset PASSWORD
+```
+
+You can also use the [RandomKeygen SHA-256 Generator](https://randomkeygen.com/sha256-generator), but generating the hash locally is preferable because it avoids submitting your password to a third-party website.
+
+Copy the resulting 64-character hexadecimal hash (not the original password) into your private `.env`:
+
+```env
+JARVIS_APP_PASSWORD_HASH=put_your_generated_sha256_hash_here
+```
+
+Restart/recreate Jarvis after changing the value. The login page is served at `/login`; successful sign-in creates a server-side authenticated browser session using the existing signed, HttpOnly session cookie. Sessions expire after 12 hours. Use **Sign out** in the Jarvis header to end the current session. Failed login attempts are rate-limited.
+
+**Security note:** SHA-256 is a general-purpose hash, not a password-hashing algorithm. It is faster to brute-force than Argon2id or bcrypt. Use a long, unique passphrase and keep the hash private. This simple shared-password gate does not provide individual accounts or per-user audit history. HTTPS is strongly recommended: with plain HTTP, the password and session cookie are not encrypted in transit. If using HTTP on a private LAN, restrict access to trusted devices and never expose the port directly to the Internet.
+
 ## OAuth for Remote MCP Servers
 
-OAuth is configured per MCP connection in the **MCP Hub**. Jarvis is a standalone application: it does not ship with a default authorization issuer, MCP endpoint, scope set, or dependency on a particular service provider. You can use the MCP Hub without OAuth, and you do not need to sign in to Jarvis before using its built-in features.
+OAuth is configured per MCP connection in the **MCP Hub**. Jarvis is a standalone application: it does not ship with a default authorization issuer, MCP endpoint, scope set, or dependency on a particular service provider. The Jarvis application password described below is separate from OAuth credentials used to connect individual MCP servers.
 
 When adding a remote MCP server, choose **OAuth 2.1 Authorization Code + PKCE**. Enter the MCP URL and, where needed, the Authorization Server issuer and requested scopes. If the issuer is omitted, Jarvis discovers it through the MCP server's protected-resource metadata. Jarvis selects scopes from the MCP server's 401 challenge first, then from its protected-resource metadata; use the scope field only when the server does not publish scope guidance. For client registration, Jarvis uses a pre-registered Client ID when supplied, then Client ID Metadata Documents (CIMD) when the Authorization Server advertises support and Jarvis has an HTTPS public URL, then Dynamic Client Registration (DCR) as a backward-compatibility fallback. DCR is not used as the preferred path when CIMD is available.
 
@@ -133,7 +186,7 @@ JARVIS_SESSION_SECRET=<at-least-32-random-characters>
 JARVIS_DATA_DIR=/data
 ```
 
-The Authorization Server must allow-list that exact callback URI for DCR or include it in the hosted CIMD document. This is an Authorization Server/operator trust setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet. Jarvis does not provide user sign-in for the application itself: anyone who can reach its interface can use the assistant and its connected tools. Restrict the port to trusted devices on your LAN, or put an authenticated reverse proxy in front of it before allowing broader access.
+The Authorization Server must allow-list that exact callback URI for DCR or include it in the hosted CIMD document. This is an Authorization Server/operator trust setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet. The application password protects the interface and API. Restrict the port to trusted devices on your LAN, and prefer HTTPS. The shared password is not an individual identity system.
 
 For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only. CIMD identifiers are derived from the HTTPS deployment URL and require no per-server registration. Browser sessions, MCP connection definitions, and access/refresh tokens are memory-only; after a Jarvis restart, users must add their MCP connections and authorize them again. Existing DCR client IDs are reused when the issuer, callback, and scope match.
 
@@ -181,6 +234,9 @@ docker compose up -d --build
 
 | Method | Endpoint | Purpose |
 | :--- | :--- | :--- |
+| `GET` | `/api/auth/status` | Returns whether application-password protection is enabled and whether this browser session is authenticated. |
+| `POST` | `/api/auth/login` | Verifies the configured application password and starts an authenticated session. |
+| `POST` | `/api/auth/logout` | Ends the current browser session. |
 | `GET` | `/api/status?mode=auto` | Returns engine readiness, connected MCP servers, recent tool logs, Home Assistant snapshot, and `.mcp.json` config. |
 | `POST` | `/api/assistant/chat` | Executes a turn through the selected engine, runs MCP tool calls + `present_webui`, and returns `{ text, engineUsed, toolCalls, webUi }`. |
 | `POST` | `/api/tts` | Synthesizes persona speech audio (`base64Wav`, `mimeType`) via Gemini TTS (`v1beta`). |
