@@ -30,9 +30,19 @@ const sessionSecret = (() => {
   console.warn('JARVIS_SESSION_SECRET is not configured; browser sessions will reset on restart.');
   return generated;
 })();
-const secureCookies = process.env.JARVIS_COOKIE_SECURE
-  ? process.env.JARVIS_COOKIE_SECURE.trim().toLowerCase() === 'true'
-  : process.env.NODE_ENV === 'production';
+const configuredCookieSecure = process.env.JARVIS_COOKIE_SECURE?.trim().toLowerCase();
+if (
+  configuredCookieSecure !== undefined &&
+  configuredCookieSecure !== 'true' &&
+  configuredCookieSecure !== 'false'
+) {
+  throw new Error('JARVIS_COOKIE_SECURE must be true or false.');
+}
+if (process.env.NODE_ENV === 'production' && configuredCookieSecure === 'false') {
+  throw new Error('JARVIS_COOKIE_SECURE cannot be disabled in production.');
+}
+const secureCookies =
+  process.env.NODE_ENV === 'production' || configuredCookieSecure === 'true';
 
 function signSessionId(sessionId: string): string {
   return crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
