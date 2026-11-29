@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -157,7 +158,7 @@ function resolveConfinedWorkspacePath(relativePath: string): string {
   return resolved;
 }
 
-class McpHubManager {
+export class McpHubManager {
   private servers = new Map<string, ManagedMcpServer>();
   private homeEntities: HomeEntity[] = initialHomeEntities.map((e) => ({
     ...e,
@@ -1249,4 +1250,26 @@ class McpHubManager {
   }
 }
 
-export const mcpManager = new McpHubManager();
+const mcpManagerContext = new AsyncLocalStorage<McpHubManager>();
+const defaultMcpManager = new McpHubManager();
+
+/**
+ * All legacy imports continue to use mcpManager. A request can bind a per-session
+ * manager with runWithMcpManager(), keeping remote OAuth tokens and MCP clients
+ * isolated while sharing the existing orchestration implementation.
+ */
+export const mcpManager = new Proxy(defaultMcpManager, {
+  get(target, property) {
+    const active = mcpManagerContext.getStore() || target;
+    const value = Reflect.get(active, property, active);
+    return typeof value === 'function' ? value.bind(active) : value;
+  },
+}) as McpHubManager;
+
+export function createMcpManager(): McpHubManager {
+  return new McpHubManager();
+}
+
+export function runWithMcpManager<T>(manager: McpHubManager, operation: () => T): T {
+  return mcpManagerContext.run(manager, operation);
+}
