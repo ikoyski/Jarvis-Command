@@ -139,7 +139,7 @@ For HTTPS deployments, the session cookie is automatically marked Secure. For an
 
 ## MCP Protocol Version Compatibility
 
-The remote MCP transport currently uses `@modelcontextprotocol/sdk` v1.x, which implements the legacy MCP wire protocol through `2025-11-25`. Stateless HTTP requests therefore use `MCP-Protocol-Version: 2025-11-25`. The 2026-07-28 authorization flow is supported independently, but the modern 2026 MCP wire protocol requires the separate TypeScript SDK v2 packages and a broader transport migration; that migration is not included in this OAuth integration.
+The remote MCP transport currently uses `@modelcontextprotocol/sdk` v1.x, which implements the legacy MCP wire protocol through `2025-11-25`. Stateless HTTP requests therefore use `MCP-Protocol-Version: 2025-11-25`. The 2026-07-28 authorization discovery and initial PKCE flow are supported independently, but the modern 2026 MCP wire protocol requires the separate TypeScript SDK v2 packages and a broader transport migration; that migration is not included in this OAuth integration. Automatic scope step-up after a later HTTP 403 `insufficient_scope` challenge is also not included; users must reconnect with the expanded scope set when an MCP server requires additional permissions.
 
 ## Connecting Remote & Stateless MCP Servers
 
