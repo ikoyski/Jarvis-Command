@@ -137,6 +137,10 @@ The Authorization Server must allow-list that exact callback URI for DCR or incl
 
 For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only. CIMD identifiers are derived from the HTTPS deployment URL and require no per-server registration. Browser sessions, MCP connection definitions, and access/refresh tokens are memory-only; after a Jarvis restart, users must add their MCP connections and authorize them again. Existing DCR client IDs are reused when the issuer, callback, and scope match.
 
+## MCP Protocol Version Compatibility
+
+The remote MCP transport currently uses `@modelcontextprotocol/sdk` v1.x, which implements the legacy MCP wire protocol through `2025-11-25`. Stateless HTTP requests therefore use `MCP-Protocol-Version: 2025-11-25`. The 2026-07-28 authorization flow is supported independently, but the modern 2026 MCP wire protocol requires the separate TypeScript SDK v2 packages and a broader transport migration; that migration is not included in this OAuth integration.
+
 ## Connecting Remote & Stateless MCP Servers
 
 In the **MCP Hub** tab (`+ Add MCP Server`):
