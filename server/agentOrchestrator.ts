@@ -937,7 +937,7 @@ async function runOllamaTurn(params: { prompt: string; history: Array<{ role: 'u
       messages.push({ role: 'tool', tool_name: fnName, content: typeof result === 'string' ? result : JSON.stringify(result ?? null) });
     }
   }
-  return { text: finalText || (webUi ? 'Displayed ' + webUi.title + '.' : 'Done.'), engineUsed: isCloud ? 'Ollama Cloud (' + model + ')' : 'Ollama Local (' + model + ')', toolCalls, webUi };
+  return { text: finalText || getPreparedWebUiText(webUi), engineUsed: isCloud ? 'Ollama Cloud (' + model + ')' : 'Ollama Local (' + model + ')', toolCalls, webUi };
 }
 async function runOpenRouterClaudeTurn(params: {
   prompt: string;
@@ -1081,7 +1081,7 @@ async function runOpenRouterClaudeTurn(params: {
   }
 
   return {
-    text: finalText || (webUi ? `Displayed ${webUi.title}.` : 'Done.'),
+    text: finalText || getPreparedWebUiText(webUi),
     engineUsed: `OpenRouter (${model})`,
     toolCalls,
     webUi,
