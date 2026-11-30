@@ -315,13 +315,14 @@ export class JarvisOAuthManager {
 
   async createAuthorizationUrl(
     sessionId: string,
-    input: Omit<OAuthMcpConnection, 'id'>
+    input: Omit<OAuthMcpConnection, 'id'>,
+    existingConnectionId?: string
   ): Promise<{ authorizationUrl: string; connection: OAuthMcpConnection }> {
     const session = this.requireSession(sessionId);
     const validated = validateConnection(input);
     const connection: OAuthMcpConnection = {
       ...validated,
-      id: crypto.randomBytes(16).toString('hex'),
+      id: existingConnectionId || crypto.randomBytes(16).toString('hex'),
     };
 
     const resourceMetadata = await this.discoverProtectedResource(connection.url)
@@ -393,6 +394,25 @@ export class JarvisOAuthManager {
     authorizationUrl.searchParams.set('code_challenge_method', 'S256');
     authorizationUrl.searchParams.set('resource', connection.resourceUri || connection.url);
     return { authorizationUrl: authorizationUrl.toString(), connection };
+  }
+
+  async createReauthorizationUrl(
+    sessionId: string,
+    connectionId: string
+  ): Promise<{ authorizationUrl: string; connection: OAuthMcpConnection }> {
+    this.requireSession(sessionId);
+    const existing = this.connections.get(connectionId);
+    if (!existing) {
+      throw new Error('The saved OAuth MCP connection no longer exists. Refresh the MCP list and try again.');
+    }
+    return this.createAuthorizationUrl(sessionId, {
+      name: existing.name,
+      url: existing.url,
+      transport: existing.transport,
+      issuer: existing.issuer,
+      scope: existing.scope,
+      clientId: existing.clientId,
+    }, existing.id);
   }
 
   validateAuthorizationResponse(sessionId: string, state: string, responseIssuer?: string): void {
