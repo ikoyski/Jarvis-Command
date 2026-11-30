@@ -1,4 +1,4 @@
-import { Play, Plus, Server, Trash2, Wrench } from 'lucide-react';
+import { KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 
@@ -28,6 +28,8 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
   const [argsText, setArgsText] = useState('-y @modelcontextprotocol/server-filesystem /workspace');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [connectionActions, setConnectionActions] = useState<Record<string, 'retry' | 'reauthorize' | null>>({});
+  const [connectionActionErrors, setConnectionActionErrors] = useState<Record<string, string>>({});
 
   const allTools = servers.flatMap((s) => s.tools);
   const [selectedToolName, setSelectedToolName] = useState<string>(
@@ -127,6 +129,43 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
     }
   };
 
+  const handleRetryServer = async (id: string) => {
+    setConnectionActions((current) => ({ ...current, [id]: 'retry' }));
+    setConnectionActionErrors((current) => ({ ...current, [id]: '' }));
+    try {
+      const res = await fetch(`/api/mcp/servers/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+      const data = await res.json() as { error?: string };
+      if (!res.ok) throw new Error(data.error || 'MCP reconnection failed.');
+      await onRefresh();
+    } catch (err) {
+      setConnectionActionErrors((current) => ({
+        ...current,
+        [id]: err instanceof Error ? err.message : 'MCP reconnection failed.',
+      }));
+    } finally {
+      setConnectionActions((current) => ({ ...current, [id]: null }));
+    }
+  };
+
+  const handleReauthorizeServer = async (id: string) => {
+    setConnectionActions((current) => ({ ...current, [id]: 'reauthorize' }));
+    setConnectionActionErrors((current) => ({ ...current, [id]: '' }));
+    try {
+      const res = await fetch(`/api/mcp/servers/${encodeURIComponent(id)}/reauthorize`, { method: 'POST' });
+      const data = await res.json() as { error?: string; authorizationUrl?: string };
+      if (!res.ok || !data.authorizationUrl) {
+        throw new Error(data.error || 'Unable to start OAuth reauthorization.');
+      }
+      window.location.assign(data.authorizationUrl);
+    } catch (err) {
+      setConnectionActionErrors((current) => ({
+        ...current,
+        [id]: err instanceof Error ? err.message : 'Unable to start OAuth reauthorization.',
+      }));
+      setConnectionActions((current) => ({ ...current, [id]: null }));
+    }
+  };
+
   const handleDeleteServer = async (id: string) => {
     await fetch(`/api/mcp/servers/${encodeURIComponent(id)}`, { method: 'DELETE' });
     await onRefresh();
@@ -204,6 +243,9 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     <div className="text-xs font-mono ui-text-muted mt-1 truncate">{srv.url}</div>
                   )}
                   {srv.error && <p className="text-xs text-red-400 mt-2">{srv.error}</p>}
+                  {connectionActionErrors[srv.id] && (
+                    <p className="text-xs text-red-400 mt-2">{connectionActionErrors[srv.id]}</p>
+                  )}
                   {srv.command && (
                     <div className="text-xs font-mono ui-text-muted mt-1">
                       {srv.command} {(srv.args || []).join(' ')}
@@ -212,14 +254,38 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                 </div>
 
                 {srv.transport !== 'builtin' && (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${srv.name}`}
-                    onClick={() => handleDeleteServer(srv.id)}
-                    className="p-2 rounded-lg border ui-control ui-text-muted hover:text-red-400 transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {srv.oauthManaged && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryServer(srv.id)}
+                          disabled={Boolean(connectionActions[srv.id])}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border ui-control text-xs ui-text-secondary hover:ui-accent-border disabled:opacity-50 transition-colors"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${connectionActions[srv.id] === 'retry' ? 'animate-spin' : ''}`} />
+                          {connectionActions[srv.id] === 'retry' ? 'Retrying…' : 'Retry'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleReauthorizeServer(srv.id)}
+                          disabled={Boolean(connectionActions[srv.id])}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border ui-control text-xs ui-text-secondary hover:ui-accent-border disabled:opacity-50 transition-colors"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          Reauthorize
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${srv.name}`}
+                      onClick={() => handleDeleteServer(srv.id)}
+                      className="p-2 rounded-lg border ui-control ui-text-muted hover:text-red-400 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 )}
               </div>
 
