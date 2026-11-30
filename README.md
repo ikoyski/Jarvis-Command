@@ -178,15 +178,17 @@ Jarvis uses Authorization Code with PKCE (S256), keeps access and refresh tokens
 
 ### Deployment and callback configuration
 
-Set JARVIS_PUBLIC_URL to the exact origin users open in their browsers. Jarvis derives the callback as <JARVIS_PUBLIC_URL>/auth/callback. For a Docker host on a LAN, for example:
+Set JARVIS_PUBLIC_URL to the exact origin users open in their browsers. Jarvis derives the callback as <JARVIS_PUBLIC_URL>/auth/callback. The Docker Compose deployment publishes container port `3000` on host port `8087` (`8087:3000`). Use that host port in the browser URL and in `JARVIS_PUBLIC_URL`. Do not use host port `87`: browsers such as Chrome block it as an unsafe port.
+
+For a Docker host on a LAN, for example:
 
 ```env
-JARVIS_PUBLIC_URL=http://192.168.1.100:87
+JARVIS_PUBLIC_URL=http://192.168.1.100:8087
 JARVIS_SESSION_SECRET=<at-least-32-random-characters>
 JARVIS_DATA_DIR=/data
 ```
 
-The Authorization Server must allow-list that exact callback URI for DCR or include it in the hosted CIMD document. This is an Authorization Server/operator trust setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet. The application password protects the interface and API. Restrict the port to trusted devices on your LAN, and prefer HTTPS. The shared password is not an individual identity system.
+Open Jarvis at `http://192.168.1.100:8087` (replace the address with your Docker host's LAN address). The Authorization Server must allow-list the exact callback URI, in this example `http://192.168.1.100:8087/auth/callback`, for DCR or include it in the hosted CIMD document. This is an Authorization Server/operator trust setting, not a Jarvis environment variable. Wildcards are not appropriate. If the callback uses a private LAN HTTP address, the server must explicitly support that exact operator-configured URI. Prefer HTTPS wherever practical. HTTP on a LAN does not encrypt the browser session cookie or authorization code in transit; use it only on a trusted network and do not publish the HTTP port to the Internet. The application password protects the interface and API. Restrict the port to trusted devices on your LAN, and prefer HTTPS. The shared password is not an individual identity system.
 
 For HTTPS deployments, the session cookie is automatically marked Secure. For an explicitly configured private-LAN HTTP deployment, the cookie is not marked Secure so browsers can send it over HTTP. Production deployments must set a strong JARVIS_SESSION_SECRET. The jarvis_data volume stores DCR client-registration metadata only. CIMD identifiers are derived from the HTTPS deployment URL and require no per-server registration. Browser sessions, MCP connection definitions, and access/refresh tokens are memory-only; after a Jarvis restart, users must add their MCP connections and authorize them again. Existing DCR client IDs are reused when the issuer, callback, and scope match.
 
