@@ -4,7 +4,7 @@ services:
     container_name: jarvis-command
     restart: unless-stopped
     ports:
-      - "87:3000"
+      - "8087:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
