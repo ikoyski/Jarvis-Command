@@ -22,6 +22,13 @@ const ENGINE_OPTIONS: Array<{
     detail: 'Routes through available engines, preferring local inference before cloud services.',
   },
   {
+    mode: 'claude-code-cli',
+    title: 'Local Claude Code CLI',
+    subtitle: 'Headless `claude -p --output-format json --mcp-config`',
+    detail:
+      'Spawns the `claude` binary directly on the host machine with generated MCP server configuration.',
+  },
+  {
     mode: 'ollama-local',
     title: 'Ollama',
     subtitle: 'Local models or direct Ollama Cloud',
@@ -33,13 +40,6 @@ const ENGINE_OPTIONS: Array<{
     subtitle: 'OPENROUTER_API_KEY + OPENROUTER_MODEL',
     detail:
       'Calls Claude Sonnet/Opus through OpenRouter with full MCP tool calling and dynamic WebUI rendering, without needing an Anthropic API key.',
-  },
-  {
-    mode: 'claude-code-cli',
-    title: 'Local Claude Code CLI',
-    subtitle: 'Headless `claude -p --output-format json --mcp-config`',
-    detail:
-      'Spawns the `claude` binary directly on the host machine with generated MCP server configuration.',
   },
   {
     mode: 'anthropic-api',
@@ -207,7 +207,7 @@ export function EngineConfigView({
 
           <p className="text-xs ui-text-muted leading-relaxed pt-2">
             Because private LAN addresses (such as <code className="ui-text-secondary">192.168.x.x</code>) are unreachable from the cloud preview sandbox, deploy this container on your LAN Docker host using the included{' '}
-            <code className="ui-text-secondary">docker-compose.yml</code> or expose your bridge/OpenRouter key via environment secrets.
+            <code className="ui-text-secondary">docker-compose.yml</code> or configure server-side API keys through environment secrets.
           </p>
         </div>
 
