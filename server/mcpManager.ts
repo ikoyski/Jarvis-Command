@@ -164,12 +164,12 @@ function getIframeBlockReason(headers: Headers): string | undefined {
     const directive = policy
       .split(';')
       .map((part) => part.trim())
-      .find((part) => /^frame-ancestors(?:\\s|$)/i.test(part));
+      .find((part) => /^frame-ancestors(?:\s|$)/i.test(part));
     if (!directive) continue;
 
     const sources = directive
-      .replace(/^frame-ancestors\\s*/i, '')
-      .split(/\\s+/)
+      .replace(/^frame-ancestors\s*/i, '')
+      .split(/\s+/)
       .map((source) => source.toLowerCase())
       .filter(Boolean);
 
