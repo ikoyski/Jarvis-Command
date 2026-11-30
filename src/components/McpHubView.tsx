@@ -210,12 +210,12 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
           {servers.map((srv) => (
-            <div key={srv.id} className="p-5 rounded-xl border ui-surface">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="flex items-center gap-2">
+            <div key={srv.id} className="p-3 sm:p-5 rounded-xl border ui-surface">
+              <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Server className="w-4 h-4 ui-accent-text shrink-0" />
-                    <h2 className="text-base font-semibold ui-text-primary">{srv.name}</h2>
+                    <h2 className="min-w-0 break-words text-base font-semibold ui-text-primary">{srv.name}</h2>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs ui-text-muted mt-1">
                     <span
@@ -254,14 +254,14 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                 </div>
 
                 {srv.transport !== 'builtin' && (
-                  <div className="flex flex-wrap items-center justify-end gap-2">
+                  <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
                     {srv.oauthManaged && (
                       <>
                         <button
                           type="button"
                           onClick={() => void handleRetryServer(srv.id)}
                           disabled={Boolean(connectionActions[srv.id])}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border ui-control text-xs ui-text-secondary hover:ui-accent-border disabled:opacity-50 transition-colors"
+                          className="inline-flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-2 text-xs ui-control ui-text-secondary transition-colors hover:ui-accent-border disabled:opacity-50 sm:flex-none"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${connectionActions[srv.id] === 'retry' ? 'animate-spin' : ''}`} />
                           {connectionActions[srv.id] === 'retry' ? 'Retrying…' : 'Retry'}
@@ -281,7 +281,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                       type="button"
                       aria-label={`Remove ${srv.name}`}
                       onClick={() => handleDeleteServer(srv.id)}
-                      className="p-2 rounded-lg border ui-control ui-text-muted hover:text-red-400 transition-colors"
+                      className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border p-2 ui-control ui-text-muted transition-colors hover:text-red-400"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
