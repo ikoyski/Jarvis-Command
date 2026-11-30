@@ -11,10 +11,10 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - High-expressivity neural TTS via Gemini (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback on `v1beta`) with browser `speechSynthesis` fallback and real-time audio reactivity.
   - Voice input transcription via `gemini-3.5-transcribe` (with `gemini-3.1-flash-lite` and `gemini-4-hydrogen` fallbacks) and browser SpeechRecognition support.
 - **Multi-Engine Agent Routing**
-  - **Auto** (cascades cleanly through available engines)
+  - **Auto** (fallback priority: Claude Code CLI → OpenRouter → Ollama Local → Ollama Cloud → Anthropic API → Gemini 4)
   - **Claude Code CLI** (local `claude` binary + generated `.mcp.json`)
-  - **Ollama Local / Cloud** (native chat API with MCP tool calling; connect to your LAN server or directly to `ollama.com`)
   - **OpenRouter** (e.g. `anthropic/claude-sonnet-4` with full MCP tool calling)
+  - **Ollama Local / Cloud** (native chat API with MCP tool calling; connect to your LAN server or directly to `ollama.com`)
   - **Anthropic Claude API** (direct Messages API + MCP tools)
   - **Gemini 4 + MCP Orchestrator** (`gemini-4-hydrogen` with automatic backoff and `gemini-3.1-flash-lite` fallback)
 - **MCP Hub (Built-in + Remote Servers)**
