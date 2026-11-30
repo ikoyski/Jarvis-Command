@@ -74,9 +74,9 @@ Auto falls through to the next provider when an earlier provider fails. The dire
 
 ### Claude Code CLI
 
-- The `claude` executable must be installed and available to the Jarvis server process. Set `CLAUDE_CODE_PATH` when the executable is not available as `claude` on PATH.
+- The `claude` executable must be installed and available to the Jarvis server process. `CLAUDE_CODE_PATH` is a process-level binary-path override for deployments that pass it into the server environment.
 - This is direct CLI invocation from the Jarvis server process with a generated temporary MCP configuration.
-- It is separate from the removed Docker exec and LAN HTTP Bridge approaches. The standard repository Docker image does not provision a Claude Code CLI installation automatically.
+- It is separate from the removed Docker exec and LAN HTTP Bridge approaches. The standard repository Docker image does not install Claude Code CLI, and the current Compose service does not install, mount, or pass through a host CLI binary. The engine is therefore unavailable in an unmodified Compose deployment.
 
 ### Anthropic API and Gemini
 
