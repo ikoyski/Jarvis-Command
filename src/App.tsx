@@ -1291,8 +1291,8 @@ export default function App() {
                 isWebUiOpen ? 'lg:col-span-5' : 'lg:col-span-12'
               } flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-200`}
             >
-              <div className="px-5 pt-3.5 pb-3 border-b ui-border flex flex-wrap items-center justify-between gap-3 shrink-0">
-                <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <div className="px-3 sm:px-5 pt-3.5 pb-3 border-b ui-border flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 shrink-0">
+                <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
                   <label htmlFor="quick-voice-select" className="sr-only">
                     Active Voice Persona
                   </label>
@@ -1307,7 +1307,7 @@ export default function App() {
                         setSelectedVoiceId(e.target.value);
                       }
                     }}
-                    className="px-2.5 py-1.5 text-xs rounded-md border ui-control focus:outline-none max-w-[220px]"
+                    className="min-w-0 flex-1 sm:flex-none w-0 sm:w-auto px-2.5 py-1.5 text-xs rounded-md border ui-control focus:outline-none sm:max-w-[220px]"
                   >
                     {VOICE_PERSONAS.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -1317,7 +1317,7 @@ export default function App() {
                     {customStylePrompt && <option value="custom">Custom Persona</option>}
                   </select>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <Palette className="w-3.5 h-3.5 ui-accent-text shrink-0" aria-hidden="true" />
                     <label htmlFor="console-theme-select" className="sr-only">
                       Console Theme
@@ -1326,7 +1326,7 @@ export default function App() {
                       id="console-theme-select"
                       value={theme}
                       onChange={(e) => setTheme(e.target.value as ThemeId)}
-                      className="px-2.5 py-1.5 text-xs rounded-md border ui-control focus:outline-none"
+                      className="max-w-[132px] px-2.5 py-1.5 text-xs rounded-md border ui-control focus:outline-none"
                     >
                       {THEME_OPTIONS.map((t) => (
                         <option key={t.id} value={t.id}>
