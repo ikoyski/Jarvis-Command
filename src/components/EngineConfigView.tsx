@@ -18,16 +18,14 @@ const ENGINE_OPTIONS: Array<{
   {
     mode: 'auto',
     title: 'Auto Agent Router',
-    subtitle: 'CLI -> Docker/LAN Bridge -> OpenRouter -> Anthropic -> Gemini 4',
-    detail:
-      'Routes automatically to local Claude Code CLI, your LAN Claude Code Docker container or HTTP bridge, OpenRouter Claude, or the built-in Gemini 4 + MCP Orchestrator.',
+    subtitle: 'Claude Code CLI -> Ollama Local -> Ollama Cloud -> OpenRouter -> Anthropic -> Gemini 4',
+    detail: 'Routes through available engines, preferring local inference before cloud services.',
   },
   {
-    mode: 'claude-docker-bridge',
-    title: 'Claude Code Docker / LAN Bridge',
-    subtitle: 'CLAUDE_CODE_BRIDGE_URL or CLAUDE_CODE_DOCKER_CONTAINER',
-    detail:
-      'Connects to a Claude Code container running on your LAN via an HTTP bridge or via `docker exec` when hosted on the same Docker node.',
+    mode: 'ollama-local',
+    title: 'Ollama',
+    subtitle: 'Local models or direct Ollama Cloud',
+    detail: 'Uses Ollama native chat API with MCP tool calling. Choose your LAN server or Ollama Cloud below.',
   },
   {
     mode: 'openrouter-claude',
@@ -99,52 +97,59 @@ export function EngineConfigView({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {ENGINE_OPTIONS.map((opt) => {
-          const active = preferredMode === opt.mode;
+          const isOllama = opt.mode === 'ollama-local';
+          const active = isOllama
+            ? preferredMode === 'ollama-local' || preferredMode === 'ollama-cloud'
+            : preferredMode === opt.mode;
           const unavailable =
             (opt.mode === 'claude-code-cli' && status && !status.claudeCliAvailable) ||
-            (opt.mode === 'claude-docker-bridge' &&
-              status &&
-              !status.claudeBridgeConfigured &&
-              !status.claudeDockerContainer) ||
             (opt.mode === 'openrouter-claude' && status && !status.openRouterConfigured) ||
             (opt.mode === 'anthropic-api' && status && !status.anthropicApiConfigured);
 
+          if (isOllama) {
+            return (
+              <div key="ollama-engine" className={`text-left p-5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${active ? 'ui-accent-soft' : 'ui-surface'}`}>
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Cpu className="w-4 h-4 ui-accent-text shrink-0" />
+                      <span className="text-sm font-semibold ui-text-primary">Ollama</span>
+                    </div>
+                    {active && <span className="text-xs font-medium ui-accent-text flex items-center gap-1 shrink-0"><Check className="w-3.5 h-3.5" />Selected</span>}
+                  </div>
+                  <div className="text-[11px] font-mono ui-text-muted mt-1.5">{opt.subtitle}</div>
+                  <p className="text-xs ui-text-secondary mt-2.5 leading-relaxed">{opt.detail}</p>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" aria-pressed={preferredMode === 'ollama-local'} disabled={!status?.ollamaLocalConfigured} onClick={() => onChangeMode('ollama-local')} className={`min-w-0 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${preferredMode === 'ollama-local' ? 'ui-accent-soft' : 'ui-control'}`}>
+                    <span className="block text-xs font-semibold">Local</span>
+                    <span className="block truncate text-[10px] ui-text-muted mt-1">{status?.ollamaLocalModel || 'Not configured'}</span>
+                  </button>
+                  <button type="button" aria-pressed={preferredMode === 'ollama-cloud'} disabled={!status?.ollamaCloudConfigured} onClick={() => onChangeMode('ollama-cloud')} className={`min-w-0 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${preferredMode === 'ollama-cloud' ? 'ui-accent-soft' : 'ui-control'}`}>
+                    <span className="block text-xs font-semibold">Cloud</span>
+                    <span className="block truncate text-[10px] ui-text-muted mt-1">{status?.ollamaCloudConfigured ? status.ollamaCloudModel : 'Set OLLAMA_API_KEY'}</span>
+                  </button>
+                </div>
+                {status && !status.ollamaLocalConfigured && <div className="text-[11px] ui-status-warn">Configure OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.</div>}
+              </div>
+            );
+          }
+
           return (
-            <button
-              key={opt.mode}
-              type="button"
-              onClick={() => onChangeMode(opt.mode)}
-              className={`text-left p-5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${
-                active ? 'ui-accent-soft' : 'ui-surface hover:ui-accent-border'
-              }`}
-            >
+            <button key={opt.mode} type="button" onClick={() => onChangeMode(opt.mode)} className={`text-left p-5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${active ? 'ui-accent-soft' : 'ui-surface hover:ui-accent-border'}`}>
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Cpu className="w-4 h-4 ui-accent-text shrink-0" />
-                    <span className="text-sm font-semibold ui-text-primary">{opt.title}</span>
-                  </div>
-                  {active && (
-                    <span className="text-xs font-medium ui-accent-text flex items-center gap-1 shrink-0">
-                      <Check className="w-3.5 h-3.5" />
-                      Selected
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2"><Cpu className="w-4 h-4 ui-accent-text shrink-0" /><span className="text-sm font-semibold ui-text-primary">{opt.title}</span></div>
+                  {active && <span className="text-xs font-medium ui-accent-text flex items-center gap-1 shrink-0"><Check className="w-3.5 h-3.5" />Selected</span>}
                 </div>
                 <div className="text-[11px] font-mono ui-text-muted mt-1.5">{opt.subtitle}</div>
                 <p className="text-xs ui-text-secondary mt-2.5 leading-relaxed">{opt.detail}</p>
               </div>
-
-              {unavailable && (
-                <div className="text-[11px] ui-status-warn pt-2 border-t ui-border">
-                  {opt.mode === 'claude-code-cli' && 'No local `claude` binary on PATH.'}
-                  {opt.mode === 'claude-docker-bridge' &&
-                    'Set CLAUDE_CODE_BRIDGE_URL or CLAUDE_CODE_DOCKER_CONTAINER in env.'}
-                  {opt.mode === 'openrouter-claude' &&
-                    'Set OPENROUTER_API_KEY in Settings -> Secrets or .env.'}
-                  {opt.mode === 'anthropic-api' && 'Optional · ANTHROPIC_API_KEY not set.'}
-                </div>
-              )}
+              {unavailable && <div className="text-[11px] ui-status-warn pt-2 border-t ui-border">
+                {opt.mode === 'claude-code-cli' && 'No local `claude` binary on PATH.'}
+                {opt.mode === 'openrouter-claude' && 'Set OPENROUTER_API_KEY in .env.'}
+                {opt.mode === 'anthropic-api' && 'Optional · ANTHROPIC_API_KEY not set.'}
+              </div>}
             </button>
           );
         })}
@@ -154,20 +159,16 @@ export function EngineConfigView({
         <div className="p-5 rounded-xl border ui-surface space-y-4">
           <h2 className="text-base font-semibold ui-text-primary">Host & LAN Connections</h2>
           <div className="divide-y ui-border text-xs">
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="ui-text-muted">Claude Code Docker / LAN Bridge</span>
-              <span
-                className={
-                  status?.claudeBridgeConfigured || status?.claudeDockerContainer
-                    ? 'ui-status-ok'
-                    : 'ui-text-secondary'
-                }
-              >
-                {status?.claudeBridgeConfigured
-                  ? 'Connected via CLAUDE_CODE_BRIDGE_URL'
-                  : status?.claudeDockerContainer
-                    ? `Docker container: ${status.claudeDockerContainer}`
-                    : 'Not configured'}
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="ui-text-muted">Ollama Local</span>
+              <span className={status?.ollamaLocalConfigured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
+                {status?.ollamaLocalConfigured ? `${status.ollamaLocalModel} · ${status.ollamaLocalBaseUrl}` : 'Not configured'}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="ui-text-muted">Ollama Cloud</span>
+              <span className={status?.ollamaCloudConfigured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
+                {status?.ollamaCloudConfigured ? `Ready · ${status.ollamaCloudModel}` : 'Set OLLAMA_API_KEY'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
