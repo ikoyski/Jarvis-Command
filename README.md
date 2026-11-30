@@ -1,19 +1,20 @@
 # Jarvis Command
 
-A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical comms. Jarvis Command pairs selectable accent/character voice personas with real Model Context Protocol (MCP) tool orchestration, multi-engine agent routing (Claude Code CLI, Ollama Local/Cloud, OpenRouter, Anthropic API, and Gemini 4), and a dynamic WebUI stage that renders smart home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and webpages on demand.
+A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical comms. Jarvis Command pairs 11 selectable accent/character voice personas with real Model Context Protocol (MCP) tool orchestration, multi-engine agent routing (Claude Code CLI, OpenRouter, Ollama Local/Cloud, Anthropic API, and Gemini 4), and a dynamic WebUI stage that renders smart home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and webpages on demand.
 
 ---
 
 ## Key Capabilities
 
-- **Acoustic Voice Console & 10+ Personas**
-  - Built-in voice personas: **Jarvis (Iron Man Inspired)**, **Terran Adjutant (StarCraft)**, **Terran Battlecruiser Commander**, **Eleanor (British Female)**, **Amara (West African)**, **Zuri (East African)**, **Wei (Chinese Accent)**, **Viktor (Russian Accent)**, **Camille (French Accent)**, and **Tariq (Middle Eastern Accent)**, plus a **Custom Voice Designer**.
-  - High-expressivity neural TTS via Gemini (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback on `v1beta`) with browser `speechSynthesis` fallback and real-time audio reactivity.
-  - Voice input transcription via `gemini-3.5-transcribe` (with `gemini-3.1-flash-lite` and `gemini-4-hydrogen` fallbacks) and browser SpeechRecognition support.
+- **Acoustic Voice Console & 11 Personas**
+  - Built-in voice personas: **Jarvis (Iron Man Inspired)**, **Terran Adjutant (StarCraft)**, **Terran Battlecruiser Commander**, **Eleanor (British Female)**, **Amara (West African)**, **Zuri (East African)**, **Wei (Chinese Accent)**, **Viktor (Russian Accent)**, **Camille (French Accent)**, **Arjun (Indian Male Accent)**, and **Tariq (Middle Eastern Accent)**, plus a **Custom Voice Designer**.
+  - Neural TTS uses Gemini (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback on `v1beta`) and persona-specific style prompts. If Gemini TTS is unavailable, playback falls back to the browser's `speechSynthesis` voices.
+  - Voice input transcription uses Gemini (`gemini-3.5-transcribe`, with `gemini-3.1-flash-lite` and `gemini-4-hydrogen` fallbacks) with browser SpeechRecognition support.
+  - **Multiline chat composer** preserves pasted paragraphs and lists, auto-grows to a bounded height, sends with **Enter**, and inserts a line break with **Shift+Enter**.
 - **Multi-Engine Agent Routing**
   - **Auto** (fallback priority: Claude Code CLI → OpenRouter → Ollama Local → Ollama Cloud → Anthropic API → Gemini 4)
   - **Claude Code CLI** (local `claude` binary + generated `.mcp.json`)
-  - **OpenRouter** (e.g. `anthropic/claude-sonnet-4` with full MCP tool calling)
+  - **OpenRouter** (configurable model ID; `openrouter/free` can route to available free models, whose availability and capabilities vary by provider)
   - **Ollama Local / Cloud** (native chat API with MCP tool calling; connect to your LAN server or directly to `ollama.com`)
   - **Anthropic Claude API** (direct Messages API + MCP tools)
   - **Gemini 4 + MCP Orchestrator** (`gemini-4-hydrogen` with automatic backoff and `gemini-3.1-flash-lite` fallback)
@@ -39,8 +40,8 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
 │   ├── geminiClient.ts          # Gemini v1/v1beta clients, TTS, STT transcription, retry/backoff
 │   └── mcpManager.ts            # Built-in MCP servers + remote Streamable/Stateless/SSE MCP client
 ├── src/
-│   ├── App.tsx                  # Main console, voice loop, AudioContext handling, view switching
-│   ├── config/voices.ts         # 10 built-in voice personas & style prompts
+│   ├── App.tsx                  # Main console, multiline composer, voice loop, AudioContext handling, view switching
+│   ├── config/voices.ts         # 11 built-in voice personas & style prompts
 │   ├── types/assistant.ts       # Shared TypeScript contracts
 │   └── components/
 │       ├── AcousticCore.tsx     # Voice visualizer, mic/push-to-talk, prompt bar
@@ -88,20 +89,25 @@ JARVIS_APP_PASSWORD_HASH="your-64-character-sha256-hash"
 # Required: generate once with `openssl rand -base64 32`; back up separately from jarvis_data.
 JARVIS_TOKEN_ENCRYPTION_KEY="your-base64-encoded-32-byte-key"
 
-# Optional: Use OpenRouter (great if you run Claude models via OpenRouter)
+# Optional: OpenRouter model routing. The free router is a free-first option;
+# free model/provider availability and tool-calling quality can vary.
 OPENROUTER_API_KEY=""
-OPENROUTER_MODEL="anthropic/claude-sonnet-4"
+OPENROUTER_MODEL="openrouter/free"
 
 # Optional: Direct Anthropic API or local Claude Code CLI
 ANTHROPIC_API_KEY=""
 CLAUDE_CODE_PATH="claude"
 
 # Optional: Ollama Local and direct Ollama Cloud
+# Local URL is the server root; Jarvis appends /api/chat (or preserves a trailing /api).
 OLLAMA_BASE_URL="http://192.168.0.22:11434"
-OLLAMA_LOCAL_MODEL="qwen3.5:2b"
+# Lightweight CPU-only example; pull the model on the Ollama host first.
+OLLAMA_LOCAL_MODEL="qwen3.5:0.8b"
 OLLAMA_CLOUD_MODEL="gemma4:31b"
 OLLAMA_API_KEY=""
-OLLAMA_TIMEOUT_MS="120000"
+# Per-request timeout for Ollama Local and Cloud; increase for slow CPU cold starts.
+OLLAMA_TIMEOUT_MS="600000"
+# Keep the local model loaded after a request.
 OLLAMA_KEEP_ALIVE="30m"
 
 # Optional: Live Home Assistant instance
@@ -228,18 +234,35 @@ In the **MCP Hub** tab (`+ Add MCP Server`):
 
 ---
 
-## LAN Docker Deployment (with Claude Code + Home Assistant)
+## Docker Compose Deployment and Agent Providers
 
-If you run Claude Code in a separate Docker container and Home Assistant on your LAN:
+Jarvis runs as one Docker Compose service. The repository Compose file maps host port `8087` to container port `3000` and persists the shared MCP/OAuth registry in the `jarvis_data` volume.
+
+Build and start the service:
 
 ```bash
-docker compose up -d --build
+docker compose up -d --build jarvis-command
 ```
 
-- Set `OPENROUTER_API_KEY` to call Claude Sonnet via OpenRouter with full built-in and remote MCP tool execution directly from Jarvis Command.
-- Configure `OLLAMA_BASE_URL` and `OLLAMA_LOCAL_MODEL` to use your LAN Ollama server.
-- Configure `OLLAMA_API_KEY` and `OLLAMA_CLOUD_MODEL` to use Ollama Cloud directly at `https://ollama.com/api/chat`. Select Local or Cloud in Agent Engine.
-- Set `HOME_ASSISTANT_URL` (e.g. `http://homeassistant.local:8123`) and `HOME_ASSISTANT_TOKEN` (a Long-Lived Access Token) to control live Home Assistant devices.
+For an existing deployment after pulling changes:
+
+```bash
+git switch main
+git pull origin main
+docker compose up -d --build jarvis-command
+```
+
+Configure only the providers you intend to use:
+
+- **OpenRouter:** Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. For a free-first setup, use `openrouter/free`; it may select different eligible free models on different requests, and free-provider capacity, rate limits, model quality, and tool-calling behavior can vary.
+- **Ollama Local:** Set `OLLAMA_BASE_URL` to the Ollama server root (for example, `http://192.168.0.22:11434`) and `OLLAMA_LOCAL_MODEL`. Jarvis sends requests to `/api/chat`; do not add `/api/chat` to the base URL. Local Ollama normally uses HTTP on a trusted LAN unless you have explicitly configured TLS through a reverse proxy.
+- **Ollama Cloud:** Set `OLLAMA_API_KEY` and `OLLAMA_CLOUD_MODEL`. Jarvis calls `https://ollama.com/api/chat` using Bearer authentication. Keep the API key in the private `.env` file.
+- **Claude Code CLI:** The `claude` executable must be installed and available to the Jarvis server process; set `CLAUDE_CODE_PATH` if it is not on the process PATH. Claude Code Docker exec and the former LAN HTTP bridge are not supported engines.
+- **Anthropic API:** Set `ANTHROPIC_API_KEY` to enable the direct Anthropic Messages API engine.
+- **Gemini:** `GEMINI_API_KEY` is used for Gemini agent mode, voice TTS, and transcription. TTS remains Gemini-backed regardless of the selected agent engine, with browser speech synthesis as the playback fallback.
+- **Home Assistant:** Set `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` to connect the live Home Assistant integration. Without the live credentials, the local MCP Home Assistant state remains available.
+
+Auto mode tries configured engines in this order: **Claude Code CLI → OpenRouter → Ollama Local → Ollama Cloud → Anthropic API → Gemini 4**. The direct engine selectors can be used to test one provider without changing the Auto priority.
 
 ---
 
