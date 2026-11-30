@@ -60,8 +60,6 @@ interface JarvisSession {
   id: string;
   createdAt: number;
   lastActivityAt: number;
-  connections: Map<string, OAuthMcpConnection>;
-  tokens: Map<string, OAuthTokenSet>;
   pending: Map<string, PendingAuthorization>;
 }
 
@@ -284,8 +282,6 @@ export class JarvisOAuthManager {
       id,
       createdAt: now,
       lastActivityAt: now,
-      connections: new Map(),
-      tokens: new Map(),
       pending: new Map(),
     });
     return id;
@@ -813,7 +809,7 @@ export class JarvisOAuthManager {
       tag: cipher.getAuthTag().toString('base64'),
       ciphertext: ciphertext.toString('base64'),
     }, null, 2);
-    this.persistenceQueue = this.persistenceQueue.then(async () => {
+    this.persistenceQueue = this.persistenceQueue.catch(() => undefined).then(async () => {
       const directory = path.dirname(this.registryFile);
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       const temporary = this.registryFile + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
