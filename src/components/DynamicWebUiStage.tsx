@@ -714,11 +714,20 @@ export function DynamicWebUiStage({
       webUi.embedMode === 'youtube' &&
       Boolean(webUi.youtubeVideoId && /^[a-zA-Z0-9_-]{11}$/.test(webUi.youtubeVideoId));
 
+    const webpagePreflightPassed =
+      isYoutube ||
+      Boolean(
+        webUi.inspection?.iframeFriendly &&
+        webUi.inspection.httpStatus >= 200 &&
+        webUi.inspection.httpStatus < 300
+      );
     const embedSrc = isYoutube
       ? `https://www.youtube-nocookie.com/embed/${webUi.youtubeVideoId}?autoplay=${
           webUi.autoplay === false ? '0' : '1'
         }&rel=0`
-      : safeHref;
+      : webpagePreflightPassed
+        ? safeHref
+        : '';
 
     return (
       <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
@@ -734,6 +743,14 @@ export function DynamicWebUiStage({
             </div>
             <div className="flex items-center gap-2 text-xs ui-text-muted mt-0.5 truncate">
               <span>{webUi.subtitle || (isYoutube ? 'YouTube Player' : 'Embedded Web View')}</span>
+              {!isYoutube && webpagePreflightPassed && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="ui-status-ok">
+                    Header preflight passed · HTTP {webUi.inspection?.httpStatus}
+                  </span>
+                </>
+              )}
               {webUi.channel && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -773,6 +790,17 @@ export function DynamicWebUiStage({
         <div className="flex-1 min-h-0 ui-code flex flex-col overflow-hidden">
           {!isSafeUrl ? (
             <div className="p-6 text-xs text-red-400">Blocked invalid or non-HTTP URL.</div>
+          ) : !webpagePreflightPassed ? (
+            <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+              <div className="text-sm font-semibold ui-text-primary">Webpage not embedded</div>
+              <p className="max-w-xl text-xs ui-text-muted">
+                {webUi.inspection?.reason ||
+                  'This URL has no successful embedding preflight for the current request.'}
+              </p>
+              <p className="max-w-xl text-xs ui-text-muted">
+                Use Open in Tab to visit the page directly. Jarvis will not claim that an unchecked or blocked webpage is displayed here.
+              </p>
+            </div>
           ) : isYoutube ? (
             <div className="flex-1 min-h-0 flex items-center justify-center p-4 overflow-hidden">
               <div className="w-full h-full flex items-center justify-center">
@@ -799,7 +827,7 @@ export function DynamicWebUiStage({
               />
               <div className="px-4 py-2 border-t ui-border text-[11px] ui-text-muted flex items-center justify-between gap-2 shrink-0">
                 <span>
-                  Note: Some websites restrict inline iframe embedding via X-Frame-Options. Use Open in Tab if blank.
+                  The HTTP header preflight passed, but Jarvis cannot verify the contents of a cross-origin page. Use Open in Tab if the page remains blank or displays a refusal message.
                 </span>
               </div>
             </div>
