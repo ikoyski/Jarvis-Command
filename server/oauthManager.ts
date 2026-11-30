@@ -453,10 +453,10 @@ export class JarvisOAuthManager {
     const connection = this.connections.get(connectionId);
     const current = this.tokens.get(connectionId);
     if (!connection || !current) {
-      throw new Error('This MCP connection has not been authorized in the current browser session.');
+      throw new Error('This shared MCP connection has not been authorized yet.');
     }
     if (current.expiresAt > Date.now() + TOKEN_EXPIRY_SKEW_MS) {
-      session.lastActivityAt = Date.now();
+      this.requireSession(sessionId).lastActivityAt = Date.now();
       return current.accessToken;
     }
     if (!current.refreshToken) {
