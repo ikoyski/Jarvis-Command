@@ -1,15 +1,12 @@
-import { Check, Copy, Cpu, Palette, Terminal } from 'lucide-react';
+import { Check, Copy, Cpu, Terminal } from 'lucide-react';
 import { useState } from 'react';
-import { THEME_OPTIONS, type ThemeId } from '../config/themes.ts';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
 interface EngineConfigViewProps {
   status: AgentEngineStatus | null;
   preferredMode: EngineMode;
   claudeMcpConfig: Record<string, unknown>;
-  activeTheme: ThemeId;
   onChangeMode: (mode: EngineMode) => void;
-  onChangeTheme: (theme: ThemeId) => void;
 }
 
 const ENGINE_OPTIONS: Array<{
@@ -66,9 +63,7 @@ export function EngineConfigView({
   status,
   preferredMode,
   claudeMcpConfig,
-  activeTheme,
   onChangeMode,
-  onChangeTheme,
 }: EngineConfigViewProps) {
   const [copied, setCopied] = useState(false);
   const configText = JSON.stringify(claudeMcpConfig, null, 2);
@@ -88,10 +83,10 @@ export function EngineConfigView({
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b ui-border">
         <div>
           <h1 className="text-2xl font-semibold ui-text-primary">
-            Agent Engine & Console Theme
+            Agent Engine
           </h1>
           <p className="text-sm ui-text-muted mt-1">
-            Route voice commands to your LAN Claude Code container, OpenRouter, or Gemini 4, and customize the interface theme.
+            Choose which AI engine handles your voice commands and inspect the connected runtime integrations.
           </p>
         </div>
         {status && (
@@ -100,34 +95,6 @@ export function EngineConfigView({
             <span className="ui-accent-text font-medium">{status.effectiveEngine}</span>
           </div>
         )}
-      </div>
-
-      <div className="p-5 rounded-xl border ui-surface space-y-4">
-        <div className="flex items-center gap-2">
-          <Palette className="w-4 h-4 ui-accent-text" />
-          <h2 className="text-base font-semibold ui-text-primary">Console Theme</h2>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {THEME_OPTIONS.map((t) => {
-            const isSelected = activeTheme === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => onChangeTheme(t.id)}
-                className={`text-left p-3.5 rounded-lg border transition-colors flex flex-col justify-between gap-2 ${
-                  isSelected ? 'ui-accent-soft' : 'ui-subsurface hover:ui-accent-border'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold ui-text-primary">{t.label}</span>
-                  {isSelected && <Check className="w-3.5 h-3.5 ui-accent-text shrink-0" />}
-                </div>
-                <p className="text-[11px] ui-text-muted leading-snug">{t.description}</p>
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
