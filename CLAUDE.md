@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (`claude`) and coding agents when wor
 ## Project Overview
 
 **Jarvis Command** is a full-stack TypeScript voice-first AI command console built with React 19, Vite 8, Tailwind CSS v4, Express, `@google/genai`, and `@modelcontextprotocol/sdk`. It combines:
-1. Voice capture, transcription, and persona-styled TTS playback.
-2. Multi-engine agent routing (`auto`, `claude-code-cli`, `ollama-local`, `ollama-cloud`, `openrouter-claude`, `anthropic-api`, `gemini-mcp`).
+1. Voice capture, transcription, and persona-styled TTS playback across 11 built-in personas plus a Custom Voice Designer.
+2. Multi-engine agent routing (`auto`, `claude-code-cli`, `openrouter-claude`, `ollama-local`, `ollama-cloud`, `anthropic-api`, `gemini-mcp`). Auto priority is Claude Code CLI → OpenRouter → Ollama Local → Ollama Cloud → Anthropic API → Gemini 4.
 3. An MCP Hub hosting built-in MCP servers (`home-assistant`, `workspace-ops`, `spatial-weather`, `web-media`) plus dynamic remote MCP servers (`streamable-http`, `stateless-http`, `sse`).
 4. A dynamic WebUI stage (`present_webui`) capable of displaying dashboards, tactical maps, analytics, code workspaces, briefings, and YouTube/webpage embeds.
 
@@ -42,11 +42,11 @@ Always run `npm run lint` and `npm run build` after modifying TypeScript or serv
   - `getGeminiClient()` (`v1` default) for `gemini-4-hydrogen` / `gemini-3.1-flash-lite` agent turns.
   - `getGeminiBetaClient()` (`apiVersion: 'v1beta'`) for **`gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`** (required for `speechMetadata` and `speechConfig`) and **`gemini-3.5-transcribe`**.
   - Includes `withExponentialBackoff()`, `isTransientModelError()`, and `formatApiErrorMessage()`.
-- `server/agentOrchestrator.ts` — Routes turns to the active engine, converts MCP tool schemas into tool declarations, injects `present_webui`, validates `web_embed` YouTube/HTTP URLs via `parsePresentWebUiArgs()`, and handles `503`/`429` transient fallbacks.
+- `server/agentOrchestrator.ts` — Routes turns to the active engine, converts MCP tool schemas into tool declarations, injects `present_webui`, validates `web_embed` YouTube/HTTP URLs via `parsePresentWebUiArgs()`, and handles provider errors. Ollama Local uses the local `/api/chat` endpoint; Ollama Cloud uses `https://ollama.com/api/chat` with Bearer authentication.
 - `server/mcpManager.ts` — Manages `McpServer` instances connected over `InMemoryTransport`, plus external MCP clients (`StreamableHTTPClientTransport`, `SSEClientTransport`, and custom `sendStatelessJsonRpc()` for `stateless-http`).
-- `src/config/voices.ts` — Defines the 10 `VOICE_PERSONAS` (`jarvis-butler`, `terran-adjutant`, `terran-commander`, `british-female`, `west-african`, `east-african`, `chinese-accent`, `russian-accent`, `french-accent`, `middle-eastern-accent`) with `prebuiltVoice`, `stylePrompt`, `systemPersonaHint`, and `webSpeech*` fallback settings.
+- `src/config/voices.ts` — Defines the 11 `VOICE_PERSONAS` (`jarvis-butler`, `terran-adjutant`, `terran-commander`, `british-female`, `west-african`, `east-african`, `chinese-accent`, `russian-accent`, `french-accent`, `indian-male`, `middle-eastern-accent`) with `prebuiltVoice`, `stylePrompt`, `systemPersonaHint`, and `webSpeech*` fallback settings.
 - `src/types/assistant.ts` — Canonical TypeScript interfaces shared across `server/` and `src/`.
-- `src/App.tsx` — Root console state, `AudioContext` gesture unlocking (prevents silent `<audio>` playback when `AudioContext` is suspended), TTS playback with WebSpeech fallback, and tab navigation.
+- `src/App.tsx` — Root console state, multiline auto-growing chat composer (Enter sends; Shift+Enter inserts a newline), `AudioContext` gesture unlocking (prevents silent `<audio>` playback when `AudioContext` is suspended), TTS playback with Web Speech fallback, and tab navigation.
 - `src/components/` — `AcousticCore.tsx`, `DynamicWebUiStage.tsx`, `VoiceStudioView.tsx`, `McpHubView.tsx`, `EngineConfigView.tsx`.
 
 ---
