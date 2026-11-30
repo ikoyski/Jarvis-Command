@@ -89,6 +89,7 @@ export default function App() {
   // Conversation & Dynamic WebUI state (collapsed by default)
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
+  const chatInputRef = useRef<HTMLTextAreaElement>(null);
   const [activeWebUi, setActiveWebUi] = useState<WebUiPayload | null>(null);
   const [webUiHistory, setWebUiHistory] = useState<WebUiPayload[]>([]);
   const [isWebUiOpen, setIsWebUiOpen] = useState(false);
@@ -177,6 +178,13 @@ export default function App() {
       // ignore storage errors
     }
   }, [theme]);
+
+  useEffect(() => {
+    const textarea = chatInputRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 160)}px`;
+  }, [inputText]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -1525,12 +1533,20 @@ export default function App() {
                   )}
                 </button>
 
-                <input
-                  type="text"
+                <textarea
+                  ref={chatInputRef}
+                  rows={1}
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  aria-label="Message to Jarvis"
                   placeholder="Ask Jarvis to control devices, inspect code, or open a map..."
-                  className="flex-1 px-3.5 py-2 text-sm rounded-lg border ui-control focus:outline-none"
+                  className="flex-1 min-w-0 min-h-[42px] max-h-40 resize-none overflow-y-auto px-3.5 py-2.5 text-sm leading-relaxed rounded-lg border ui-control focus:outline-none whitespace-pre-wrap"
                 />
 
                 <button
