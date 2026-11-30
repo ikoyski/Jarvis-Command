@@ -101,9 +101,9 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
     effectiveEngine = 'Anthropic Claude API + MCP';
   } else if (preferredMode === 'auto') {
     if (cli.available) effectiveEngine = 'Claude Code CLI (' + cli.version + ')';
+    else if (openRouterConfigured) effectiveEngine = 'OpenRouter (' + openRouterModel + ')';
     else if (ollama.localConfigured) effectiveEngine = 'Ollama Local (' + ollama.localModel + ')';
     else if (ollama.cloudConfigured) effectiveEngine = 'Ollama Cloud (' + ollama.cloudModel + ')';
-    else if (openRouterConfigured) effectiveEngine = 'OpenRouter (' + openRouterModel + ')';
     else if (anthropicConfigured) effectiveEngine = 'Anthropic Claude API + MCP';
   }
 
