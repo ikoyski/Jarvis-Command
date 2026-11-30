@@ -974,7 +974,7 @@ export async function executeAssistantTurn(params: {
   if (params.preferredMode === 'claude-code-cli') {
     if (!status.claudeCliAvailable) {
       throw new Error(
-        'Claude Code CLI (`claude`) was not found on this host PATH. Switch Agent Engine to OpenRouter, Claude Docker Bridge, or Auto.'
+        'Claude Code CLI (`claude`) was not found on this host PATH. Switch Agent Engine to Ollama, OpenRouter, or Auto.'
       );
     }
     return runClaudeCodeCliTurn(params);
