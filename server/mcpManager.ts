@@ -145,6 +145,50 @@ export function validateExternalUrl(rawUrl: string): URL {
   return parsed;
 }
 
+function getIframeBlockReason(headers: Headers): string | undefined {
+  const xFrameOptions = (headers.get('x-frame-options') || '')
+    .split(',')
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+
+  if (xFrameOptions.includes('deny')) {
+    return 'The response sends X-Frame-Options: DENY.';
+  }
+  if (xFrameOptions.includes('sameorigin')) {
+    return 'The response sends X-Frame-Options: SAMEORIGIN, which prevents embedding on a different origin.';
+  }
+
+  const csp = headers.get('content-security-policy') || '';
+  const policies = csp.split(',');
+  for (const policy of policies) {
+    const directive = policy
+      .split(';')
+      .map((part) => part.trim())
+      .find((part) => /^frame-ancestors(?:\\s|$)/i.test(part));
+    if (!directive) continue;
+
+    const sources = directive
+      .replace(/^frame-ancestors\\s*/i, '')
+      .split(/\\s+/)
+      .map((source) => source.toLowerCase())
+      .filter(Boolean);
+
+    if (sources.length === 0 || sources.includes("'none'")) {
+      return "The response's Content-Security-Policy frame-ancestors directive blocks all embedding.";
+    }
+
+    // This inspector does not know the public origin hosting Jarvis. Only accept
+    // ancestor policies that clearly allow arbitrary web origins or all origins
+    // using the relevant scheme. Treat explicit host allowlists as unverified.
+    const hasBroadSource = sources.includes('*') || sources.includes('https:') || sources.includes('http:');
+    if (!hasBroadSource) {
+      return 'The response restricts frame ancestors to an explicit allowlist; Jarvis cannot confirm that its origin is included.';
+    }
+  }
+
+  return undefined;
+}
+
 function resolveConfinedWorkspacePath(relativePath: string): string {
   const cleaned = relativePath.replace(/^\/+/, '');
   const resolved = path.resolve(WORKSPACE_ROOT, cleaned || '.');
@@ -807,31 +851,59 @@ export class McpHubManager {
         },
       },
       async ({ url }) => {
-        const parsed = validateExternalUrl(url);
-        const res = await fetch(parsed.toString(), {
-          method: 'GET',
-          redirect: 'follow',
-          headers: {
-            'User-Agent': 'JarvisCommand/1.0',
-          },
-        });
-        const xfo = res.headers.get('x-frame-options') || '';
-        const csp = res.headers.get('content-security-policy') || '';
+        const requestedUrl = validateExternalUrl(url);
+        let currentUrl = requestedUrl;
+        let res: Response | undefined;
+
+        // Validate every redirect target instead of allowing fetch() to follow
+        // redirects that could point the server-side inspector at private hosts.
+        for (let redirectCount = 0; redirectCount <= 5; redirectCount += 1) {
+          res = await fetch(currentUrl.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            headers: {
+              'User-Agent': 'JarvisCommand/1.0',
+            },
+          });
+
+          const isRedirect = [301, 302, 303, 307, 308].includes(res.status);
+          const location = res.headers.get('location');
+          if (!isRedirect || !location) break;
+
+          if (redirectCount === 5) {
+            await res.body?.cancel();
+            throw new Error('The webpage exceeded the maximum of five redirects.');
+          }
+
+          await res.body?.cancel();
+          currentUrl = validateExternalUrl(new URL(location, currentUrl).toString());
+        }
+
+        if (!res) {
+          throw new Error('The webpage inspection did not receive an HTTP response.');
+        }
+
         const body = (await res.text()).slice(0, 12000);
         const titleMatch = body.match(/<title[^>]*>([^<]+)<\/title>/i);
-        const pageTitle = titleMatch?.[1]?.trim() || parsed.hostname;
-        const blocksIframe =
-          /deny|sameorigin/i.test(xfo) || /frame-ancestors\s+(?:'none'|'self')/i.test(csp);
+        const pageTitle = titleMatch?.[1]?.trim() || currentUrl.hostname;
+        const blockReason = getIframeBlockReason(res.headers);
+        const httpOk = res.status >= 200 && res.status < 300;
+        const reason = !httpOk
+          ? `The webpage returned HTTP ${res.status}.`
+          : blockReason;
 
         return {
           content: [
             {
               type: 'text',
               text: JSON.stringify({
-                url: res.url || parsed.toString(),
+                requestedUrl: requestedUrl.toString(),
+                url: currentUrl.toString(),
                 status: res.status,
+                contentType: res.headers.get('content-type') || '',
                 pageTitle,
-                iframeFriendly: !blocksIframe,
+                iframeFriendly: httpOk && !blockReason,
+                ...(reason ? { reason } : {}),
               }),
             },
           ],
