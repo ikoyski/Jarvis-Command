@@ -999,18 +999,18 @@ export async function executeAssistantTurn(params: {
         // Fall through cleanly
       }
     }
-    if (status.ollamaLocalConfigured) {
-      try { return await runOllamaTurn(params, 'local'); } catch { /* Try Ollama Cloud next. */ }
-    }
-    if (status.ollamaCloudConfigured) {
-      try { return await runOllamaTurn(params, 'cloud'); } catch { /* Fall through to other hosted providers. */ }
-    }
     if (status.openRouterConfigured) {
       try {
         return await runOpenRouterClaudeTurn(params);
       } catch {
         // Fall through cleanly
       }
+    }
+    if (status.ollamaLocalConfigured) {
+      try { return await runOllamaTurn(params, 'local'); } catch { /* Try Ollama Cloud next. */ }
+    }
+    if (status.ollamaCloudConfigured) {
+      try { return await runOllamaTurn(params, 'cloud'); } catch { /* Fall through to other hosted providers. */ }
     }
     if (status.anthropicApiConfigured) {
       try {
