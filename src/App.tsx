@@ -1611,7 +1611,6 @@ export default function App() {
             status={engineStatus}
             preferredMode={preferredMode}
             claudeMcpConfig={claudeMcpConfig}
-            activeTheme={theme}
             onChangeMode={(mode) => {
               setPreferredMode(mode);
               try {
@@ -1621,7 +1620,6 @@ export default function App() {
               }
               void refreshStatus(mode);
             }}
-            onChangeTheme={setTheme}
           />
         )}
       </main>
