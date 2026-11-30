@@ -17,7 +17,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
 
 interface DynamicWebUiStageProps {
@@ -43,6 +43,13 @@ export function DynamicWebUiStage({
   const [selectedMarker, setSelectedMarker] = useState<MapMarker | null>(null);
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [embedNonce, setEmbedNonce] = useState(0);
+
+  useEffect(() => {
+    setMapZoom(1);
+    setSelectedMarker(null);
+    setSelectedFileIndex(0);
+    setEmbedNonce(0);
+  }, [webUi]);
 
   if (!webUi) {
     return (
@@ -574,7 +581,7 @@ export function DynamicWebUiStage({
                   <div
                     className={`text-xs font-mono tabular-nums mt-1 ${
                       kpi.tone === 'alert'
-                        ? 'text-red-400'
+                        ? 'ui-status-error'
                         : kpi.tone === 'warning'
                           ? 'ui-status-warn'
                           : 'ui-status-ok'
@@ -789,7 +796,7 @@ export function DynamicWebUiStage({
 
         <div className="flex-1 min-h-0 ui-code flex flex-col overflow-hidden">
           {!isSafeUrl ? (
-            <div className="p-6 text-xs text-red-400">Blocked invalid or non-HTTP URL.</div>
+            <div className="p-6 text-xs ui-status-error">Blocked invalid or non-HTTP URL.</div>
           ) : !webpagePreflightPassed ? (
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
               <div className="text-sm font-semibold ui-text-primary">Webpage not embedded</div>

@@ -4,6 +4,7 @@ import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import dns from 'node:dns/promises';
 import fs from 'fs/promises';
 import net from 'net';
 import os from 'os';
@@ -94,32 +95,64 @@ const initialHomeEntities: HomeEntity[] = [
   },
 ];
 
+function isBlockedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
 function isBlockedPrivateOrLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
+    !host ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
     host === '::1' ||
+    host === '::' ||
     host === '0.0.0.0' ||
     host.endsWith('.local') ||
-    host.endsWith('.internal')
+    host.endsWith('.internal') ||
+    host.endsWith('.localhost')
   ) {
     return true;
   }
 
   if (net.isIPv4(host)) {
-    const parts = host.split('.').map(Number);
-    const [a, b] = parts;
-    if (a === 10) return true;
-    if (a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 0) return true;
+    return isBlockedIpv4(host);
   }
 
   if (net.isIPv6(host)) {
-    if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd') || host === '::1') {
+    if (host.startsWith('::ffff:')) {
+      const mapped = host.slice('::ffff:'.length);
+      if (net.isIPv4(mapped)) {
+        return isBlockedIpv4(mapped);
+      }
+      const hexGroups = mapped.split(':');
+      if (hexGroups.length === 2 && hexGroups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) {
+        const hi = parseInt(hexGroups[0], 16);
+        const lo = parseInt(hexGroups[1], 16);
+        const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isBlockedIpv4(ipv4);
+      }
+      return true;
+    }
+    if (
+      host.startsWith('fe80:') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host === '::1' ||
+      host === '::'
+    ) {
       return true;
     }
   }
@@ -143,6 +176,52 @@ export function validateExternalUrl(rawUrl: string): URL {
     );
   }
   return parsed;
+}
+
+export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
+  const parsed = validateExternalUrl(rawUrl);
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (!net.isIP(host)) {
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (records.some((r) => isBlockedPrivateOrLoopbackHost(r.address))) {
+        throw new Error('Hostname resolves to a private, loopback, or link-local IP address.');
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('private, loopback')) {
+        throw err;
+      }
+      // Allow upstream fetch error handling if DNS lookup fails transiently
+    }
+  }
+  return parsed;
+}
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) {
+    return (await res.text()).slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let out = '';
+  try {
+    while (received < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done || !value) break;
+      const slice = received + value.byteLength > maxBytes ? value.subarray(0, maxBytes - received) : value;
+      out += decoder.decode(slice, { stream: true });
+      received += slice.byteLength;
+      if (received >= maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        break;
+      }
+    }
+    out += decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+  return out;
 }
 
 function getIframeBlockReason(headers: Headers): string | undefined {
@@ -851,7 +930,7 @@ export class McpHubManager {
         },
       },
       async ({ url }) => {
-        const requestedUrl = validateExternalUrl(url);
+        const requestedUrl = await validateExternalUrlWithDns(url);
         let currentUrl = requestedUrl;
         let res: Response | undefined;
 
@@ -861,6 +940,7 @@ export class McpHubManager {
           res = await fetch(currentUrl.toString(), {
             method: 'GET',
             redirect: 'manual',
+            signal: AbortSignal.timeout(15000),
             headers: {
               'User-Agent': 'JarvisCommand/1.0',
             },
@@ -876,14 +956,14 @@ export class McpHubManager {
           }
 
           await res.body?.cancel();
-          currentUrl = validateExternalUrl(new URL(location, currentUrl).toString());
+          currentUrl = await validateExternalUrlWithDns(new URL(location, currentUrl).toString());
         }
 
         if (!res) {
           throw new Error('The webpage inspection did not receive an HTTP response.');
         }
 
-        const body = (await res.text()).slice(0, 12000);
+        const body = await readBoundedText(res, 64 * 1024);
         const titleMatch = body.match(/<title[^>]*>([^<]+)<\/title>/i);
         const pageTitle = titleMatch?.[1]?.trim() || currentUrl.hostname;
         const blockReason = getIframeBlockReason(res.headers);
@@ -939,6 +1019,7 @@ export class McpHubManager {
 
     const res = await fetch(url, {
       method: 'POST',
+      signal: AbortSignal.timeout(25000),
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
@@ -1010,7 +1091,7 @@ export class McpHubManager {
     headerMode?: 'auto' | 'cloudflare-access' | 'custom';
     customHeaders?: Record<string, string>;
   }): Promise<McpServerSummary> {
-    const validatedUrl = validateExternalUrl(input.url);
+    const validatedUrl = await validateExternalUrlWithDns(input.url);
     const id = `ext-${input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')

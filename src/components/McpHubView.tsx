@@ -1,5 +1,5 @@
 import { KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 
 interface McpHubViewProps {
@@ -33,11 +33,55 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
 
   const allTools = servers.flatMap((s) => s.tools);
   const [selectedToolName, setSelectedToolName] = useState<string>(
-    allTools[0]?.name || 'ha_list_entities'
+    allTools[0]?.name || ''
   );
   const [toolArgsJson, setToolArgsJson] = useState<string>('{}');
   const [toolResult, setToolResult] = useState<string | null>(null);
   const [runningTool, setRunningTool] = useState(false);
+
+  useEffect(() => {
+    if (allTools.length === 0) {
+      if (selectedToolName !== '') setSelectedToolName('');
+      return;
+    }
+    if (!allTools.some((tool) => tool.name === selectedToolName)) {
+      setSelectedToolName(allTools[0].name);
+    }
+  }, [allTools, selectedToolName]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as { type?: string; ok?: boolean; error?: string } | null;
+      if (!data || data.type !== 'JARVIS_OAUTH_COMPLETE') return;
+      setSubmitting(false);
+      setConnectionActions({});
+      if (data.ok) {
+        setFormError(null);
+        setName('');
+        setUrl('');
+        setOauthIssuer('');
+        setOauthScope('');
+        setOauthClientId('');
+        void onRefresh();
+      } else if (data.error) {
+        setFormError(data.error);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [onRefresh]);
+
+  const launchOAuthFlow = (authorizationUrl: string) => {
+    const popup = window.open(
+      authorizationUrl,
+      'jarvis_oauth',
+      'width=620,height=740,noopener=false,popup=yes'
+    );
+    if (!popup || popup.closed) {
+      window.location.assign(authorizationUrl);
+    }
+  };
 
   const handleAddServer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,7 +105,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
         if (!res.ok || !data.authorizationUrl) {
           throw new Error(data.error || 'Unable to start OAuth authorization.');
         }
-        window.location.assign(data.authorizationUrl);
+        launchOAuthFlow(data.authorizationUrl);
         return;
       }
 
@@ -156,7 +200,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
       if (!res.ok || !data.authorizationUrl) {
         throw new Error(data.error || 'Unable to start OAuth reauthorization.');
       }
-      window.location.assign(data.authorizationUrl);
+      launchOAuthFlow(data.authorizationUrl);
     } catch (err) {
       setConnectionActionErrors((current) => ({
         ...current,
@@ -223,7 +267,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                         srv.status === 'connected'
                           ? 'ui-status-ok font-medium'
                           : srv.status === 'error'
-                            ? 'text-red-400 font-medium'
+                            ? 'ui-status-error font-medium'
                             : 'ui-status-warn font-medium'
                       }
                     >
@@ -242,9 +286,9 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                   {srv.url && (
                     <div className="text-xs font-mono ui-text-muted mt-1 truncate">{srv.url}</div>
                   )}
-                  {srv.error && <p className="text-xs text-red-400 mt-2">{srv.error}</p>}
+                  {srv.error && <p className="text-xs ui-status-error mt-2">{srv.error}</p>}
                   {connectionActionErrors[srv.id] && (
-                    <p className="text-xs text-red-400 mt-2">{connectionActionErrors[srv.id]}</p>
+                    <p className="text-xs ui-status-error mt-2">{connectionActionErrors[srv.id]}</p>
                   )}
                   {srv.command && (
                     <div className="text-xs font-mono ui-text-muted mt-1">
@@ -281,7 +325,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                       type="button"
                       aria-label={`Remove ${srv.name}`}
                       onClick={() => handleDeleteServer(srv.id)}
-                      className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border p-2 ui-control ui-text-muted transition-colors hover:text-red-400"
+                      className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border p-2 ui-control ui-text-muted transition-colors hover:ui-status-error"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -539,7 +583,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
             )}
 
             {formError && (
-              <div className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg p-2.5">
+              <div className="text-xs ui-status-error-box border rounded-lg p-2.5">
                 {formError}
               </div>
             )}
@@ -633,7 +677,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     <td className="px-4 py-2.5 font-mono ui-text-secondary">{log.serverId}</td>
                     <td
                       className={`px-4 py-2.5 font-medium ${
-                        log.status === 'ok' ? 'ui-status-ok' : 'text-red-400'
+                        log.status === 'ok' ? 'ui-status-ok' : 'ui-status-error'
                       }`}
                     >
                       {log.status === 'ok' ? 'Success' : 'Error'}

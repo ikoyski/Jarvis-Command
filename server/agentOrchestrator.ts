@@ -1,5 +1,6 @@
 import { type Content, type FunctionDeclaration, Type } from '@google/genai';
 import { execFile, spawn } from 'child_process';
+import crypto from 'node:crypto';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -23,6 +24,8 @@ import {
 import { mcpManager } from './mcpManager.ts';
 
 const execFileAsync = promisify(execFile);
+const MAX_TOOL_STEPS = 6;
+const UPSTREAM_LLM_TIMEOUT_MS = 90_000;
 
 let cachedClaudeCheck: { available: boolean; version: string | null; checkedAt: number } | null =
   null;
@@ -63,20 +66,37 @@ interface OllamaSettings {
 }
 
 function getOllamaSettings(): OllamaSettings {
-  const localBaseUrl = (process.env.OLLAMA_BASE_URL?.trim() || 'http://192.168.0.22:11434').replace(/\/+$/, '');
-  const localModel = process.env.OLLAMA_LOCAL_MODEL?.trim() || process.env.OLLAMA_MODEL?.trim() || 'qwen3.5:2b';
+  const rawLocalBase = process.env.OLLAMA_BASE_URL?.trim().replace(/\/+$/, '') || '';
+  const localModel =
+    process.env.OLLAMA_LOCAL_MODEL?.trim() || process.env.OLLAMA_MODEL?.trim() || 'qwen3.5:0.8b';
   const cloudModel = process.env.OLLAMA_CLOUD_MODEL?.trim() || 'gemma4:31b';
   const apiKey = process.env.OLLAMA_API_KEY?.trim() || '';
   const configuredTimeout = Number(process.env.OLLAMA_TIMEOUT_MS);
-  const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout >= 1000 ? Math.min(configuredTimeout, 600_000) : 120_000;
+  const timeoutMs =
+    Number.isFinite(configuredTimeout) && configuredTimeout >= 1000
+      ? Math.min(configuredTimeout, 600_000)
+      : 120_000;
+
   let validLocalUrl = false;
-  try {
-    const parsed = new URL(localBaseUrl);
-    validLocalUrl = (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
-  } catch {
-    validLocalUrl = false;
+  if (rawLocalBase) {
+    try {
+      const parsed = new URL(rawLocalBase);
+      validLocalUrl =
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+    } catch {
+      validLocalUrl = false;
+    }
   }
-  return { localBaseUrl, localModel, cloudModel, apiKey, timeoutMs, localConfigured: validLocalUrl && Boolean(localModel), cloudConfigured: Boolean(apiKey && cloudModel) };
+
+  return {
+    localBaseUrl: validLocalUrl ? rawLocalBase : '',
+    localModel,
+    cloudModel,
+    apiKey,
+    timeoutMs,
+    localConfigured: validLocalUrl && Boolean(localModel),
+    cloudConfigured: Boolean(apiKey && cloudModel),
+  };
 }
 
 export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentEngineStatus> {
@@ -109,7 +129,8 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
   }
 
   return {
-    preferredMode, effectiveEngine,
+    preferredMode,
+    effectiveEngine,
     claudeCliAvailable: cli.available,
     claudeCliVersion: cli.version,
     ollamaLocalConfigured: ollama.localConfigured,
@@ -117,7 +138,8 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
     ollamaLocalModel: ollama.localModel,
     ollamaCloudConfigured: ollama.cloudConfigured,
     ollamaCloudModel: ollama.cloudModel,
-    openRouterConfigured, openRouterModel,
+    openRouterConfigured,
+    openRouterModel,
     anthropicApiConfigured: anthropicConfigured,
     geminiConfigured: geminiReady,
     homeAssistantUrlConfigured: haUrlConfigured,
@@ -127,6 +149,7 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
     mcpToolCount: mcpManager.listAllTools().length,
   };
 }
+
 function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]): string {
   const toolListText = tools.map((t) => `- ${t.name} (${t.serverId}): ${t.description}`).join('\n');
   return [
@@ -143,7 +166,7 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
   ].join('\n\n');
 }
 
-const PRESENT_WEBUI_JSON_SCHEMA = {
+export const PRESENT_WEBUI_JSON_SCHEMA = {
   type: 'object',
   description:
     'Display a rich interactive WebUI view to the user in the main console stage (smart home dashboard, tactical map, analytics dashboard, code workspace, briefing page, or embedded YouTube video / webpage).',
@@ -177,7 +200,7 @@ const PRESENT_WEBUI_JSON_SCHEMA = {
   required: ['kind', 'title', 'subtitle', 'payloadJson'],
 };
 
-function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPayload | undefined {
+export function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPayload | undefined {
   const kind = String(args.kind || '') as WebUiPayload['kind'];
   const title = String(args.title || 'Assistant View');
   const subtitle = String(args.subtitle || '');
@@ -201,7 +224,11 @@ function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPayload | un
     const totalPowerWatts =
       typeof extra.totalPowerWatts === 'number'
         ? extra.totalPowerWatts
-        : entities.reduce((acc: number, e: { attributes?: { powerWatts?: number } }) => acc + (e.attributes?.powerWatts || 0), 0);
+        : entities.reduce(
+            (acc: number, e: { attributes?: { powerWatts?: number } }) =>
+              acc + (e.attributes?.powerWatts || 0),
+            0
+          );
     return {
       kind: 'home_dashboard',
       title,
@@ -321,7 +348,7 @@ function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPayload | un
   return undefined;
 }
 
-type WebInspectionIndex = Map<string, WebEmbedInspection>;
+export type WebInspectionIndex = Map<string, WebEmbedInspection>;
 
 function normalizeInspectedUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
@@ -335,14 +362,19 @@ function normalizeInspectedUrl(value: unknown): string | undefined {
   }
 }
 
-function recordWebInspection(
+export function recordWebInspection(
   index: WebInspectionIndex,
   toolName: string,
   toolArgs: Record<string, unknown>,
   parsedResult: unknown,
   toolStatus: ToolExecutionLog['status']
 ): void {
-  if (toolName !== 'web_inspect_url' || toolStatus !== 'ok' || !parsedResult || typeof parsedResult !== 'object') {
+  if (
+    toolName !== 'web_inspect_url' ||
+    toolStatus !== 'ok' ||
+    !parsedResult ||
+    typeof parsedResult !== 'object'
+  ) {
     return;
   }
 
@@ -365,7 +397,7 @@ function recordWebInspection(
   index.set(finalUrl, inspection);
 }
 
-function prepareWebUiPresentation(
+export function prepareWebUiPresentation(
   args: Record<string, unknown>,
   inspections: WebInspectionIndex
 ): {
@@ -385,7 +417,8 @@ function prepareWebUiPresentation(
     if (!inspection) {
       return {
         result: {
-          error: 'Webpage embedding was blocked because this exact URL has not passed web_inspect_url in the current request. Inspect it first, then retry present_webui.',
+          error:
+            'Webpage embedding was blocked because this exact URL has not passed web_inspect_url in the current request. Inspect it first, then retry present_webui.',
         },
         status: 'error',
       };
@@ -394,7 +427,9 @@ function prepareWebUiPresentation(
     if (!inspection.iframeFriendly) {
       return {
         result: {
-          error: inspection.reason || `Webpage embedding was blocked by the preflight check (HTTP ${inspection.httpStatus}). Offer the user the original URL in a separate browser tab instead.`,
+          error:
+            inspection.reason ||
+            `Webpage embedding was blocked by the preflight check (HTTP ${inspection.httpStatus}). Offer the user the original URL in a separate browser tab instead.`,
           httpStatus: inspection.httpStatus,
           checkedUrl: inspection.checkedUrl,
         },
@@ -428,12 +463,52 @@ function prepareWebUiPresentation(
   };
 }
 
-function getPreparedWebUiText(webUi?: WebUiPayload): string {
-  if (!webUi) return 'Done.';
-  if (webUi.kind === 'web_embed' && webUi.embedMode === 'webpage') {
-    return `Prepared ${webUi.title} for display after the HTTP embedding-header check passed. The browser's cross-origin rendering is not independently verified.`;
+function getFallbackCompletionText(toolCalls: ToolExecutionLog[], webUi?: WebUiPayload): string {
+  if (webUi) {
+    if (webUi.kind === 'web_embed' && webUi.embedMode === 'webpage') {
+      return `Prepared ${webUi.title} for display after the HTTP embedding-header check passed. The browser's cross-origin rendering is not independently verified.`;
+    }
+    return `Prepared ${webUi.title} for display.`;
   }
-  return `Prepared ${webUi.title} for display.`;
+  if (toolCalls.length > 0) {
+    const toolNames = [...new Set(toolCalls.map((t) => t.toolName))].join(', ');
+    return `Completed requested operations using ${toolNames}.`;
+  }
+  return 'Done.';
+}
+
+async function executeOrchestratedToolCall(
+  fnName: string,
+  fnArgs: Record<string, unknown>,
+  context: {
+    toolCalls: ToolExecutionLog[];
+    inspectedWebpages: WebInspectionIndex;
+    onWebUi: (ui: WebUiPayload) => void;
+  }
+): Promise<unknown> {
+  if (fnName === 'present_webui') {
+    const presentation = prepareWebUiPresentation(fnArgs, context.inspectedWebpages);
+    if (presentation.webUi) {
+      context.onWebUi(presentation.webUi);
+    }
+    const uiLog: ToolExecutionLog = {
+      id: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      serverId: 'webui-renderer',
+      toolName: 'present_webui',
+      args: { kind: fnArgs.kind, title: fnArgs.title },
+      result: presentation.result,
+      durationMs: 2,
+      status: presentation.status,
+      timestamp: new Date().toISOString(),
+    };
+    context.toolCalls.push(uiLog);
+    return uiLog.result;
+  }
+
+  const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
+  recordWebInspection(context.inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
+  context.toolCalls.push(log);
+  return parsedJson;
 }
 
 function jsonSchemaToGeminiSchema(schema: Record<string, unknown> | undefined): Record<string, unknown> {
@@ -478,6 +553,7 @@ function jsonSchemaToGeminiSchema(schema: Record<string, unknown> | undefined): 
   for (const [key, val] of Object.entries(rawProps)) {
     properties[key] = jsonSchemaToGeminiSchema(val);
   }
+  // Gemini Type.OBJECT rejects empty properties maps; zero-arg tools receive a benign optional placeholder.
   if (Object.keys(properties).length === 0) {
     properties._unused = { type: Type.STRING, description: 'No arguments required' };
   }
@@ -492,16 +568,18 @@ function jsonSchemaToGeminiSchema(schema: Record<string, unknown> | undefined): 
   return out;
 }
 
-async function runGeminiMcpTurn(params: {
-  prompt: string;
-  history: Array<{ role: 'user' | 'assistant'; text: string }>;
-  voicePersona: VoicePersona;
-}): Promise<{
+interface OrchestratorTurnResult {
   text: string;
   engineUsed: string;
   toolCalls: ToolExecutionLog[];
   webUi?: WebUiPayload;
-}> {
+}
+
+async function runGeminiMcpTurn(params: {
+  prompt: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  voicePersona: VoicePersona;
+}): Promise<OrchestratorTurnResult> {
   const ai = getGeminiClient();
   const mcpTools = mcpManager.listAllTools();
   const systemInstruction = buildSystemInstruction(params.voicePersona, mcpTools);
@@ -535,7 +613,7 @@ async function runGeminiMcpTurn(params: {
   let finalText = '';
   let activeModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite' = 'gemini-4-hydrogen';
 
-  for (let step = 0; step < 6; step++) {
+  for (let step = 0; step < MAX_TOOL_STEPS; step++) {
     let response;
     try {
       response = await withExponentialBackoff(
@@ -592,48 +670,23 @@ async function runGeminiMcpTurn(params: {
     for (const call of calls) {
       const fnName = call.name || '';
       const fnArgs = (call.args as Record<string, unknown>) || {};
-
-      if (fnName === 'present_webui') {
-        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
-        const parsedUi = presentation.webUi;
-        if (parsedUi) {
-          webUi = parsedUi;
-        }
-        const uiLog: ToolExecutionLog = {
-          id: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          serverId: 'webui-renderer',
-          toolName: 'present_webui',
-          args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: presentation.result,
-          durationMs: 2,
-          status: presentation.status,
-          timestamp: new Date().toISOString(),
-        };
-        toolCalls.push(uiLog);
-        responseParts.push({
-          functionResponse: {
-            id: call.id,
-            name: fnName,
-            response: uiLog.result as Record<string, unknown>,
-          },
-        });
-      } else {
-        const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
-        recordWebInspection(inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
-        toolCalls.push(log);
-        responseParts.push({
-          functionResponse: {
-            id: call.id,
-            name: fnName,
-            response:
-              typeof parsedJson === 'object' &&
-              parsedJson !== null &&
-              !Array.isArray(parsedJson)
-                ? (parsedJson as Record<string, unknown>)
-                : { result: parsedJson },
-          },
-        });
-      }
+      const rawResult = await executeOrchestratedToolCall(fnName, fnArgs, {
+        toolCalls,
+        inspectedWebpages,
+        onWebUi: (ui) => {
+          webUi = ui;
+        },
+      });
+      responseParts.push({
+        functionResponse: {
+          id: call.id,
+          name: fnName,
+          response:
+            typeof rawResult === 'object' && rawResult !== null && !Array.isArray(rawResult)
+              ? (rawResult as Record<string, unknown>)
+              : { result: rawResult },
+        },
+      });
     }
 
     contents.push({
@@ -642,12 +695,8 @@ async function runGeminiMcpTurn(params: {
     });
   }
 
-  if (!finalText) {
-    finalText = webUi ? getPreparedWebUiText(webUi) : 'Task completed via MCP tools.';
-  }
-
   return {
-    text: finalText,
+    text: finalText || getFallbackCompletionText(toolCalls, webUi),
     engineUsed:
       activeModel === 'gemini-4-hydrogen'
         ? 'Gemini 4 + MCP Orchestrator'
@@ -661,12 +710,7 @@ async function runAnthropicApiTurn(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
-}): Promise<{
-  text: string;
-  engineUsed: string;
-  toolCalls: ToolExecutionLog[];
-  webUi?: WebUiPayload;
-}> {
+}): Promise<OrchestratorTurnResult> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('ANTHROPIC_API_KEY is not configured.');
@@ -700,9 +744,10 @@ async function runAnthropicApiTurn(params: {
   let webUi: WebUiPayload | undefined;
   let finalText = '';
 
-  for (let step = 0; step < 6; step++) {
+  for (let step = 0; step < MAX_TOOL_STEPS; step++) {
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
+      signal: AbortSignal.timeout(UPSTREAM_LLM_TIMEOUT_MS),
       headers: {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
@@ -745,43 +790,25 @@ async function runAnthropicApiTurn(params: {
     for (const tu of toolUses) {
       const fnName = tu.name || '';
       const fnArgs = tu.input || {};
-      if (fnName === 'present_webui') {
-        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
-        const parsedUi = presentation.webUi;
-        if (parsedUi) webUi = parsedUi;
-        const uiLog: ToolExecutionLog = {
-          id: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          serverId: 'webui-renderer',
-          toolName: 'present_webui',
-          args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: presentation.result,
-          durationMs: 2,
-          status: presentation.status,
-          timestamp: new Date().toISOString(),
-        };
-        toolCalls.push(uiLog);
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: tu.id,
-          content: JSON.stringify(uiLog.result),
-        });
-      } else {
-        const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
-        recordWebInspection(inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
-        toolCalls.push(log);
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: tu.id,
-          content: JSON.stringify(parsedJson),
-        });
-      }
+      const result = await executeOrchestratedToolCall(fnName, fnArgs, {
+        toolCalls,
+        inspectedWebpages,
+        onWebUi: (ui) => {
+          webUi = ui;
+        },
+      });
+      toolResults.push({
+        type: 'tool_result',
+        tool_use_id: tu.id,
+        content: JSON.stringify(result),
+      });
     }
 
     messages.push({ role: 'user', content: toolResults });
   }
 
   return {
-    text: finalText || getPreparedWebUiText(webUi),
+    text: finalText || getFallbackCompletionText(toolCalls, webUi),
     engineUsed: 'Anthropic Claude API + MCP',
     toolCalls,
     webUi,
@@ -791,14 +818,12 @@ async function runAnthropicApiTurn(params: {
 async function runClaudeCodeCliTurn(params: {
   prompt: string;
   voicePersona: VoicePersona;
-}): Promise<{
-  text: string;
-  engineUsed: string;
-  toolCalls: ToolExecutionLog[];
-  webUi?: WebUiPayload;
-}> {
+}): Promise<OrchestratorTurnResult> {
   const mcpConfig = mcpManager.buildClaudeCodeMcpConfig(true);
-  const tmpFile = path.join(os.tmpdir(), `jarvis-mcp-${Date.now()}.json`);
+  const tmpFile = path.join(
+    os.tmpdir(),
+    `jarvis-mcp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.json`
+  );
   await fs.writeFile(tmpFile, JSON.stringify(mcpConfig, null, 2), { encoding: 'utf8', mode: 0o600 });
   await fs.chmod(tmpFile, 0o600).catch(() => undefined);
 
@@ -865,95 +890,18 @@ async function runClaudeCodeCliTurn(params: {
   }
 }
 
-async function runOllamaTurn(params: { prompt: string; history: Array<{ role: 'user' | 'assistant'; text: string }>; voicePersona: VoicePersona }, connection: 'local' | 'cloud'): Promise<{ text: string; engineUsed: string; toolCalls: ToolExecutionLog[]; webUi?: WebUiPayload }> {
-  const settings = getOllamaSettings();
-  const isCloud = connection === 'cloud';
-  const model = isCloud ? settings.cloudModel : settings.localModel;
-  const localBaseUrl = settings.localBaseUrl.replace(/\/+$/, '');
-  const localApiBaseUrl = /\/api$/i.test(localBaseUrl) ? localBaseUrl : localBaseUrl + '/api';
-  const baseUrl = isCloud ? 'https://ollama.com/api' : localApiBaseUrl;
-  const endpoint = baseUrl.replace(/\/+$/, '') + '/chat';
-  if (isCloud && !settings.apiKey) throw new Error('OLLAMA_API_KEY is required for direct Ollama Cloud access.');
-  if (!isCloud && !settings.localConfigured) throw new Error('Configure a valid OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.');
-  const mcpTools = mcpManager.listAllTools();
-  const systemInstruction = buildSystemInstruction(params.voicePersona, mcpTools);
-  const tools = [
-    ...mcpTools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description || ('MCP tool from ' + tool.serverId), parameters: tool.inputSchema || { type: 'object', properties: {} } } })),
-    { type: 'function', function: { name: 'present_webui', description: PRESENT_WEBUI_JSON_SCHEMA.description, parameters: PRESENT_WEBUI_JSON_SCHEMA } },
-  ];
-  const messages: Array<Record<string, unknown>> = [
-    { role: 'system', content: systemInstruction },
-    ...params.history.slice(-10).map((message) => ({ role: message.role, content: message.text })),
-    { role: 'user', content: params.prompt },
-  ];
-  const toolCalls: ToolExecutionLog[] = [];
-  const inspectedWebpages: WebInspectionIndex = new Map();
-  let webUi: WebUiPayload | undefined;
-  let finalText = '';
-  for (let step = 0; step < 6; step++) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), settings.timeoutMs);
-    let response: Response;
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(isCloud ? { Authorization: 'Bearer ' + settings.apiKey } : {}) },
-        body: JSON.stringify({ model, messages, tools, stream: false, ...(isCloud ? {} : { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }) }),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (controller.signal.aborted) throw new Error('Ollama ' + (isCloud ? 'Cloud' : 'Local') + ' request timed out after ' + settings.timeoutMs + ' ms.');
-      throw error;
-    } finally { clearTimeout(timeout); }
-    if (!response.ok) throw new Error('Ollama ' + (isCloud ? 'Cloud' : 'Local') + ' API error (' + response.status + '): ' + await response.text());
-    const data = await response.json() as { message?: { role?: string; content?: string; tool_calls?: Array<{ function?: { name?: string; arguments?: Record<string, unknown> | string } }> } };
-    const message = data.message;
-    if (!message) throw new Error('Ollama returned an empty chat response.');
-    const calls = message.tool_calls || [];
-    if (calls.length === 0) { finalText = (message.content || '').trim(); break; }
-    messages.push({ role: 'assistant', content: message.content || '', tool_calls: calls });
-    for (const call of calls) {
-      const fnName = call.function?.name || '';
-      const rawArgs = call.function?.arguments;
-      let fnArgs: Record<string, unknown> = {};
-      try { fnArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) as Record<string, unknown> : (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}); } catch { fnArgs = {}; }
-      let result: unknown;
-      if (fnName === 'present_webui') {
-        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
-        const parsedUi = presentation.webUi;
-        if (parsedUi) webUi = parsedUi;
-        const uiLog: ToolExecutionLog = {
-          id: 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), serverId: 'webui-renderer', toolName: 'present_webui',
-          args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: presentation.result,
-          durationMs: 2, status: presentation.status, timestamp: new Date().toISOString(),
-        };
-        toolCalls.push(uiLog); result = uiLog.result;
-      } else {
-        const toolResult = await mcpManager.callTool(fnName, fnArgs);
-        recordWebInspection(inspectedWebpages, fnName, fnArgs, toolResult.parsedJson, toolResult.log.status);
-        toolCalls.push(toolResult.log); result = toolResult.parsedJson;
-      }
-      messages.push({ role: 'tool', tool_name: fnName, content: typeof result === 'string' ? result : JSON.stringify(result ?? null) });
-    }
-  }
-  return { text: finalText || getPreparedWebUiText(webUi), engineUsed: isCloud ? 'Ollama Cloud (' + model + ')' : 'Ollama Local (' + model + ')', toolCalls, webUi };
-}
-async function runOpenRouterClaudeTurn(params: {
+async function runOpenAiStyleToolTurn(params: {
+  endpoint: string;
+  headers: Record<string, string>;
+  engineUsed: string;
+  bodyBase: Record<string, unknown>;
+  timeoutMs: number;
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
-}): Promise<{
-  text: string;
-  engineUsed: string;
-  toolCalls: ToolExecutionLog[];
-  webUi?: WebUiPayload;
-}> {
-  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error('OPENROUTER_API_KEY is not configured in server secrets.');
-  }
-  const model = process.env.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4';
+  responseMode: 'ollama' | 'openai';
+  errorPrefix: string;
+}): Promise<OrchestratorTurnResult> {
   const mcpTools = mcpManager.listAllTools();
   const systemInstruction = buildSystemInstruction(params.voicePersona, mcpTools);
 
@@ -990,102 +938,206 @@ async function runOpenRouterClaudeTurn(params: {
   let webUi: WebUiPayload | undefined;
   let finalText = '';
 
-  for (let step = 0; step < 6; step++) {
-    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        'X-Title': 'Jarvis Command',
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        tools,
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`OpenRouter API error (${res.status}): ${await res.text()}`);
+  for (let step = 0; step < MAX_TOOL_STEPS; step++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), params.timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(params.endpoint, {
+        method: 'POST',
+        headers: params.headers,
+        body: JSON.stringify({
+          ...params.bodyBase,
+          messages,
+          tools,
+        }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error(`${params.errorPrefix} request timed out after ${params.timeoutMs} ms.`);
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
     }
 
-    const data = (await res.json()) as {
-      choices?: Array<{
+    if (!response.ok) {
+      throw new Error(`${params.errorPrefix} API error (${response.status}): ${await response.text()}`);
+    }
+
+    if (params.responseMode === 'ollama') {
+      const data = (await response.json()) as {
         message?: {
           role?: string;
-          content?: string | null;
+          content?: string;
           tool_calls?: Array<{
-            id: string;
-            type: string;
-            function: { name: string; arguments: string };
+            function?: { name?: string; arguments?: Record<string, unknown> | string };
           }>;
         };
-      }>;
-    };
-
-    const msg = data.choices?.[0]?.message;
-    if (!msg) break;
-
-    const calls = msg.tool_calls || [];
-    if (calls.length === 0) {
-      finalText = (msg.content || '').trim();
-      break;
-    }
-
-    messages.push({
-      role: 'assistant',
-      content: msg.content || null,
-      tool_calls: calls,
-    });
-
-    for (const tc of calls) {
-      const fnName = tc.function?.name || '';
-      let fnArgs: Record<string, unknown> = {};
-      try {
-        fnArgs = JSON.parse(tc.function?.arguments || '{}') as Record<string, unknown>;
-      } catch {
-        fnArgs = {};
+      };
+      const message = data.message;
+      if (!message) throw new Error('Ollama returned an empty chat response.');
+      const calls = message.tool_calls || [];
+      if (calls.length === 0) {
+        finalText = (message.content || '').trim();
+        break;
       }
-
-      if (fnName === 'present_webui') {
-        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
-        const parsedUi = presentation.webUi;
-        if (parsedUi) webUi = parsedUi;
-        const uiLog: ToolExecutionLog = {
-          id: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          serverId: 'webui-renderer',
-          toolName: 'present_webui',
-          args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: presentation.result,
-          durationMs: 2,
-          status: presentation.status,
-          timestamp: new Date().toISOString(),
-        };
-        toolCalls.push(uiLog);
-        messages.push({
-          role: 'tool',
-          tool_call_id: tc.id,
-          content: JSON.stringify(uiLog.result),
+      messages.push({ role: 'assistant', content: message.content || '', tool_calls: calls });
+      for (const call of calls) {
+        const fnName = call.function?.name || '';
+        const rawArgs = call.function?.arguments;
+        let fnArgs: Record<string, unknown> = {};
+        try {
+          fnArgs =
+            typeof rawArgs === 'string'
+              ? (JSON.parse(rawArgs) as Record<string, unknown>)
+              : rawArgs && typeof rawArgs === 'object'
+                ? rawArgs
+                : {};
+        } catch {
+          fnArgs = {};
+        }
+        const result = await executeOrchestratedToolCall(fnName, fnArgs, {
+          toolCalls,
+          inspectedWebpages,
+          onWebUi: (ui) => {
+            webUi = ui;
+          },
         });
-      } else {
-        const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
-        recordWebInspection(inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
-        toolCalls.push(log);
+        messages.push({
+          role: 'tool',
+          tool_name: fnName,
+          content: typeof result === 'string' ? result : JSON.stringify(result ?? null),
+        });
+      }
+    } else {
+      const data = (await response.json()) as {
+        choices?: Array<{
+          message?: {
+            role?: string;
+            content?: string | null;
+            tool_calls?: Array<{
+              id: string;
+              type: string;
+              function: { name: string; arguments: string };
+            }>;
+          };
+        }>;
+      };
+      const msg = data.choices?.[0]?.message;
+      if (!msg) break;
+      const calls = msg.tool_calls || [];
+      if (calls.length === 0) {
+        finalText = (msg.content || '').trim();
+        break;
+      }
+      messages.push({
+        role: 'assistant',
+        content: msg.content || null,
+        tool_calls: calls,
+      });
+      for (const tc of calls) {
+        const fnName = tc.function?.name || '';
+        let fnArgs: Record<string, unknown> = {};
+        try {
+          fnArgs = JSON.parse(tc.function?.arguments || '{}') as Record<string, unknown>;
+        } catch {
+          fnArgs = {};
+        }
+        const result = await executeOrchestratedToolCall(fnName, fnArgs, {
+          toolCalls,
+          inspectedWebpages,
+          onWebUi: (ui) => {
+            webUi = ui;
+          },
+        });
         messages.push({
           role: 'tool',
           tool_call_id: tc.id,
-          content: JSON.stringify(parsedJson),
+          content: JSON.stringify(result),
         });
       }
     }
   }
 
   return {
-    text: finalText || getPreparedWebUiText(webUi),
-    engineUsed: `OpenRouter (${model})`,
+    text: finalText || getFallbackCompletionText(toolCalls, webUi),
+    engineUsed: params.engineUsed,
     toolCalls,
     webUi,
   };
+}
+
+async function runOllamaTurn(
+  params: {
+    prompt: string;
+    history: Array<{ role: 'user' | 'assistant'; text: string }>;
+    voicePersona: VoicePersona;
+  },
+  connection: 'local' | 'cloud'
+): Promise<OrchestratorTurnResult> {
+  const settings = getOllamaSettings();
+  const isCloud = connection === 'cloud';
+  const model = isCloud ? settings.cloudModel : settings.localModel;
+  if (isCloud && !settings.apiKey) {
+    throw new Error('OLLAMA_API_KEY is required for direct Ollama Cloud access.');
+  }
+  if (!isCloud && !settings.localConfigured) {
+    throw new Error('Configure a valid OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.');
+  }
+  const localBaseUrl = settings.localBaseUrl.replace(/\/+$/, '');
+  const localApiBaseUrl = /\/api$/i.test(localBaseUrl) ? localBaseUrl : `${localBaseUrl}/api`;
+  const endpoint = (isCloud ? 'https://ollama.com/api' : localApiBaseUrl).replace(/\/+$/, '') + '/chat';
+
+  return runOpenAiStyleToolTurn({
+    endpoint,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(isCloud ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
+    },
+    engineUsed: isCloud ? `Ollama Cloud (${model})` : `Ollama Local (${model})`,
+    bodyBase: {
+      model,
+      stream: false,
+      ...(isCloud ? {} : { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }),
+    },
+    timeoutMs: settings.timeoutMs,
+    prompt: params.prompt,
+    history: params.history,
+    voicePersona: params.voicePersona,
+    responseMode: 'ollama',
+    errorPrefix: isCloud ? 'Ollama Cloud' : 'Ollama Local',
+  });
+}
+
+async function runOpenRouterClaudeTurn(params: {
+  prompt: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  voicePersona: VoicePersona;
+}): Promise<OrchestratorTurnResult> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('OPENROUTER_API_KEY is not configured in server secrets.');
+  }
+  const model = process.env.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4';
+
+  return runOpenAiStyleToolTurn({
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'X-Title': 'Jarvis Command',
+    },
+    engineUsed: `OpenRouter (${model})`,
+    bodyBase: { model },
+    timeoutMs: UPSTREAM_LLM_TIMEOUT_MS,
+    prompt: params.prompt,
+    history: params.history,
+    voicePersona: params.voicePersona,
+    responseMode: 'openai',
+    errorPrefix: 'OpenRouter',
+  });
 }
 
 export async function executeAssistantTurn(params: {
@@ -1093,12 +1145,7 @@ export async function executeAssistantTurn(params: {
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
   preferredMode: EngineMode;
-}): Promise<{
-  text: string;
-  engineUsed: string;
-  toolCalls: ToolExecutionLog[];
-  webUi?: WebUiPayload;
-}> {
+}): Promise<OrchestratorTurnResult> {
   const status = await getEngineStatus(params.preferredMode);
 
   if (params.preferredMode === 'claude-code-cli') {
@@ -1112,14 +1159,8 @@ export async function executeAssistantTurn(params: {
 
   if (params.preferredMode === 'ollama-local') return runOllamaTurn(params, 'local');
   if (params.preferredMode === 'ollama-cloud') return runOllamaTurn(params, 'cloud');
-
-  if (params.preferredMode === 'openrouter-claude') {
-    return runOpenRouterClaudeTurn(params);
-  }
-
-  if (params.preferredMode === 'anthropic-api') {
-    return runAnthropicApiTurn(params);
-  }
+  if (params.preferredMode === 'openrouter-claude') return runOpenRouterClaudeTurn(params);
+  if (params.preferredMode === 'anthropic-api') return runAnthropicApiTurn(params);
 
   if (params.preferredMode === 'auto') {
     if (status.claudeCliAvailable) {
@@ -1137,10 +1178,18 @@ export async function executeAssistantTurn(params: {
       }
     }
     if (status.ollamaLocalConfigured) {
-      try { return await runOllamaTurn(params, 'local'); } catch { /* Try Ollama Cloud next. */ }
+      try {
+        return await runOllamaTurn(params, 'local');
+      } catch {
+        // Fall through cleanly
+      }
     }
     if (status.ollamaCloudConfigured) {
-      try { return await runOllamaTurn(params, 'cloud'); } catch { /* Fall through to other hosted providers. */ }
+      try {
+        return await runOllamaTurn(params, 'cloud');
+      } catch {
+        // Fall through cleanly
+      }
     }
     if (status.anthropicApiConfigured) {
       try {

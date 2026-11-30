@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import {
+  getEngineStatus,
+  parsePresentWebUiArgs,
+  prepareWebUiPresentation,
+  recordWebInspection,
+  type WebInspectionIndex,
+} from '../server/agentOrchestrator.ts';
+import { AppAuthGate } from '../server/authGate.ts';
+import { validateExternalUrl } from '../server/mcpManager.ts';
+import { JarvisOAuthManager } from '../server/oauthManager.ts';
+
+test('validateExternalUrl blocks loopback, private, CGNAT, metadata, and IPv6-mapped SSRF targets', () => {
+  const blocked = [
+    'http://localhost:8080/mcp',
+    'http://foo.localhost/mcp',
+    'http://127.0.0.1:3000/mcp',
+    'http://10.0.0.5/mcp',
+    'http://172.16.0.10/mcp',
+    'http://192.168.1.50/mcp',
+    'http://100.64.0.1/mcp',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://[::1]:8000/mcp',
+    'http://[::ffff:127.0.0.1]/mcp',
+    'http://[::ffff:7f00:1]/mcp',
+    'http://homeassistant.local:8123/api',
+    'http://metadata.google.internal/computeMetadata/v1/',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+  ];
+
+  for (const url of blocked) {
+    assert.throws(() => validateExternalUrl(url), `Expected SSRF URL to be blocked: ${url}`);
+  }
+
+  const allowed = validateExternalUrl('https://mcp.example.com/v1/mcp');
+  assert.equal(allowed.hostname, 'mcp.example.com');
+  assert.equal(allowed.protocol, 'https:');
+});
+
+test('getEngineStatus requires explicit OLLAMA_BASE_URL without hardcoded LAN IP fallback', async () => {
+  const prevBase = process.env.OLLAMA_BASE_URL;
+  const prevModel = process.env.OLLAMA_LOCAL_MODEL;
+  try {
+    delete process.env.OLLAMA_BASE_URL;
+    const unconfigured = await getEngineStatus('auto');
+    assert.equal(unconfigured.ollamaLocalConfigured, false);
+    assert.equal(unconfigured.ollamaLocalBaseUrl, '');
+
+    process.env.OLLAMA_BASE_URL = 'http://192.168.50.10:11434/';
+    process.env.OLLAMA_LOCAL_MODEL = 'qwen3.5:0.8b';
+    const configured = await getEngineStatus('ollama-local');
+    assert.equal(configured.ollamaLocalConfigured, true);
+    assert.equal(configured.ollamaLocalBaseUrl, 'http://192.168.50.10:11434');
+    assert.match(configured.effectiveEngine, /Ollama Local/);
+  } finally {
+    if (prevBase === undefined) delete process.env.OLLAMA_BASE_URL;
+    else process.env.OLLAMA_BASE_URL = prevBase;
+    if (prevModel === undefined) delete process.env.OLLAMA_LOCAL_MODEL;
+    else process.env.OLLAMA_LOCAL_MODEL = prevModel;
+  }
+});
+
+test('present_webui preflight blocks unchecked webpages and permits verified or YouTube embeds', () => {
+  assert.equal(
+    parsePresentWebUiArgs({
+      kind: 'web_embed',
+      title: 'Bad',
+      subtitle: 'Bad',
+      payloadJson: JSON.stringify({ url: 'javascript:alert(1)', embedMode: 'webpage' }),
+    }),
+    undefined
+  );
+
+  const yt = parsePresentWebUiArgs({
+    kind: 'web_embed',
+    title: 'Demo Video',
+    subtitle: 'YouTube',
+    payloadJson: JSON.stringify({ url: 'https://youtu.be/dQw4w9WgXcQ' }),
+  });
+  assert.ok(yt && yt.kind === 'web_embed');
+  assert.equal(yt.embedMode, 'youtube');
+  assert.equal(yt.youtubeVideoId, 'dQw4w9WgXcQ');
+
+  const inspections: WebInspectionIndex = new Map();
+  const blocked = prepareWebUiPresentation(
+    {
+      kind: 'web_embed',
+      title: 'Docs',
+      subtitle: 'Example',
+      payloadJson: JSON.stringify({ url: 'https://example.org/docs', embedMode: 'webpage' }),
+    },
+    inspections
+  );
+  assert.equal(blocked.status, 'error');
+  assert.equal(blocked.webUi, undefined);
+
+  recordWebInspection(
+    inspections,
+    'web_inspect_url',
+    { url: 'https://example.org/docs' },
+    {
+      requestedUrl: 'https://example.org/docs',
+      url: 'https://example.org/docs',
+      status: 200,
+      pageTitle: 'Docs',
+      iframeFriendly: true,
+    },
+    'ok'
+  );
+
+  const allowed = prepareWebUiPresentation(
+    {
+      kind: 'web_embed',
+      title: 'Docs',
+      subtitle: 'Example',
+      payloadJson: JSON.stringify({ url: 'https://example.org/docs', embedMode: 'webpage' }),
+    },
+    inspections
+  );
+  assert.equal(allowed.status, 'ok');
+  assert.ok(allowed.webUi && allowed.webUi.kind === 'web_embed');
+  assert.equal(allowed.webUi.inspection?.httpStatus, 200);
+});
+
+test('AppAuthGate verifies passwords, HMAC-signed cookies, and same-origin mutation checks', () => {
+  const prevHash = process.env.JARVIS_APP_PASSWORD_HASH;
+  const prevSecret = process.env.JARVIS_SESSION_SECRET;
+  try {
+    const secret = 'correct-horse-battery-staple';
+    process.env.JARVIS_APP_PASSWORD_HASH = crypto
+      .createHash('sha256')
+      .update(secret, 'utf8')
+      .digest('hex');
+    process.env.JARVIS_SESSION_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    const gate = new AppAuthGate();
+    assert.equal(gate.enabled, true);
+    assert.equal(gate.verifyPassword(secret), true);
+    assert.equal(gate.verifyPassword('wrong-password'), false);
+
+    let setCookieHeader = '';
+    const mockRes = {
+      setHeader(name: string, val: string) {
+        if (name.toLowerCase() === 'set-cookie') setCookieHeader = val;
+      },
+    } as unknown as import('express').Response;
+
+    const sid = 'test-session-123';
+    gate.setSessionCookie(mockRes, sid);
+    assert.match(setCookieHeader, /^jarvis\.sid=/);
+
+    const cookiePair = setCookieHeader.split(';')[0];
+    const validHeaders: Record<string, string> = {
+      cookie: cookiePair,
+      origin: 'https://jarvis.example.com',
+      host: 'jarvis.example.com',
+    };
+    const mockReqValid = {
+      headers: validHeaders,
+      get(h: string) {
+        return validHeaders[h.toLowerCase()];
+      },
+    } as unknown as import('express').Request;
+
+    assert.equal(gate.getSessionId(mockReqValid), sid);
+    assert.equal(gate.isSameOriginMutation(mockReqValid), true);
+
+    const tamperedHeaders: Record<string, string> = {
+      cookie: `${cookiePair}tamper`,
+      origin: 'https://evil.example',
+      host: 'jarvis.example.com',
+    };
+    const tamperedReq = {
+      headers: tamperedHeaders,
+      get(h: string) {
+        return tamperedHeaders[h.toLowerCase()];
+      },
+    } as unknown as import('express').Request;
+
+    assert.equal(gate.getSessionId(tamperedReq), undefined);
+    assert.equal(gate.isSameOriginMutation(tamperedReq), false);
+  } finally {
+    if (prevHash === undefined) delete process.env.JARVIS_APP_PASSWORD_HASH;
+    else process.env.JARVIS_APP_PASSWORD_HASH = prevHash;
+    if (prevSecret === undefined) delete process.env.JARVIS_SESSION_SECRET;
+    else process.env.JARVIS_SESSION_SECRET = prevSecret;
+  }
+});
+
+test('JarvisOAuthManager initializes cleanly in temp data dir and protects mismatched encrypted registry', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-oauth-test-'));
+  const prevDir = process.env.JARVIS_DATA_DIR;
+  const prevKey = process.env.JARVIS_TOKEN_ENCRYPTION_KEY;
+  try {
+    process.env.JARVIS_DATA_DIR = tmpDir;
+    process.env.JARVIS_TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+
+    const mgr = new JarvisOAuthManager();
+    await mgr.initialize();
+    const sid = mgr.createSession();
+    assert.equal(mgr.hasSession(sid), true);
+    assert.deepEqual(mgr.getConnections(sid), []);
+    mgr.logout(sid);
+    assert.equal(mgr.hasSession(sid), false);
+
+    // Simulate an unreadable encrypted registry file with wrong key: initialize must throw instead of overwriting
+    await fs.writeFile(
+      path.join(tmpDir, 'mcp-registry.enc'),
+      JSON.stringify({
+        version: 1,
+        iv: crypto.randomBytes(12).toString('base64'),
+        tag: crypto.randomBytes(16).toString('base64'),
+        ciphertext: Buffer.from('not-decryptable').toString('base64'),
+      }),
+      'utf8'
+    );
+    process.env.JARVIS_TOKEN_ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+    const mgr2 = new JarvisOAuthManager();
+    await assert.rejects(() => mgr2.initialize(), /Unable to decrypt or load the persistent MCP registry/);
+  } finally {
+    if (prevDir === undefined) delete process.env.JARVIS_DATA_DIR;
+    else process.env.JARVIS_DATA_DIR = prevDir;
+    if (prevKey === undefined) delete process.env.JARVIS_TOKEN_ENCRYPTION_KEY;
+    else process.env.JARVIS_TOKEN_ENCRYPTION_KEY = prevKey;
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

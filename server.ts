@@ -1,10 +1,10 @@
 import 'dotenv/config';
-import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrator.ts';
+import { AppAuthGate } from './server/authGate.ts';
 import {
   TtsQuotaError,
   synthesizePersonaSpeech,
@@ -15,173 +15,28 @@ import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManage
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
-
+const authGate = new AppAuthGate();
 const oauthManager = new JarvisOAuthManager();
+
 const sessionManagers = new Map<string, { manager: McpHubManager; lastUsedAt: number }>();
+const sessionInitLocks = new Map<string, Promise<McpHubManager>>();
+const sessionSyncLocks = new Map<string, Promise<void>>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
-const authenticatedSessions = new Set<string>();
-const loginAttempts = new Map<string, { count: number; windowStartedAt: number; blockedUntil: number }>();
-const appPasswordHash = process.env.JARVIS_APP_PASSWORD_HASH?.trim().toLowerCase() || '';
-if (appPasswordHash && !/^[a-f0-9]{64}$/.test(appPasswordHash)) {
-  throw new Error('JARVIS_APP_PASSWORD_HASH must be a 64-character hexadecimal SHA-256 hash.');
-}
-if (process.env.NODE_ENV === 'production' && !appPasswordHash) {
-  throw new Error('JARVIS_APP_PASSWORD_HASH is required in production. See README.md for setup instructions.');
-}
-const appPasswordEnabled = Boolean(appPasswordHash);
-
-function verifyAppPassword(password: unknown): boolean {
-  if (!appPasswordEnabled || typeof password !== 'string' || password.length === 0 || password.length > 1024) {
-    return false;
-  }
-  const candidate = crypto.createHash('sha256').update(password, 'utf8').digest();
-  const expected = Buffer.from(appPasswordHash, 'hex');
-  return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
-}
 
 function isAuthenticated(req: Request): boolean {
-  if (!appPasswordEnabled) return true;
-  const sessionId = getSessionId(req);
-  return Boolean(sessionId && authenticatedSessions.has(sessionId) && oauthManager.hasSession(sessionId));
-}
-
-function checkLoginRateLimit(req: Request): { allowed: boolean; retryAfterSeconds: number } {
-  const key = req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const current = loginAttempts.get(key);
-  if (!current || now - current.windowStartedAt >= 15 * 60 * 1000) {
-    loginAttempts.set(key, { count: 0, windowStartedAt: now, blockedUntil: 0 });
-  }
-  const attempt = loginAttempts.get(key)!;
-  if (attempt.blockedUntil > now) {
-    return { allowed: false, retryAfterSeconds: Math.ceil((attempt.blockedUntil - now) / 1000) };
-  }
-  return { allowed: true, retryAfterSeconds: 0 };
-}
-
-function recordFailedLogin(req: Request): void {
-  const key = req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
-  const attempt = loginAttempts.get(key) || { count: 0, windowStartedAt: now, blockedUntil: 0 };
-  attempt.count += 1;
-  if (attempt.count >= 5) {
-    attempt.blockedUntil = now + 15 * 60 * 1000;
-    attempt.count = 0;
-    attempt.windowStartedAt = now;
-  }
-  loginAttempts.set(key, attempt);
-}
-
-function clearLoginAttempts(req: Request): void {
-  loginAttempts.delete(req.socket.remoteAddress || 'unknown');
-}
-
-function loginPage(): string {
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Jarvis Command — Sign in</title>
-<style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090e18;color:#e5e7eb;font:15px system-ui,sans-serif}
-main{width:min(92vw,390px);padding:32px;border:1px solid #293548;border-radius:16px;background:#111a29;box-shadow:0 24px 70px #0006}
-h1{margin:0 0 8px;font-size:24px}p{color:#9ca3af;line-height:1.5}label{display:block;margin:24px 0 8px;font-size:13px}
-input{width:100%;padding:12px;border:1px solid #46556c;border-radius:8px;background:#0b1220;color:#fff;font:inherit}
-button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:8px;background:#38bdf8;color:#082032;font-weight:700;cursor:pointer}
-#error{min-height:20px;color:#f87171;font-size:13px}
-</style>
-</head>
-<body><main><h1>Jarvis Command</h1><p>Enter the application password to continue.</p>
-<form id="login"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-<button type="submit">Sign in</button><p id="error" role="alert"></p></form></main>
-<script>
-document.getElementById('login').addEventListener('submit',async(e)=>{e.preventDefault();const button=e.target.querySelector('button');const error=document.getElementById('error');button.disabled=true;error.textContent='';
-try{const response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('password').value})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Sign-in failed.');window.location.replace('/');}
-catch(err){error.textContent=err.message||'Sign-in failed.';button.disabled=false;document.getElementById('password').select();}});
-</script></body></html>`;
-}
-
-const sessionSecret = (() => {
-  const configured = process.env.JARVIS_SESSION_SECRET?.trim();
-  if (process.env.NODE_ENV === 'production' && (!configured || configured.length < 32)) {
-    throw new Error('JARVIS_SESSION_SECRET must contain at least 32 characters in production.');
-  }
-  if (configured) return configured;
-  const generated = crypto.randomBytes(32).toString('base64url');
-  console.warn('JARVIS_SESSION_SECRET is not configured; browser sessions will reset on restart.');
-  return generated;
-})();
-const configuredCookieSecure = process.env.JARVIS_COOKIE_SECURE?.trim().toLowerCase();
-if (
-  configuredCookieSecure !== undefined &&
-  configuredCookieSecure !== 'true' &&
-  configuredCookieSecure !== 'false'
-) {
-  throw new Error('JARVIS_COOKIE_SECURE must be true or false.');
-}
-const publicUrl = process.env.JARVIS_PUBLIC_URL?.trim() ||
-  (process.env.NODE_ENV === 'production' ? '' : 'http://localhost:' + (process.env.PORT || '3000'));
-const publicUrlIsHttps = publicUrl.toLowerCase().startsWith('https://');
-if (publicUrlIsHttps && configuredCookieSecure === 'false') {
-  throw new Error('JARVIS_COOKIE_SECURE cannot be false when JARVIS_PUBLIC_URL uses HTTPS.');
-}
-if (publicUrl && !publicUrlIsHttps && configuredCookieSecure === 'true') {
-  throw new Error('JARVIS_COOKIE_SECURE cannot be true when JARVIS_PUBLIC_URL uses HTTP; browsers will not send Secure cookies over HTTP.');
-}
-const secureCookies = configuredCookieSecure === 'true' || (!configuredCookieSecure && publicUrlIsHttps);
-
-function signSessionId(sessionId: string): string {
-  return crypto.createHmac('sha256', sessionSecret).update(sessionId).digest('base64url');
-}
-
-function setSessionCookie(res: Response, sessionId: string): void {
-  const parts = [
-    'jarvis.sid=' + encodeURIComponent(sessionId + '.' + signSessionId(sessionId)),
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    'Max-Age=43200',
-  ];
-  if (secureCookies) parts.push('Secure');
-  res.setHeader('Set-Cookie', parts.join('; '));
-}
-
-function clearSessionCookie(res: Response): void {
-  const parts = ['jarvis.sid=', 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
-  if (secureCookies) parts.push('Secure');
-  res.setHeader('Set-Cookie', parts.join('; '));
-}
-
-function getSessionId(req: Request): string | undefined {
-  const cookieHeader = req.headers.cookie || '';
-  const cookie = cookieHeader.split(';').map((part) => part.trim())
-    .find((part) => part.startsWith('jarvis.sid='));
-  if (!cookie) return undefined;
-  let value = '';
-  try {
-    value = decodeURIComponent(cookie.slice('jarvis.sid='.length));
-  } catch {
-    return undefined;
-  }
-  const separator = value.lastIndexOf('.');
-  if (separator <= 0) return undefined;
-  const sessionId = value.slice(0, separator);
-  const suppliedSignature = value.slice(separator + 1);
-  const expectedSignature = signSessionId(sessionId);
-  const supplied = Buffer.from(suppliedSignature);
-  const expected = Buffer.from(expectedSignature);
-  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
-    return undefined;
-  }
-  return sessionId;
+  if (!authGate.enabled) return true;
+  const sessionId = authGate.getSessionId(req);
+  return Boolean(
+    sessionId && authGate.isSessionAuthenticated(sessionId) && oauthManager.hasSession(sessionId)
+  );
 }
 
 function ensureSessionId(req: Request, res: Response): string {
-  const existing = getSessionId(req);
+  const existing = authGate.getSessionId(req);
   if (existing && oauthManager.hasSession(existing)) return existing;
   const sessionId = oauthManager.createSession();
-  setSessionCookie(res, sessionId);
+  authGate.setSessionCookie(res, sessionId);
   return sessionId;
 }
 
@@ -191,16 +46,29 @@ async function getSessionMcpManager(sessionId: string): Promise<McpHubManager> {
     existing.lastUsedAt = Date.now();
     return existing.manager;
   }
-  const manager = createMcpManager();
-  await manager.init();
-  sessionManagers.set(sessionId, { manager, lastUsedAt: Date.now() });
-  return manager;
+
+  const inflight = sessionInitLocks.get(sessionId);
+  if (inflight) return inflight;
+
+  const initPromise = (async () => {
+    const manager = createMcpManager();
+    await manager.init();
+    sessionManagers.set(sessionId, { manager, lastUsedAt: Date.now() });
+    return manager;
+  })().finally(() => {
+    sessionInitLocks.delete(sessionId);
+  });
+
+  sessionInitLocks.set(sessionId, initPromise);
+  return initPromise;
 }
 
 async function removeSessionManager(sessionId: string): Promise<void> {
   const entry = sessionManagers.get(sessionId);
   if (entry) await entry.manager.close();
   sessionManagers.delete(sessionId);
+  sessionInitLocks.delete(sessionId);
+  sessionSyncLocks.delete(sessionId);
   connectedTokens.delete(sessionId);
   connectionErrors.delete(sessionId);
 }
@@ -212,12 +80,13 @@ async function cleanupExpiredSessions(): Promise<void> {
     if (entry.lastUsedAt < cutoff) expired.add(sessionId);
   }
   for (const sessionId of expired) {
+    authGate.revokeSession(sessionId);
     await removeSessionManager(sessionId);
     oauthManager.logout(sessionId);
   }
 }
 
-async function ensureRemoteMcpConnections(
+async function runEnsureRemoteMcpConnections(
   sessionId: string,
   manager: McpHubManager,
   retryConnectionId?: string
@@ -234,18 +103,21 @@ async function ensureRemoteMcpConnections(
     try {
       accessToken = await oauthManager.getAccessToken(sessionId, connection.id);
     } catch (error) {
-      const existing = manager.listServers().find((server) =>
-        server.name === connection.name && server.url === connection.url
+      const existing = manager.listServers().find(
+        (server) => server.name === connection.name && server.url === connection.url
       );
       if (existing) await manager.removeServer(existing.id);
       tokens.delete(connection.id);
-      errors.set(connection.id, error instanceof Error ? error.message : 'OAuth authorization is required.');
+      errors.set(
+        connection.id,
+        error instanceof Error ? error.message : 'OAuth authorization is required.'
+      );
       continue;
     }
 
     if (tokens.get(connection.id) === accessToken && retryConnectionId !== connection.id) continue;
-    const existing = manager.listServers().find((server) =>
-      server.name === connection.name && server.url === connection.url
+    const existing = manager.listServers().find(
+      (server) => server.name === connection.name && server.url === connection.url
     );
     if (existing) await manager.removeServer(existing.id);
 
@@ -260,7 +132,10 @@ async function ensureRemoteMcpConnections(
       errors.delete(connection.id);
     } catch (error) {
       tokens.delete(connection.id);
-      errors.set(connection.id, error instanceof Error ? error.message : 'MCP connection failed.');
+      errors.set(
+        connection.id,
+        error instanceof Error ? error.message : 'MCP connection failed.'
+      );
     }
   }
 
@@ -268,68 +143,140 @@ async function ensureRemoteMcpConnections(
   connectionErrors.set(sessionId, errors);
 }
 
+async function ensureRemoteMcpConnections(
+  sessionId: string,
+  manager: McpHubManager,
+  retryConnectionId?: string
+): Promise<void> {
+  const inflight = sessionSyncLocks.get(sessionId);
+  if (inflight) {
+    await inflight;
+    if (!retryConnectionId) return;
+  }
+
+  const syncPromise = runEnsureRemoteMcpConnections(sessionId, manager, retryConnectionId).finally(
+    () => {
+      if (sessionSyncLocks.get(sessionId) === syncPromise) {
+        sessionSyncLocks.delete(sessionId);
+      }
+    }
+  );
+
+  sessionSyncLocks.set(sessionId, syncPromise);
+  await syncPromise;
+}
+
+function renderOAuthCallbackPage(payload: { ok: boolean; error?: string }): string {
+  const serialized = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const fallbackUrl = payload.ok
+    ? '/?tab=mcp&oauth_connected=1'
+    : `/?tab=mcp&oauth_error=${encodeURIComponent(payload.error || 'OAuth callback failed')}`;
+  const serializedFallback = JSON.stringify(fallbackUrl).replace(/</g, '\\u003c');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis Command — OAuth Authorization</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090e18;color:#e5e7eb;font:15px system-ui,sans-serif}
+main{width:min(92vw,420px);padding:28px;border:1px solid #293548;border-radius:14px;background:#111a29;text-align:center}
+h1{margin:0 0 8px;font-size:18px}p{color:#9ca3af;line-height:1.5;margin:0 0 14px;font-size:13px}
+a{color:#38bdf8;text-decoration:none;font-size:13px;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Completing authorization…</h1>
+  <p id="status">Returning to Jarvis Command.</p>
+  <a id="return-link" href="#">Return to Jarvis Command</a>
+</main>
+<script>
+const result = ${serialized};
+const fallbackUrl = ${serializedFallback};
+document.getElementById('return-link').href = fallbackUrl;
+document.getElementById('title').textContent = result.ok ? 'Authorization Complete' : 'Authorization Failed';
+document.getElementById('status').textContent = result.ok
+  ? 'This window will close automatically.'
+  : (result.error || 'OAuth authorization could not be completed.');
+if (window.opener && !window.opener.closed) {
+  try {
+    window.opener.postMessage({ type: 'JARVIS_OAUTH_COMPLETE', ok: result.ok, error: result.error }, window.location.origin);
+    if (result.ok) {
+      setTimeout(() => window.close(), 350);
+    }
+  } catch {
+    window.location.replace(fallbackUrl);
+  }
+} else {
+  window.location.replace(fallbackUrl);
+}
+</script>
+</body>
+</html>`;
+}
+
 async function startServer() {
   await mcpManager.init();
   await oauthManager.initialize();
 
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '15mb' }));
+
   app.get('/login', (req, res) => {
     if (isAuthenticated(req)) return res.redirect('/');
     ensureSessionId(req, res);
     res.setHeader('Cache-Control', 'no-store');
-    res.type('html').send(loginPage());
+    res.type('html').send(authGate.renderLoginPage());
   });
 
   app.get('/api/auth/status', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ enabled: appPasswordEnabled, authenticated: isAuthenticated(req) });
+    res.json({ enabled: authGate.enabled, authenticated: isAuthenticated(req) });
   });
 
   app.post('/api/auth/login', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const origin = req.get('origin');
-    if (origin) {
-      try {
-        if (new URL(origin).host !== req.get('host')) return res.status(403).json({ error: 'Cross-origin login is not allowed.' });
-      } catch {
-        return res.status(403).json({ error: 'Invalid request origin.' });
-      }
+    if (!authGate.isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-origin sign-in is not allowed.' });
     }
-    const limit = checkLoginRateLimit(req);
+    const limit = authGate.checkLoginRateLimit(req);
     if (!limit.allowed) {
       res.setHeader('Retry-After', String(limit.retryAfterSeconds));
       return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' });
     }
-    if (!verifyAppPassword(req.body?.password)) {
-      recordFailedLogin(req);
+    if (!authGate.verifyPassword(req.body?.password)) {
+      authGate.recordFailedLogin(req);
       return res.status(401).json({ error: 'Incorrect password.' });
     }
-    clearLoginAttempts(req);
-    const previousSessionId = getSessionId(req);
+    authGate.clearLoginAttempts(req);
+    const previousSessionId = authGate.getSessionId(req);
     if (previousSessionId) {
-      authenticatedSessions.delete(previousSessionId);
+      authGate.revokeSession(previousSessionId);
       oauthManager.logout(previousSessionId);
       await removeSessionManager(previousSessionId);
     }
     const sessionId = oauthManager.createSession();
-    authenticatedSessions.add(sessionId);
-    setSessionCookie(res, sessionId);
+    authGate.markAuthenticated(sessionId);
+    authGate.setSessionCookie(res, sessionId);
     res.json({ authenticated: true });
   });
 
   app.post('/api/auth/logout', async (req, res) => {
-    const sessionId = getSessionId(req);
+    if (!authGate.isSameOriginMutation(req)) {
+      return res.status(403).json({ error: 'Cross-origin request rejected.' });
+    }
+    const sessionId = authGate.getSessionId(req);
     if (sessionId) {
-      authenticatedSessions.delete(sessionId);
+      authGate.revokeSession(sessionId);
       oauthManager.logout(sessionId);
       await removeSessionManager(sessionId);
     }
-    clearSessionCookie(res);
+    authGate.clearSessionCookie(res);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ authenticated: false });
   });
-
 
   app.get('/oauth/client-metadata.json', (_req, res) => {
     const clientMetadata = oauthManager.getClientMetadata();
@@ -338,52 +285,109 @@ async function startServer() {
     res.type('application/json').json(clientMetadata);
   });
 
-  app.get('/auth/callback', async (req, res) => {
-    const sessionId = getSessionId(req);
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const sessionId = authGate.getSessionId(req);
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const state = typeof req.query.state === 'string' ? req.query.state : '';
     const responseIssuer = typeof req.query.iss === 'string' ? req.query.iss : undefined;
-    const providerError = typeof req.query.error_description === 'string'
-      ? req.query.error_description
-      : typeof req.query.error === 'string' ? req.query.error : '';
-    if (appPasswordEnabled && (!sessionId || !authenticatedSessions.has(sessionId))) {
-      return res.status(401).send('Sign in to Jarvis before completing an MCP authorization. Return to Jarvis and sign in.');
+    const providerError =
+      typeof req.query.error_description === 'string'
+        ? req.query.error_description
+        : typeof req.query.error === 'string'
+          ? req.query.error
+          : '';
+    if (authGate.enabled && (!sessionId || !authGate.isSessionAuthenticated(sessionId))) {
+      return res
+        .status(401)
+        .type('html')
+        .send(
+          renderOAuthCallbackPage({
+            ok: false,
+            error: 'Sign in to Jarvis before completing an MCP authorization.',
+          })
+        );
     }
     if (!sessionId || !oauthManager.hasSession(sessionId)) {
-      return res.status(400).send('The Jarvis browser session is missing or expired. Return to Jarvis and start the connection again.');
+      return res
+        .status(400)
+        .type('html')
+        .send(
+          renderOAuthCallbackPage({
+            ok: false,
+            error: 'The Jarvis browser session is missing or expired. Return to Jarvis and start again.',
+          })
+        );
     }
     try {
       if (!state) {
-        return res.type('text').status(400).send('OAuth callback did not include a valid state value. Return to Jarvis and try again.');
+        return res
+          .status(400)
+          .type('html')
+          .send(
+            renderOAuthCallbackPage({
+              ok: false,
+              error: 'OAuth callback did not include a valid state value.',
+            })
+          );
       }
       if (providerError || !code) {
         oauthManager.validateAuthorizationResponse(sessionId, state, responseIssuer);
-        if (providerError) {
-          return res.type('text').status(400).send('OAuth authorization failed: ' + providerError + '. Return to Jarvis and try again.');
-        }
-        return res.type('text').status(400).send('OAuth callback did not include the authorization code and state. Return to Jarvis and try again.');
+        const msg = providerError
+          ? `OAuth authorization failed: ${providerError}`
+          : 'OAuth callback did not include an authorization code.';
+        return res.status(400).type('html').send(renderOAuthCallbackPage({ ok: false, error: msg }));
       }
-      const connection = await oauthManager.completeAuthorization(sessionId, code, state, responseIssuer);
+      const connection = await oauthManager.completeAuthorization(
+        sessionId,
+        code,
+        state,
+        responseIssuer
+      );
       for (const activeSessionId of sessionManagers.keys()) {
         connectedTokens.get(activeSessionId)?.delete(connection.id);
         connectionErrors.get(activeSessionId)?.delete(connection.id);
       }
-      return res.redirect('/?tab=mcp&oauth_connected=1');
+      return res.type('html').send(renderOAuthCallbackPage({ ok: true }));
     } catch (err) {
-      return res.redirect('/?oauth_error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth callback failed'));
+      return res
+        .status(400)
+        .type('html')
+        .send(
+          renderOAuthCallbackPage({
+            ok: false,
+            error: err instanceof Error ? err.message : 'OAuth callback failed',
+          })
+        );
     }
   });
 
-
+  // Global app password gate + CSRF Origin protection for state-changing /api routes
   app.use((req, res, next) => {
-    if (!appPasswordEnabled || req.path === '/login' || req.path === '/api/auth/status' ||
-        req.path === '/api/auth/login' || req.path === '/api/auth/logout' ||
-        req.path === '/oauth/client-metadata.json') {
+    if (
+      req.path === '/login' ||
+      req.path === '/api/auth/status' ||
+      req.path === '/api/auth/login' ||
+      req.path === '/api/auth/logout' ||
+      req.path === '/oauth/client-metadata.json' ||
+      req.path === '/auth/callback' ||
+      req.path === '/auth/callback/'
+    ) {
       return next();
     }
-    if (isAuthenticated(req)) return next();
-    if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Authentication required.' });
-    return res.redirect('/login');
+    if (authGate.enabled && !isAuthenticated(req)) {
+      if (req.path.startsWith('/api/')) {
+        return res.status(401).json({ error: 'Authentication required.' });
+      }
+      return res.redirect('/login');
+    }
+    if (
+      req.path.startsWith('/api/') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
+      !authGate.isSameOriginMutation(req)
+    ) {
+      return res.status(403).json({ error: 'Cross-origin API mutation is not allowed.' });
+    }
+    return next();
   });
 
   app.get('/', (req, res, next) => {
@@ -391,28 +395,27 @@ async function startServer() {
     next();
   });
 
-  app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
-    const sessionId = ensureSessionId(req, res);
-    try {
-      await cleanupExpiredSessions();
-      const manager = await getSessionMcpManager(sessionId);
-      await ensureRemoteMcpConnections(sessionId, manager);
-      runWithMcpManager(manager, () => next());
-    } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to initialize your MCP session.' });
+  // Attach per-session McpHubManager only to endpoints that read or mutate MCP state
+  app.use(
+    ['/api/status', '/api/assistant', '/api/mcp'],
+    async (req: Request, res: Response, next: NextFunction) => {
+      const sessionId = ensureSessionId(req, res);
+      try {
+        await cleanupExpiredSessions();
+        const manager = await getSessionMcpManager(sessionId);
+        await ensureRemoteMcpConnections(sessionId, manager);
+        runWithMcpManager(manager, () => next());
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Unable to initialize your MCP session.',
+        });
+      }
     }
-  });
+  );
 
   app.post('/api/mcp/oauth/start', async (req, res) => {
     try {
-      const {
-        name,
-        url,
-        transport,
-        issuer,
-        scope,
-        clientId,
-      } = req.body as {
+      const { name, url, transport, issuer, scope, clientId } = req.body as {
         name?: string;
         url?: string;
         transport?: OAuthMcpTransport;
@@ -434,7 +437,9 @@ async function startServer() {
       });
       res.json({ authorizationUrl: result.authorizationUrl, connection: result.connection });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to start OAuth authorization.' });
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to start OAuth authorization.',
+      });
     }
   });
 
@@ -453,12 +458,14 @@ async function startServer() {
       const sessionId = ensureSessionId(req, res);
       const listedServers = mcpManager.listServers();
       const oauthConnections = oauthManager.getConnections(sessionId);
-      const registeredServers = new Set(listedServers.map((server) => server.name + '|' + (server.url || '')));
+      const registeredServers = new Set(
+        listedServers.map((server) => server.name + '|' + (server.url || ''))
+      );
       const errors = connectionErrors.get(sessionId) || new Map<string, string>();
       const oauthManagedServers = listedServers.map((server) => ({
         ...server,
-        oauthManaged: oauthConnections.some((connection) =>
-          connection.name === server.name && connection.url === server.url
+        oauthManaged: oauthConnections.some(
+          (connection) => connection.name === server.name && connection.url === server.url
         ),
       }));
       const pendingOAuthServers = oauthConnections
@@ -467,12 +474,14 @@ async function startServer() {
           id: 'oauth-' + connection.id,
           name: connection.name,
           transport: connection.transport,
-          status: errors.has(connection.id) ? 'error' as const : 'disconnected' as const,
+          status: errors.has(connection.id) ? ('error' as const) : ('disconnected' as const),
           url: connection.url,
           description: 'OAuth-authorized remote MCP server',
           tools: [],
           oauthManaged: true,
-          error: errors.get(connection.id) || 'OAuth authorization completed; MCP server connection is pending.',
+          error:
+            errors.get(connection.id) ||
+            'OAuth authorization completed; MCP server connection is pending.',
         }));
       res.json({
         engine,
@@ -500,8 +509,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Prompt text is required.' });
       }
 
-      const basePersona =
-        VOICE_PERSONAS.find((v) => v.id === voiceId) || VOICE_PERSONAS[0];
+      const basePersona = VOICE_PERSONAS.find((v) => v.id === voiceId) || VOICE_PERSONAS[0];
       const activePersona: VoicePersona = {
         ...basePersona,
         ...(customPersona?.stylePrompt ? { stylePrompt: customPersona.stylePrompt } : {}),
@@ -677,7 +685,9 @@ async function startServer() {
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
       });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to add MCP server' });
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to add MCP server',
+      });
     }
   });
 
@@ -687,26 +697,30 @@ async function startServer() {
       const manager = await getSessionMcpManager(sessionId);
       const requestedId = String(req.params.id || '');
       const existing = manager.listServers().find((server) => server.id === requestedId);
-      const connection = oauthManager.getConnections(sessionId).find((item) =>
-        requestedId === 'oauth-' + item.id ||
-        (existing && item.name === existing.name && item.url === existing.url)
+      const connection = oauthManager.getConnections(sessionId).find(
+        (item) =>
+          requestedId === 'oauth-' + item.id ||
+          (existing && item.name === existing.name && item.url === existing.url)
       );
       if (!connection) {
         return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
       }
 
       await ensureRemoteMcpConnections(sessionId, manager, connection.id);
-      const server = manager.listServers().find((item) =>
-        item.name === connection.name && item.url === connection.url
+      const server = manager.listServers().find(
+        (item) => item.name === connection.name && item.url === connection.url
       );
       if (!server) {
-        const message = connectionErrors.get(sessionId)?.get(connection.id) ||
+        const message =
+          connectionErrors.get(sessionId)?.get(connection.id) ||
           'The MCP server could not be reconnected. Check the endpoint and try again.';
         return res.status(502).json({ error: message });
       }
       return res.json({ server: { ...server, oauthManaged: true } });
     } catch (err) {
-      return res.status(500).json({ error: err instanceof Error ? err.message : 'MCP retry failed.' });
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'MCP retry failed.',
+      });
     }
   });
 
@@ -716,9 +730,10 @@ async function startServer() {
       const requestedId = String(req.params.id || '');
       const manager = await getSessionMcpManager(sessionId);
       const existing = manager.listServers().find((server) => server.id === requestedId);
-      const connection = oauthManager.getConnections(sessionId).find((item) =>
-        requestedId === 'oauth-' + item.id ||
-        (existing && item.name === existing.name && item.url === existing.url)
+      const connection = oauthManager.getConnections(sessionId).find(
+        (item) =>
+          requestedId === 'oauth-' + item.id ||
+          (existing && item.name === existing.name && item.url === existing.url)
       );
       if (!connection) {
         return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
@@ -727,7 +742,9 @@ async function startServer() {
       const result = await oauthManager.createReauthorizationUrl(sessionId, connection.id);
       return res.json({ authorizationUrl: result.authorizationUrl });
     } catch (err) {
-      return res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to reauthorize MCP server.' });
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to reauthorize MCP server.',
+      });
     }
   });
 
@@ -736,17 +753,16 @@ async function startServer() {
       const requestedId = String(req.params.id || '');
       const existing = mcpManager.listServers().find((server) => server.id === requestedId);
       const sessionId = ensureSessionId(req, res);
-      const oauthConnection = oauthManager.getConnections(sessionId).find((connection) =>
-        requestedId === 'oauth-' + connection.id ||
-        (existing && connection.name === existing.name && connection.url === existing.url)
+      const oauthConnection = oauthManager.getConnections(sessionId).find(
+        (connection) =>
+          requestedId === 'oauth-' + connection.id ||
+          (existing && connection.name === existing.name && connection.url === existing.url)
       );
       if (oauthConnection) {
         await oauthManager.removeConnection(sessionId, oauthConnection.id);
-        // The registry is shared, so remove this OAuth-backed server from every
-        // currently active browser-session manager, not only the requesting one.
         for (const [activeSessionId, entry] of sessionManagers.entries()) {
-          const stale = entry.manager.listServers().find((server) =>
-            server.name === oauthConnection.name && server.url === oauthConnection.url
+          const stale = entry.manager.listServers().find(
+            (server) => server.name === oauthConnection.name && server.url === oauthConnection.url
           );
           if (stale) await entry.manager.removeServer(stale.id);
           connectedTokens.get(activeSessionId)?.delete(oauthConnection.id);
@@ -759,7 +775,9 @@ async function startServer() {
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
       });
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to remove server' });
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to remove server',
+      });
     }
   });
 
@@ -781,7 +799,9 @@ async function startServer() {
         recentLogs: mcpManager.getRecentToolLogs(),
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'MCP tool call failed' });
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'MCP tool call failed',
+      });
     }
   });
 

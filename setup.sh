@@ -51,7 +51,13 @@ echo "=== Optional Runtime Checks ==="
 if command -v claude >/dev/null 2>&1; then
   echo "[OK] Claude Code CLI detected: $(claude --version 2>/dev/null || echo 'installed')"
 else
-  echo "[INFO] Local 'claude' CLI not found on PATH (use OpenRouter, LAN Bridge, Docker Exec, or Gemini 4)."
+  echo "[INFO] Local 'claude' CLI not found on PATH (use OpenRouter, Ollama Local/Cloud, Anthropic API, or Gemini 4)."
+fi
+
+if command -v ollama >/dev/null 2>&1; then
+  echo "[OK] Ollama detected: $(ollama --version 2>/dev/null || echo 'installed')"
+else
+  echo "[INFO] Local 'ollama' CLI not found on PATH (remote LAN Ollama or Ollama Cloud can still be configured in .env)."
 fi
 
 if command -v docker >/dev/null 2>&1; then
@@ -64,12 +70,16 @@ if [ -f ".env" ]; then
   if grep -qE '^GEMINI_API_KEY="?(MY_GEMINI_API_KEY|"")?' .env; then
     echo "[ACTION NEEDED] Set GEMINI_API_KEY in .env for Gemini TTS, STT, and Gemini 4 orchestration."
   fi
+  if grep -qE '^JARVIS_TOKEN_ENCRYPTION_KEY=""' .env; then
+    echo "[NOTE] Generate JARVIS_TOKEN_ENCRYPTION_KEY (openssl rand -base64 32) before persisting OAuth MCP tokens."
+  fi
 fi
 
 echo ""
 echo "=== Setup Complete ==="
 echo "Next steps:"
-echo "  1. Review .env and add GEMINI_API_KEY (plus optional OPENROUTER_API_KEY / HOME_ASSISTANT_URL)."
-echo "  2. Start development server: npm run dev"
-echo "  3. Or run in Docker:         docker compose up -d --build"
-echo "  4. Open http://localhost:3000"
+echo "  1. Review .env and add GEMINI_API_KEY (plus optional OPENROUTER_API_KEY, OLLAMA_BASE_URL, or HOME_ASSISTANT_URL)."
+echo "  2. For production, set JARVIS_APP_PASSWORD_HASH, JARVIS_SESSION_SECRET, JARVIS_PUBLIC_URL, and JARVIS_TOKEN_ENCRYPTION_KEY."
+echo "  3. Start development server: npm run dev"
+echo "  4. Or run in Docker:         docker compose up -d --build"
+echo "  5. Open http://localhost:3000 (or http://<host>:8087 in Docker)"

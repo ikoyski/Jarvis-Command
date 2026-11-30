@@ -171,7 +171,8 @@ export class JarvisOAuthManager {
   private readonly redirectUri: string;
   private readonly dataFile: string;
   private readonly registryFile: string;
-  private readonly encryptionKey: Buffer;
+  private readonly encryptionKey: Buffer | null;
+  private readonly persistRegistryEnabled: boolean;
   private readonly sessions = new Map<string, JarvisSession>();
   private readonly connections = new Map<string, OAuthMcpConnection>();
   private readonly tokens = new Map<string, OAuthTokenSet>();
@@ -184,7 +185,7 @@ export class JarvisOAuthManager {
     const publicUrlRaw = process.env.JARVIS_PUBLIC_URL?.trim() ||
       (process.env.NODE_ENV === 'production'
         ? ''
-        : 'http://localhost:' + (process.env.PORT || '3000'));
+        : process.env.APP_URL?.trim() || 'http://localhost:' + (process.env.PORT || '3000'));
     if (!publicUrlRaw) {
       throw new Error('JARVIS_PUBLIC_URL must be set to the URL users enter in their browser.');
     }
@@ -198,16 +199,26 @@ export class JarvisOAuthManager {
     this.dataFile = path.join(dataDir, 'oauth-clients.json');
     this.registryFile = path.join(dataDir, 'mcp-registry.enc');
     const configuredKey = process.env.JARVIS_TOKEN_ENCRYPTION_KEY?.trim() || '';
-    let encryptionKey: Buffer;
-    try {
-      encryptionKey = Buffer.from(configuredKey, 'base64');
-    } catch {
-      throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
+    if (!configuredKey) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key. Generate one with: openssl rand -base64 32');
+      }
+      console.warn('JARVIS_TOKEN_ENCRYPTION_KEY is not configured; OAuth MCP tokens will remain memory-only in dev mode.');
+      this.encryptionKey = null;
+      this.persistRegistryEnabled = false;
+    } else {
+      let encryptionKey: Buffer;
+      try {
+        encryptionKey = Buffer.from(configuredKey, 'base64');
+      } catch {
+        throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
+      }
+      if (encryptionKey.length !== 32 || encryptionKey.toString('base64').replace(/=+$/, '') !== configuredKey.replace(/=+$/, '')) {
+        throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key. Generate one with: openssl rand -base64 32');
+      }
+      this.encryptionKey = encryptionKey;
+      this.persistRegistryEnabled = true;
     }
-    if (!configuredKey || encryptionKey.length !== 32 || encryptionKey.toString('base64').replace(/=+$/, '') !== configuredKey.replace(/=+$/, '')) {
-      throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key. Generate one with: openssl rand -base64 32');
-    }
-    this.encryptionKey = encryptionKey;
   }
 
   getClientMetadata(): Record<string, unknown> | undefined {
@@ -245,7 +256,11 @@ export class JarvisOAuthManager {
       }
     }
     try {
-      const envelope = JSON.parse(await fs.readFile(this.registryFile, 'utf8')) as {
+      const rawRegistry = await fs.readFile(this.registryFile, 'utf8');
+      if (!this.encryptionKey) {
+        throw new Error('Found an existing persistent MCP registry, but JARVIS_TOKEN_ENCRYPTION_KEY is not configured. No stored credentials were overwritten.');
+      }
+      const envelope = JSON.parse(rawRegistry) as {
         version?: number; iv?: string; tag?: string; ciphertext?: string;
       };
       if (envelope.version !== 1 || !envelope.iv || !envelope.tag || !envelope.ciphertext) {
@@ -500,9 +515,6 @@ export class JarvisOAuthManager {
 
   logout(sessionId: string): void {
     this.sessions.delete(sessionId);
-    for (const key of this.refreshOperations.keys()) {
-      if (key.startsWith(sessionId + ':')) this.refreshOperations.delete(key);
-    }
   }
 
   cleanupExpiredSessions(): string[] {
@@ -816,6 +828,9 @@ export class JarvisOAuthManager {
   }
 
   private async persistRegistry(): Promise<void> {
+    if (!this.persistRegistryEnabled || !this.encryptionKey) {
+      return;
+    }
     const snapshot = JSON.stringify({
       connections: [...this.connections.values()],
       tokens: Object.fromEntries(this.tokens.entries()),

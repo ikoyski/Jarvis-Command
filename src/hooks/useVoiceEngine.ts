@@ -1,0 +1,932 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import type { AssistantActivityState } from '../components/AcousticCore.tsx';
+import { VOICE_PERSONAS } from '../config/voices.ts';
+import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
+
+interface UseVoiceEngineOptions {
+  selectedVoiceId: string;
+  useCustomVoice: boolean;
+  customPrebuiltVoice: PrebuiltVoiceName;
+  customStylePrompt: string;
+  activityState: AssistantActivityState;
+  setActivityState: Dispatch<SetStateAction<AssistantActivityState>>;
+  onTranscriptReady: (transcript: string) => Promise<void>;
+  onError: (message: string) => void;
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to encode recorded audio.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
+  const byteString = atob(base64);
+  const buffer = new ArrayBuffer(byteString.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < byteString.length; i++) {
+    bytes[i] = byteString.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function useVoiceEngine({
+  selectedVoiceId,
+  useCustomVoice,
+  customPrebuiltVoice,
+  customStylePrompt,
+  activityState,
+  setActivityState,
+  onTranscriptReady,
+  onError,
+}: UseVoiceEngineOptions) {
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [continuousVoice, setContinuousVoiceState] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('jarvis-continuous-voice') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isContinuousSession, setIsContinuousSession] = useState(false);
+  const [speechDetected, setSpeechDetected] = useState(false);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micChunksRef = useRef<Blob[]>([]);
+  const levelRafRef = useRef<number>(0);
+  const nextTurnTimerRef = useRef<number | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const bufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const dspCleanupRef = useRef<(() => void) | null>(null);
+  const continuousVoiceRef = useRef(continuousVoice);
+  const continuousSessionActiveRef = useRef(false);
+  const suppressNextTranscribeRef = useRef(false);
+  const startContinuousTurnRef = useRef<() => void>(() => {});
+  const onTranscriptReadyRef = useRef(onTranscriptReady);
+  const onErrorRef = useRef(onError);
+
+  useEffect(() => {
+    onTranscriptReadyRef.current = onTranscriptReady;
+  }, [onTranscriptReady]);
+
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
+
+  const activePersona =
+    VOICE_PERSONAS.find((v) => v.id === selectedVoiceId) || VOICE_PERSONAS[0];
+
+  useEffect(() => {
+    continuousVoiceRef.current = continuousVoice;
+    try {
+      window.localStorage.setItem('jarvis-continuous-voice', String(continuousVoice));
+    } catch {
+      // ignore storage errors
+    }
+  }, [continuousVoice]);
+
+  const isContinuousActive = useCallback(() => continuousSessionActiveRef.current, []);
+
+  const abortActiveRecording = useCallback(() => {
+    if (nextTurnTimerRef.current !== null) {
+      window.clearTimeout(nextTurnTimerRef.current);
+      nextTurnTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // ignore if already stopped
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+    cancelAnimationFrame(levelRafRef.current);
+    setSpeechDetected(false);
+    setAudioLevel(0);
+  }, []);
+
+  const releaseMicStream = useCallback(() => {
+    abortActiveRecording();
+    if (micSourceRef.current) {
+      try {
+        micSourceRef.current.disconnect();
+      } catch {
+        // ignore
+      }
+      micSourceRef.current = null;
+    }
+    micAnalyserRef.current = null;
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+  }, [abortActiveRecording]);
+
+  const scheduleNextContinuousTurn = useCallback(
+    (delayMs = 280) => {
+      if (nextTurnTimerRef.current !== null) {
+        window.clearTimeout(nextTurnTimerRef.current);
+        nextTurnTimerRef.current = null;
+      }
+      if (!continuousSessionActiveRef.current) {
+        setActivityState('idle');
+        return;
+      }
+      nextTurnTimerRef.current = window.setTimeout(() => {
+        nextTurnTimerRef.current = null;
+        if (continuousSessionActiveRef.current) {
+          startContinuousTurnRef.current();
+        }
+      }, delayMs);
+    },
+    [setActivityState]
+  );
+
+  const handlePlaybackCompleted = useCallback(() => {
+    cancelAnimationFrame(levelRafRef.current);
+    setAudioLevel(0);
+    if (continuousSessionActiveRef.current) {
+      scheduleNextContinuousTurn(280);
+    } else {
+      setActivityState('idle');
+    }
+  }, [scheduleNextContinuousTurn, setActivityState]);
+
+  const stopSpeaking = useCallback(
+    (opts?: { resumeContinuous?: boolean }) => {
+      if (dspCleanupRef.current) {
+        dspCleanupRef.current();
+        dspCleanupRef.current = null;
+      }
+      if (bufferSourceRef.current) {
+        try {
+          bufferSourceRef.current.onended = null;
+          bufferSourceRef.current.stop();
+          bufferSourceRef.current.disconnect();
+        } catch {
+          // ignore if already stopped
+        }
+        bufferSourceRef.current = null;
+      }
+      if (audioElRef.current) {
+        audioElRef.current.onended = null;
+        audioElRef.current.onerror = null;
+        audioElRef.current.pause();
+        audioElRef.current.currentTime = 0;
+        audioElRef.current = null;
+      }
+      if (activeUtteranceRef.current) {
+        activeUtteranceRef.current.onend = null;
+        activeUtteranceRef.current.onerror = null;
+        activeUtteranceRef.current = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      cancelAnimationFrame(levelRafRef.current);
+      setAudioLevel(0);
+      if (opts?.resumeContinuous && continuousSessionActiveRef.current) {
+        scheduleNextContinuousTurn(120);
+      } else {
+        setActivityState((prev) => (prev === 'speaking' ? 'idle' : prev));
+      }
+    },
+    [scheduleNextContinuousTurn, setActivityState]
+  );
+
+  useEffect(() => {
+    return () => {
+      continuousSessionActiveRef.current = false;
+      suppressNextTranscribeRef.current = true;
+      stopSpeaking();
+      releaseMicStream();
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        void audioCtxRef.current.close().catch(() => undefined);
+      }
+    };
+  }, [releaseMicStream, stopSpeaking]);
+
+  const ensureRunningAudioContext = useCallback(async () => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = audioCtxRef.current || new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      return ctx.state === 'running' ? ctx : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const playTerranTransmissionChirp = useCallback((ctx: AudioContext, destination: AudioNode) => {
+    const now = ctx.currentTime;
+    const chirpGain = ctx.createGain();
+    chirpGain.gain.setValueAtTime(0.0001, now);
+    chirpGain.gain.exponentialRampToValueAtTime(0.065, now + 0.012);
+    chirpGain.gain.setValueAtTime(0.065, now + 0.052);
+    chirpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.068);
+    chirpGain.gain.setValueAtTime(0.0001, now + 0.074);
+    chirpGain.gain.exponentialRampToValueAtTime(0.07, now + 0.084);
+    chirpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.145);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1850;
+    bp.Q.value = 2.0;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1320, now);
+    osc.frequency.setValueAtTime(1760, now + 0.072);
+
+    osc.connect(bp);
+    bp.connect(chirpGain);
+    chirpGain.connect(destination);
+
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }, []);
+
+  const speakWithWebSpeechFallback = useCallback(
+    (
+      text: string,
+      personaOverride?: VoicePersona,
+      ctxPromise?: Promise<AudioContext | null>
+    ) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        handlePlaybackCompleted();
+        return;
+      }
+      const persona = personaOverride || activePersona;
+      if (activeUtteranceRef.current) {
+        activeUtteranceRef.current.onend = null;
+        activeUtteranceRef.current.onerror = null;
+        activeUtteranceRef.current = null;
+      }
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      activeUtteranceRef.current = utterance;
+      const voices = window.speechSynthesis.getVoices();
+
+      const maleHint =
+        /\b(male|daniel|arthur|george|oliver|david|mark|ryan|guy|alex|fred|thomas|dmitri|yuri|ivan|wei|yunxi|tarik|majed|rishi|prabhat)\b/i;
+      const femaleHint =
+        /\b(female|samantha|victoria|karen|zira|aria|jenny|serena|kate|amelie|audrey|thomasina|mei|ting|xiaoxiao|milena|salma|laila|sara|neerja|heera)\b/i;
+      const matchesGender = (v: SpeechSynthesisVoice) => {
+        if (!persona.webSpeechGender) return true;
+        if (persona.webSpeechGender === 'male') {
+          return maleHint.test(v.name) && !femaleHint.test(v.name);
+        }
+        return femaleHint.test(v.name) && !maleHint.test(v.name);
+      };
+
+      const candidateLangs =
+        persona.webSpeechAccentLangs && persona.webSpeechAccentLangs.length > 0
+          ? persona.webSpeechAccentLangs
+          : [persona.webSpeechLang];
+
+      let chosenVoice: SpeechSynthesisVoice | undefined;
+      for (const langTag of candidateLangs) {
+        const lower = langTag.toLowerCase();
+        const prefix = lower.split('-')[0];
+        chosenVoice =
+          voices.find((v) => v.lang.toLowerCase() === lower && matchesGender(v)) ||
+          voices.find((v) => v.lang.toLowerCase() === lower) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(`${prefix}-`) && matchesGender(v)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(`${prefix}-`));
+        if (chosenVoice) break;
+      }
+
+      if (!chosenVoice && persona.webSpeechGender) {
+        chosenVoice = voices.find((v) => matchesGender(v));
+      }
+
+      if (chosenVoice) {
+        utterance.voice = chosenVoice;
+        utterance.lang = chosenVoice.lang;
+      } else {
+        utterance.lang = persona.webSpeechLang;
+      }
+      utterance.pitch = persona.webSpeechPitch;
+      utterance.rate = persona.webSpeechRate;
+
+      if (persona.audioEffect === 'terran-adjutant' && ctxPromise) {
+        void ctxPromise.then((runningCtx) => {
+          if (runningCtx) {
+            playTerranTransmissionChirp(runningCtx, runningCtx.destination);
+          }
+        });
+      }
+
+      setActivityState('speaking');
+      setAudioLevel(0.45);
+      utterance.onend = () => {
+        if (activeUtteranceRef.current === utterance) {
+          activeUtteranceRef.current = null;
+        }
+        handlePlaybackCompleted();
+      };
+      utterance.onerror = () => {
+        if (activeUtteranceRef.current === utterance) {
+          activeUtteranceRef.current = null;
+        }
+        handlePlaybackCompleted();
+      };
+      window.speechSynthesis.speak(utterance);
+    },
+    [activePersona, handlePlaybackCompleted, playTerranTransmissionChirp, setActivityState]
+  );
+
+  const applyVoiceDspChain = useCallback(
+    (
+      ctx: AudioContext,
+      source: AudioNode,
+      destination: AudioNode,
+      effect: 'none' | 'terran-adjutant' | 'terran-comms'
+    ): (() => void) => {
+      if (effect === 'none') {
+        source.connect(destination);
+        return () => {};
+      }
+
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = effect === 'terran-adjutant' ? 360 : 240;
+      hp.Q.value = 0.8;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = effect === 'terran-adjutant' ? 3600 : 3400;
+      lp.Q.value = 0.9;
+
+      const presence = ctx.createBiquadFilter();
+      presence.type = 'peaking';
+      presence.frequency.value = effect === 'terran-adjutant' ? 1850 : 1550;
+      presence.Q.value = 1.25;
+      presence.gain.value = effect === 'terran-adjutant' ? 5.5 : 4.2;
+
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = effect === 'terran-adjutant' ? -22 : -20;
+      comp.knee.value = 6;
+      comp.ratio.value = effect === 'terran-adjutant' ? 7 : 5;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.09;
+
+      const makeup = ctx.createGain();
+      makeup.gain.value = effect === 'terran-adjutant' ? 1.3 : 1.18;
+
+      source.connect(hp);
+      hp.connect(lp);
+      lp.connect(presence);
+
+      if (effect === 'terran-comms') {
+        const dry = ctx.createGain();
+        dry.gain.value = 0.88;
+        const microDelay = ctx.createDelay(0.05);
+        microDelay.delayTime.value = 0.0038;
+        const wet = ctx.createGain();
+        wet.gain.value = 0.16;
+
+        presence.connect(dry);
+        presence.connect(microDelay);
+        microDelay.connect(wet);
+        dry.connect(comp);
+        wet.connect(comp);
+        comp.connect(makeup);
+        makeup.connect(destination);
+        return () => {};
+      }
+
+      const dry = ctx.createGain();
+      dry.gain.value = 0.56;
+
+      const carrierOsc = ctx.createOscillator();
+      carrierOsc.type = 'sine';
+      carrierOsc.frequency.value = 68;
+      const carrierDepth = ctx.createGain();
+      carrierDepth.gain.value = 0.34;
+      const ringModGain = ctx.createGain();
+      ringModGain.gain.value = 0.0;
+      carrierOsc.connect(carrierDepth);
+      carrierDepth.connect(ringModGain.gain);
+      carrierOsc.start();
+
+      presence.connect(ringModGain);
+      const ringWet = ctx.createGain();
+      ringWet.gain.value = 0.72;
+      ringModGain.connect(ringWet);
+
+      const combDelayA = ctx.createDelay(0.05);
+      combDelayA.delayTime.value = 0.0046;
+      const combToneA = ctx.createBiquadFilter();
+      combToneA.type = 'lowpass';
+      combToneA.frequency.value = 2400;
+      const combFeedbackA = ctx.createGain();
+      combFeedbackA.gain.value = 0.34;
+      const combWetA = ctx.createGain();
+      combWetA.gain.value = 0.42;
+
+      presence.connect(combDelayA);
+      combDelayA.connect(combToneA);
+      combToneA.connect(combFeedbackA);
+      combFeedbackA.connect(combDelayA);
+      combToneA.connect(combWetA);
+
+      const combDelayB = ctx.createDelay(0.05);
+      combDelayB.delayTime.value = 0.0079;
+      const chorusLfo = ctx.createOscillator();
+      chorusLfo.type = 'sine';
+      chorusLfo.frequency.value = 1.6;
+      const chorusDepth = ctx.createGain();
+      chorusDepth.gain.value = 0.00022;
+      chorusLfo.connect(chorusDepth);
+      chorusDepth.connect(combDelayB.delayTime);
+      chorusLfo.start();
+      const combWetB = ctx.createGain();
+      combWetB.gain.value = 0.34;
+      presence.connect(combDelayB);
+      combDelayB.connect(combWetB);
+
+      const shaper = ctx.createWaveShaper();
+      const samples = 1024;
+      const curve = new Float32Array(samples);
+      for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / samples - 1;
+        curve[i] = ((3 + 6) * x * 20 * (Math.PI / 180)) / (Math.PI + 6 * Math.abs(x));
+      }
+      shaper.curve = curve;
+      shaper.oversample = '2x';
+
+      presence.connect(dry);
+      dry.connect(shaper);
+      ringWet.connect(shaper);
+      combWetA.connect(shaper);
+      combWetB.connect(shaper);
+
+      shaper.connect(comp);
+      comp.connect(makeup);
+      makeup.connect(destination);
+
+      return () => {
+        for (const osc of [carrierOsc, chorusLfo]) {
+          try {
+            osc.stop();
+            osc.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+      };
+    },
+    []
+  );
+
+  const playTtsAudio = useCallback(
+    async (opts: {
+      text: string;
+      voiceId?: string;
+      prebuiltVoice?: PrebuiltVoiceName;
+      stylePrompt?: string;
+    }) => {
+      abortActiveRecording();
+      stopSpeaking();
+      const ctxUnlockPromise = ensureRunningAudioContext();
+      const targetVoiceId = opts.voiceId || selectedVoiceId;
+      const targetPersona =
+        VOICE_PERSONAS.find((v) => v.id === targetVoiceId) || activePersona;
+      const isUsingCustomVoice = !opts.voiceId && useCustomVoice;
+      const resolvedPrebuilt =
+        opts.prebuiltVoice || (isUsingCustomVoice ? customPrebuiltVoice : undefined);
+      const resolvedStyle =
+        opts.stylePrompt || (isUsingCustomVoice ? customStylePrompt : undefined);
+      const activeAudioEffect = isUsingCustomVoice
+        ? 'none'
+        : targetPersona.audioEffect || 'none';
+
+      let res: Response;
+      try {
+        res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: opts.text,
+            voiceId: targetVoiceId,
+            prebuiltVoice: resolvedPrebuilt,
+            stylePrompt: resolvedStyle,
+          }),
+        });
+      } catch (err) {
+        speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+        throw err instanceof Error
+          ? err
+          : new Error('Network error reaching TTS, playing browser speech fallback.');
+      }
+
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+        speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+        throw new Error(
+          errData.error || 'Gemini TTS unavailable, playing browser speech fallback.'
+        );
+      }
+
+      const data = (await res.json()) as { base64Wav: string; mimeType: string };
+      const bytes = base64ToUint8Array(data.base64Wav);
+
+      const runningCtx = await ctxUnlockPromise;
+      if (runningCtx) {
+        try {
+          const decodedBuffer = await runningCtx.decodeAudioData(bytes.buffer.slice(0));
+          const source = runningCtx.createBufferSource();
+          source.buffer = decodedBuffer;
+          source.playbackRate.value = activeAudioEffect === 'terran-adjutant' ? 1.12 : 1.0;
+          bufferSourceRef.current = source;
+
+          const analyser = runningCtx.createAnalyser();
+          analyser.fftSize = 128;
+          dspCleanupRef.current = applyVoiceDspChain(
+            runningCtx,
+            source,
+            analyser,
+            activeAudioEffect
+          );
+          analyser.connect(runningCtx.destination);
+
+          const freqData = new Uint8Array(analyser.frequencyBinCount);
+          const tick = () => {
+            if (!bufferSourceRef.current) return;
+            analyser.getByteFrequencyData(freqData);
+            let sum = 0;
+            for (let i = 0; i < freqData.length; i++) sum += freqData[i];
+            const avg = sum / (freqData.length * 255);
+            setAudioLevel(Math.min(1, avg * 2.4));
+            levelRafRef.current = requestAnimationFrame(tick);
+          };
+
+          source.onended = () => {
+            if (dspCleanupRef.current) {
+              dspCleanupRef.current();
+              dspCleanupRef.current = null;
+            }
+            bufferSourceRef.current = null;
+            handlePlaybackCompleted();
+          };
+
+          const startAt =
+            activeAudioEffect === 'terran-adjutant'
+              ? runningCtx.currentTime + 0.14
+              : runningCtx.currentTime;
+          if (activeAudioEffect === 'terran-adjutant') {
+            playTerranTransmissionChirp(runningCtx, analyser);
+          }
+
+          setActivityState('speaking');
+          levelRafRef.current = requestAnimationFrame(tick);
+          source.start(startAt);
+          return;
+        } catch {
+          // Fall back cleanly to HTMLAudioElement if decodeAudioData fails
+        }
+      }
+
+      const blob = new Blob([bytes], { type: data.mimeType || 'audio/wav' });
+      const blobUrl = URL.createObjectURL(blob);
+      const audio = new Audio(blobUrl);
+      audioElRef.current = audio;
+
+      audio.onplay = () => {
+        setActivityState('speaking');
+        setAudioLevel(0.45);
+      };
+
+      audio.onended = () => {
+        URL.revokeObjectURL(blobUrl);
+        audioElRef.current = null;
+        handlePlaybackCompleted();
+      };
+
+      audio.onerror = () => {
+        URL.revokeObjectURL(blobUrl);
+        audioElRef.current = null;
+        handlePlaybackCompleted();
+      };
+
+      await audio.play();
+    },
+    [
+      abortActiveRecording,
+      activePersona,
+      applyVoiceDspChain,
+      customPrebuiltVoice,
+      customStylePrompt,
+      ensureRunningAudioContext,
+      handlePlaybackCompleted,
+      playTerranTransmissionChirp,
+      selectedVoiceId,
+      setActivityState,
+      speakWithWebSpeechFallback,
+      stopSpeaking,
+      useCustomVoice,
+    ]
+  );
+
+  const endContinuousSession = useCallback(() => {
+    continuousSessionActiveRef.current = false;
+    setIsContinuousSession(false);
+    suppressNextTranscribeRef.current = true;
+    stopSpeaking();
+    releaseMicStream();
+    setActivityState('idle');
+  }, [releaseMicStream, setActivityState, stopSpeaking]);
+
+  const beginRecordingTurn = useCallback(async () => {
+    try {
+      let stream = micStreamRef.current;
+      const hasLiveTrack = stream?.getAudioTracks().some((t) => t.readyState === 'live');
+      if (!stream || !hasLiveTrack) {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        micStreamRef.current = stream;
+      }
+
+      const runningCtx = await ensureRunningAudioContext();
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = runningCtx || audioCtxRef.current || new AudioCtx();
+      audioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+
+      if (!micSourceRef.current || !micAnalyserRef.current) {
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        micSourceRef.current = source;
+        micAnalyserRef.current = analyser;
+      }
+
+      const analyser = micAnalyserRef.current;
+      const timeDomain = new Uint8Array(analyser.fftSize);
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : 'audio/mp4';
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
+      micChunksRef.current = [];
+      suppressNextTranscribeRef.current = false;
+      setSpeechDetected(false);
+
+      let turnSpeechDetected = false;
+      let speechStartTime = 0;
+      let lastSpeechTime = 0;
+      let consecutiveSpeechFrames = 0;
+      let noiseFloor = 0.012;
+      const turnStartedAt = performance.now();
+
+      const updateMicAndVad = () => {
+        if (mediaRecorderRef.current !== recorder || recorder.state !== 'recording') {
+          return;
+        }
+        analyser.getByteTimeDomainData(timeDomain);
+        let sumSq = 0;
+        for (let i = 0; i < timeDomain.length; i++) {
+          const norm = (timeDomain[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / timeDomain.length);
+        setAudioLevel(Math.min(1, rms * 7.5));
+
+        if (continuousSessionActiveRef.current) {
+          const now = performance.now();
+          if (!turnSpeechDetected) {
+            noiseFloor = Math.min(0.04, Math.max(0.006, noiseFloor * 0.94 + rms * 0.06));
+            const startThresh = Math.max(0.025, noiseFloor * 2.4);
+            if (now - turnStartedAt > 180 && rms > startThresh) {
+              consecutiveSpeechFrames += 1;
+            } else {
+              consecutiveSpeechFrames = 0;
+            }
+            if (consecutiveSpeechFrames >= 3) {
+              turnSpeechDetected = true;
+              setSpeechDetected(true);
+              speechStartTime = now;
+              lastSpeechTime = now;
+            }
+          } else {
+            const holdThresh = Math.max(0.017, noiseFloor * 1.65);
+            if (rms > holdThresh) {
+              lastSpeechTime = now;
+            }
+            const silenceMs = now - lastSpeechTime;
+            const totalSpeechMs = now - speechStartTime;
+            if (
+              (silenceMs >= 1150 && totalSpeechMs >= 350) ||
+              now - speechStartTime >= 24000
+            ) {
+              cancelAnimationFrame(levelRafRef.current);
+              setAudioLevel(0);
+              recorder.stop();
+              return;
+            }
+          }
+        }
+
+        levelRafRef.current = requestAnimationFrame(updateMicAndVad);
+      };
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) {
+          micChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        cancelAnimationFrame(levelRafRef.current);
+        setAudioLevel(0);
+        const hadSpeechInContinuous = turnSpeechDetected;
+        setSpeechDetected(false);
+        mediaRecorderRef.current = null;
+
+        if (!continuousSessionActiveRef.current && micStreamRef.current) {
+          if (micSourceRef.current) {
+            try {
+              micSourceRef.current.disconnect();
+            } catch {
+              // ignore
+            }
+            micSourceRef.current = null;
+          }
+          micAnalyserRef.current = null;
+          micStreamRef.current.getTracks().forEach((t) => t.stop());
+          micStreamRef.current = null;
+        }
+
+        if (suppressNextTranscribeRef.current) {
+          suppressNextTranscribeRef.current = false;
+          if (!continuousSessionActiveRef.current) {
+            setActivityState('idle');
+          }
+          return;
+        }
+
+        if (continuousSessionActiveRef.current && !hadSpeechInContinuous) {
+          scheduleNextContinuousTurn(150);
+          return;
+        }
+
+        setActivityState('thinking');
+        const audioBlob = new Blob(micChunksRef.current, { type: mimeType });
+        if (audioBlob.size < 250) {
+          if (continuousSessionActiveRef.current) {
+            scheduleNextContinuousTurn(180);
+          } else {
+            setActivityState('idle');
+          }
+          return;
+        }
+
+        try {
+          const base64Audio = await blobToBase64(audioBlob);
+          const res = await fetch('/api/transcribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base64Audio, mimeType }),
+          });
+          const data = (await res.json()) as { transcript?: string; error?: string };
+          if (!res.ok) {
+            throw new Error(data.error || 'Voice transcription failed.');
+          }
+          const cleaned = (data.transcript || '').trim();
+          const isNoiseArtifact = /^(\[.*?\]|\(.*?\)|[.…,!?\s]+)$/.test(cleaned);
+          if (cleaned && !isNoiseArtifact) {
+            await onTranscriptReadyRef.current(cleaned);
+          } else if (continuousSessionActiveRef.current) {
+            scheduleNextContinuousTurn(150);
+          } else {
+            setActivityState('idle');
+          }
+        } catch (err) {
+          onErrorRef.current(
+            err instanceof Error ? err.message : 'Unable to transcribe microphone recording.'
+          );
+          if (continuousSessionActiveRef.current) {
+            continuousSessionActiveRef.current = false;
+            setIsContinuousSession(false);
+            releaseMicStream();
+          }
+          setActivityState('idle');
+        }
+      };
+
+      recorder.start(continuousSessionActiveRef.current ? 200 : undefined);
+      setActivityState('listening');
+      levelRafRef.current = requestAnimationFrame(updateMicAndVad);
+    } catch (err) {
+      continuousSessionActiveRef.current = false;
+      setIsContinuousSession(false);
+      releaseMicStream();
+      setActivityState('idle');
+      onErrorRef.current(
+        err instanceof Error
+          ? err.message
+          : 'Microphone access denied. You can also type commands below.'
+      );
+    }
+  }, [ensureRunningAudioContext, releaseMicStream, scheduleNextContinuousTurn, setActivityState]);
+
+  useEffect(() => {
+    startContinuousTurnRef.current = () => {
+      void beginRecordingTurn();
+    };
+  }, [beginRecordingTurn]);
+
+  const toggleListening = useCallback(async () => {
+    if (isContinuousSession || continuousSessionActiveRef.current) {
+      endContinuousSession();
+      return;
+    }
+
+    if (activityState === 'listening') {
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.stop();
+      }
+      return;
+    }
+
+    stopSpeaking();
+
+    if (continuousVoiceRef.current) {
+      continuousSessionActiveRef.current = true;
+      setIsContinuousSession(true);
+    }
+
+    await beginRecordingTurn();
+  }, [
+    activityState,
+    beginRecordingTurn,
+    endContinuousSession,
+    isContinuousSession,
+    stopSpeaking,
+  ]);
+
+  const toggleContinuousMode = useCallback(() => {
+    const next = !continuousVoice;
+    setContinuousVoiceState(next);
+    continuousVoiceRef.current = next;
+    if (!next && continuousSessionActiveRef.current) {
+      endContinuousSession();
+    } else if (next && activityState === 'listening' && !continuousSessionActiveRef.current) {
+      continuousSessionActiveRef.current = true;
+      setIsContinuousSession(true);
+    }
+  }, [activityState, continuousVoice, endContinuousSession]);
+
+  return {
+    audioLevel,
+    continuousVoice,
+    isContinuousSession,
+    speechDetected,
+    isContinuousActive,
+    ensureRunningAudioContext,
+    abortActiveRecording,
+    stopSpeaking,
+    handlePlaybackCompleted,
+    scheduleNextContinuousTurn,
+    playTtsAudio,
+    toggleListening,
+    toggleContinuousMode,
+    endContinuousSession,
+  };
+}
