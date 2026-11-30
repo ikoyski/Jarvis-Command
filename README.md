@@ -71,6 +71,8 @@ Or set up manually:
 ```bash
 npm install
 cp .env.example .env
+# Generate a persistent AES-256-GCM key and place it in .env:
+openssl rand -base64 32
 ```
 
 ### 2. Configure Environment (`.env`)
@@ -82,6 +84,9 @@ GEMINI_API_KEY="your-gemini-api-key"
 
 # Required in production: SHA-256 hash of your Jarvis application password.
 JARVIS_APP_PASSWORD_HASH="your-64-character-sha256-hash"
+
+# Required: generate once with `openssl rand -base64 32`; back up separately from jarvis_data.
+JARVIS_TOKEN_ENCRYPTION_KEY="your-base64-encoded-32-byte-key"
 
 # Optional: Use OpenRouter (great if you run Claude models via OpenRouter)
 OPENROUTER_API_KEY=""
