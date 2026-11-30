@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (`claude`) and coding agents when wor
 
 **Jarvis Command** is a full-stack TypeScript voice-first AI command console built with React 19, Vite 8, Tailwind CSS v4, Express, `@google/genai`, and `@modelcontextprotocol/sdk`. It combines:
 1. Voice capture, transcription, and persona-styled TTS playback.
-2. Multi-engine agent routing (`auto`, `claude-code-cli`, `claude-docker-bridge`, `openrouter-claude`, `anthropic-api`, `gemini-mcp`).
+2. Multi-engine agent routing (`auto`, `claude-code-cli`, `ollama-local`, `ollama-cloud`, `openrouter-claude`, `anthropic-api`, `gemini-mcp`).
 3. An MCP Hub hosting built-in MCP servers (`home-assistant`, `workspace-ops`, `spatial-weather`, `web-media`) plus dynamic remote MCP servers (`streamable-http`, `stateless-http`, `sse`).
 4. A dynamic WebUI stage (`present_webui`) capable of displaying dashboards, tactical maps, analytics, code workspaces, briefings, and YouTube/webpage embeds.
 
