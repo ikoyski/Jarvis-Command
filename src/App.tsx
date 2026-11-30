@@ -1179,7 +1179,7 @@ export default function App() {
     >
       {/* Three-Zone Top Bar Contract */}
       <header className="border-b ui-header backdrop-blur-sm sticky top-0 z-30 shrink-0">
-        <div className="max-w-[1440px] mx-auto px-6 py-3.5 flex items-center justify-between gap-8">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-x-8 sm:py-3.5">
           {/* Zone 1: Brand Title */}
           <a
             href="#console"
@@ -1193,7 +1193,7 @@ export default function App() {
           </a>
 
           {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="flex items-center gap-6 text-sm font-medium overflow-x-auto">
+          <nav aria-label="Main navigation" className="order-3 basis-full min-w-0 flex items-center gap-5 overflow-x-auto whitespace-nowrap pb-1 text-sm font-medium [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:order-none sm:basis-auto sm:flex-1 sm:justify-center sm:gap-6 sm:pb-0">
             {(
               [
                 { id: 'console', label: 'Console' },
