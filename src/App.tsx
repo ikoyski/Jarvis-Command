@@ -67,7 +67,8 @@ export default function App() {
       const supportedModes: EngineMode[] = [
         'auto',
         'claude-code-cli',
-        'claude-docker-bridge',
+        'ollama-local',
+        'ollama-cloud',
         'openrouter-claude',
         'anthropic-api',
         'gemini-mcp',
