@@ -94,8 +94,9 @@ JARVIS_TOKEN_ENCRYPTION_KEY="your-base64-encoded-32-byte-key"
 OPENROUTER_API_KEY=""
 OPENROUTER_MODEL="openrouter/free"
 
-# Optional: Direct Anthropic API or local Claude Code CLI
+# Optional: Direct Anthropic API or a directly installed Claude Code CLI
 ANTHROPIC_API_KEY=""
+# Process-level binary path override. The stock Docker image does not install Claude Code CLI.
 CLAUDE_CODE_PATH="claude"
 
 # Optional: Ollama Local and direct Ollama Cloud
@@ -257,7 +258,7 @@ Configure only the providers you intend to use:
 - **OpenRouter:** Set `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`. For a free-first setup, use `openrouter/free`; it may select different eligible free models on different requests, and free-provider capacity, rate limits, model quality, and tool-calling behavior can vary.
 - **Ollama Local:** Set `OLLAMA_BASE_URL` to the Ollama server root (for example, `http://192.168.0.22:11434`) and `OLLAMA_LOCAL_MODEL`. Jarvis sends requests to `/api/chat`; do not add `/api/chat` to the base URL. Local Ollama normally uses HTTP on a trusted LAN unless you have explicitly configured TLS through a reverse proxy.
 - **Ollama Cloud:** Set `OLLAMA_API_KEY` and `OLLAMA_CLOUD_MODEL`. Jarvis calls `https://ollama.com/api/chat` using Bearer authentication. Keep the API key in the private `.env` file.
-- **Claude Code CLI:** The `claude` executable must be installed and available to the Jarvis server process; set `CLAUDE_CODE_PATH` if it is not on the process PATH. Claude Code Docker exec and the former LAN HTTP bridge are not supported engines.
+- **Claude Code CLI:** The `claude` executable must be installed and available to the Jarvis server process; `CLAUDE_CODE_PATH` is a process-level binary-path override. The stock Docker image does not install Claude Code CLI, so this engine is unavailable in an unmodified Compose deployment. Claude Code Docker exec and the former LAN HTTP bridge are not supported engines.
 - **Anthropic API:** Set `ANTHROPIC_API_KEY` to enable the direct Anthropic Messages API engine.
 - **Gemini:** `GEMINI_API_KEY` is used for Gemini agent mode, voice TTS, and transcription. TTS remains Gemini-backed regardless of the selected agent engine, with browser speech synthesis as the playback fallback.
 - **Home Assistant:** Set `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` to connect the live Home Assistant integration. Without the live credentials, the local MCP Home Assistant state remains available.
