@@ -184,6 +184,26 @@ export const VOICE_PERSONAS: VoicePersona[] = [
     webSpeechAccentLangs: ['fr-FR', 'fr-CA', 'en-GB'],
   },
   {
+    id: 'indian-male',
+    name: 'Arjun (Indian Male Accent)',
+    originLabel: 'Indian English',
+    accentRegion: 'India · Warm Baritone',
+    description:
+      'Warm, confident Indian English male voice with natural regional pronunciation, clear articulation, and composed pacing.',
+    prebuiltVoice: 'Charon',
+    stylePrompt:
+      'A natural, confident Indian English male voice with a warm mid-low baritone. Use authentic contemporary Indian English pronunciation, natural Indian vowel and consonant patterns, clear articulation, and measured conversational pacing. Sound professional, approachable, and articulate. Keep the accent distinct but subtle and authentic; avoid exaggeration or caricature.',
+    systemPersonaHint:
+      'Speak in natural Indian English with warm confidence, clear pronunciation, and composed technical-briefing delivery.',
+    samplePhrase:
+      'Good morning. I have checked the connected systems, reviewed the latest telemetry, and everything is ready for your next instruction.',
+    webSpeechLang: 'en-IN',
+    webSpeechPitch: 0.9,
+    webSpeechRate: 0.97,
+    webSpeechGender: 'male',
+    webSpeechAccentLangs: ['en-IN', 'en-GB', 'en-US'],
+  },
+  {
     id: 'middle-eastern-accent',
     name: 'Tariq (Middle Eastern Accent)',
     originLabel: 'Arabic-Inflected English',
