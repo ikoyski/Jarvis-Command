@@ -747,7 +747,9 @@ async function runOllamaTurn(params: { prompt: string; history: Array<{ role: 'u
   const settings = getOllamaSettings();
   const isCloud = connection === 'cloud';
   const model = isCloud ? settings.cloudModel : settings.localModel;
-  const baseUrl = isCloud ? 'https://ollama.com/api' : settings.localBaseUrl;
+  const localBaseUrl = settings.localBaseUrl.replace(/\/+$/, '');
+  const localApiBaseUrl = /\/api$/i.test(localBaseUrl) ? localBaseUrl : localBaseUrl + '/api';
+  const baseUrl = isCloud ? 'https://ollama.com/api' : localApiBaseUrl;
   const endpoint = baseUrl.replace(/\/+$/, '') + '/chat';
   if (isCloud && !settings.apiKey) throw new Error('OLLAMA_API_KEY is required for direct Ollama Cloud access.');
   if (!isCloud && !settings.localConfigured) throw new Error('Configure a valid OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.');
