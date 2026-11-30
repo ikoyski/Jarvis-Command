@@ -1,6 +1,6 @@
 # Jarvis Command
 
-A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical comms. Jarvis Command pairs selectable accent/character voice personas with real Model Context Protocol (MCP) tool orchestration, multi-engine agent routing (Claude Code CLI, LAN Docker/HTTP bridge, OpenRouter, Anthropic API, and Gemini 4), and a dynamic WebUI stage that renders smart home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and webpages on demand.
+A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical comms. Jarvis Command pairs selectable accent/character voice personas with real Model Context Protocol (MCP) tool orchestration, multi-engine agent routing (Claude Code CLI, Ollama Local/Cloud, OpenRouter, Anthropic API, and Gemini 4), and a dynamic WebUI stage that renders smart home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and webpages on demand.
 
 ---
 
@@ -13,7 +13,7 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
 - **Multi-Engine Agent Routing**
   - **Auto** (cascades cleanly through available engines)
   - **Claude Code CLI** (local `claude` binary + generated `.mcp.json`)
-  - **Claude Code LAN Bridge / Docker Exec** (connects to a remote HTTP bridge or `docker exec` into a running Claude Code container)
+  - **Ollama Local / Cloud** (native chat API with MCP tool calling; connect to your LAN server or directly to `ollama.com`)
   - **OpenRouter** (e.g. `anthropic/claude-sonnet-4` with full MCP tool calling)
   - **Anthropic Claude API** (direct Messages API + MCP tools)
   - **Gemini 4 + MCP Orchestrator** (`gemini-4-hydrogen` with automatic backoff and `gemini-3.1-flash-lite` fallback)
@@ -35,7 +35,7 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
 .
 ├── server.ts                    # Express API + Vite dev middleware / static prod server (port 3000)
 ├── server/
-│   ├── agentOrchestrator.ts     # Engine router (Claude CLI, Docker/Bridge, OpenRouter, Anthropic, Gemini)
+│   ├── agentOrchestrator.ts     # Engine router (Claude CLI, Ollama Local/Cloud, OpenRouter, Anthropic, Gemini)
 │   ├── geminiClient.ts          # Gemini v1/v1beta clients, TTS, STT transcription, retry/backoff
 │   └── mcpManager.ts            # Built-in MCP servers + remote Streamable/Stateless/SSE MCP client
 ├── src/
@@ -96,10 +96,13 @@ OPENROUTER_MODEL="anthropic/claude-sonnet-4"
 ANTHROPIC_API_KEY=""
 CLAUDE_CODE_PATH="claude"
 
-# Optional: Claude Code in Docker or LAN HTTP Bridge
-CLAUDE_CODE_DOCKER_CONTAINER=""
-CLAUDE_CODE_BRIDGE_URL=""
-CLAUDE_CODE_BRIDGE_TOKEN=""
+# Optional: Ollama Local and direct Ollama Cloud
+OLLAMA_BASE_URL="http://192.168.0.22:11434"
+OLLAMA_LOCAL_MODEL="qwen3.5:2b"
+OLLAMA_CLOUD_MODEL="gemma4:31b"
+OLLAMA_API_KEY=""
+OLLAMA_TIMEOUT_MS="120000"
+OLLAMA_KEEP_ALIVE="30m"
 
 # Optional: Live Home Assistant instance
 HOME_ASSISTANT_URL=""
@@ -234,8 +237,8 @@ docker compose up -d --build
 ```
 
 - Set `OPENROUTER_API_KEY` to call Claude Sonnet via OpenRouter with full built-in and remote MCP tool execution directly from Jarvis Command.
-- Or set `CLAUDE_CODE_BRIDGE_URL` (and `CLAUDE_CODE_BRIDGE_TOKEN`) to forward prompts and generated `.mcp.json` configs to a lightweight HTTP wrapper around your LAN Claude Code container.
-- Or set `CLAUDE_CODE_DOCKER_CONTAINER` (when Docker socket/CLI is available on the same host) to run `docker exec -i <container> claude -p ...`.
+- Configure `OLLAMA_BASE_URL` and `OLLAMA_LOCAL_MODEL` to use your LAN Ollama server.
+- Configure `OLLAMA_API_KEY` and `OLLAMA_CLOUD_MODEL` to use Ollama Cloud directly at `https://ollama.com/api/chat`. Select Local or Cloud in Agent Engine.
 - Set `HOME_ASSISTANT_URL` (e.g. `http://homeassistant.local:8123`) and `HOME_ASSISTANT_TOKEN` (a Long-Lived Access Token) to control live Home Assistant devices.
 
 ---
