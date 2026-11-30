@@ -11,7 +11,7 @@ Use this skill when adding new accent personas, adjusting voice delivery prompts
 - `src/config/voices.ts` — `VOICE_PERSONAS` array (`jarvis-butler`, `terran-adjutant`, `terran-commander`, `british-female`, `west-african`, `east-african`, `chinese-accent`, `russian-accent`, `french-accent`, `indian-male`, `middle-eastern-accent`).
 - `server/geminiClient.ts` — `synthesizePersonaSpeech()` and `transcribeAudioClip()` using `getGeminiBetaClient()` (`apiVersion: 'v1beta'`).
 - `src/components/VoiceStudioView.tsx` — Persona gallery, preview playback, and Custom Voice Designer.
-- `src/App.tsx` — `unlockAudioPlayback()`, `playWavBase64()`, and `speakWithBrowserFallback()`.
+- `src/App.tsx` — `ensureRunningAudioContext()`, `playWavBase64()`, and `speakWithWebSpeechFallback()`.
 
 ## Model & API Version Requirements
 - **TTS**: Use `getGeminiBetaClient()` (`apiVersion: 'v1beta'`) with `gemini-3.8-flash-tts` and automatic fallback to `gemini-3.8-flash-lite-tts`. Standard `v1` rejects `speechMetadata` and `speechConfig` with HTTP 400.
