@@ -674,7 +674,7 @@ async function startServer() {
         (existing && connection.name === existing.name && connection.url === existing.url)
       );
       if (oauthConnection) {
-        oauthManager.removeConnection(sessionId, oauthConnection.id);
+        await oauthManager.removeConnection(sessionId, oauthConnection.id);
         connectedTokens.get(sessionId)?.delete(oauthConnection.id);
         connectionErrors.get(sessionId)?.delete(oauthConnection.id);
       }
