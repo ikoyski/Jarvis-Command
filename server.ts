@@ -675,10 +675,18 @@ async function startServer() {
       );
       if (oauthConnection) {
         await oauthManager.removeConnection(sessionId, oauthConnection.id);
-        connectedTokens.get(sessionId)?.delete(oauthConnection.id);
-        connectionErrors.get(sessionId)?.delete(oauthConnection.id);
+        // The registry is shared, so remove this OAuth-backed server from every
+        // currently active browser-session manager, not only the requesting one.
+        for (const [activeSessionId, entry] of sessionManagers.entries()) {
+          const stale = entry.manager.listServers().find((server) =>
+            server.name === oauthConnection.name && server.url === oauthConnection.url
+          );
+          if (stale) await entry.manager.removeServer(stale.id);
+          connectedTokens.get(activeSessionId)?.delete(oauthConnection.id);
+          connectionErrors.get(activeSessionId)?.delete(oauthConnection.id);
+        }
       }
-      if (existing) await mcpManager.removeServer(requestedId);
+      if (existing && !oauthConnection) await mcpManager.removeServer(requestedId);
       res.json({
         servers: mcpManager.listServers(),
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
