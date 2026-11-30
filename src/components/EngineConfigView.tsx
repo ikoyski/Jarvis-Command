@@ -18,7 +18,7 @@ const ENGINE_OPTIONS: Array<{
   {
     mode: 'auto',
     title: 'Auto Agent Router',
-    subtitle: 'Claude Code CLI -> Ollama Local -> Ollama Cloud -> OpenRouter -> Anthropic -> Gemini 4',
+    subtitle: 'Claude Code CLI -> OpenRouter -> Ollama Local -> Ollama Cloud -> Anthropic -> Gemini 4',
     detail: 'Routes through available engines, preferring local inference before cloud services.',
   },
   {
