@@ -845,7 +845,7 @@ export class McpHubManager {
       'web_inspect_url',
       {
         description:
-          'Verify a public HTTP/HTTPS webpage URL, extract its page title, and check iframe embedding headers before opening it in the WebUI.',
+          'Inspect a public HTTP/HTTPS webpage URL, safely validate up to five redirect targets, extract its page title and HTTP status, and preflight X-Frame-Options and Content-Security-Policy frame-ancestors headers. iframeFriendly only means these inspected response headers did not block embedding; it does not guarantee browser rendering.',
         inputSchema: {
           url: z.string().describe('Public https:// or http:// URL to inspect'),
         },
