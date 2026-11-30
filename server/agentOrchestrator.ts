@@ -51,31 +51,36 @@ export async function checkClaudeCli(): Promise<{ available: boolean; version: s
   }
 }
 
-function getValidatedDockerContainer(): string | null {
-  const raw = process.env.CLAUDE_CODE_DOCKER_CONTAINER?.trim();
-  if (!raw) return null;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(raw)) {
-    return null;
-  }
-  return raw;
+interface OllamaSettings {
+  localBaseUrl: string;
+  localModel: string;
+  cloudModel: string;
+  apiKey: string;
+  timeoutMs: number;
+  localConfigured: boolean;
+  cloudConfigured: boolean;
 }
 
-function getValidatedBridgeUrl(): URL | null {
-  const raw = process.env.CLAUDE_CODE_BRIDGE_URL?.trim();
-  if (!raw) return null;
+function getOllamaSettings(): OllamaSettings {
+  const localBaseUrl = (process.env.OLLAMA_BASE_URL?.trim() || 'http://192.168.0.22:11434').replace(/\/+$/, '');
+  const localModel = process.env.OLLAMA_LOCAL_MODEL?.trim() || process.env.OLLAMA_MODEL?.trim() || 'qwen3.5:2b';
+  const cloudModel = process.env.OLLAMA_CLOUD_MODEL?.trim() || 'gemma4:31b';
+  const apiKey = process.env.OLLAMA_API_KEY?.trim() || '';
+  const configuredTimeout = Number(process.env.OLLAMA_TIMEOUT_MS);
+  const timeoutMs = Number.isFinite(configuredTimeout) && configuredTimeout >= 1000 ? Math.min(configuredTimeout, 600_000) : 120_000;
+  let validLocalUrl = false;
   try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed;
+    const parsed = new URL(localBaseUrl);
+    validLocalUrl = (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
   } catch {
-    return null;
+    validLocalUrl = false;
   }
+  return { localBaseUrl, localModel, cloudModel, apiKey, timeoutMs, localConfigured: validLocalUrl && Boolean(localModel), cloudConfigured: Boolean(apiKey && cloudModel) };
 }
 
 export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentEngineStatus> {
   const cli = await checkClaudeCli();
-  const dockerContainer = getValidatedDockerContainer();
-  const bridgeUrl = getValidatedBridgeUrl();
+  const ollama = getOllamaSettings();
   const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
   const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4';
   const anthropicConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
@@ -85,50 +90,42 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
 
   let effectiveEngine = 'Gemini 4 + MCP Orchestrator';
   if (preferredMode === 'claude-code-cli' && cli.available) {
-    effectiveEngine = `Claude Code CLI (${cli.version})`;
-  } else if (preferredMode === 'claude-docker-bridge' && (bridgeUrl || dockerContainer)) {
-    effectiveEngine = bridgeUrl
-      ? 'Claude Code LAN Bridge'
-      : `Claude Code Docker (${dockerContainer})`;
+    effectiveEngine = 'Claude Code CLI (' + cli.version + ')';
+  } else if (preferredMode === 'ollama-local' && ollama.localConfigured) {
+    effectiveEngine = 'Ollama Local (' + ollama.localModel + ')';
+  } else if (preferredMode === 'ollama-cloud' && ollama.cloudConfigured) {
+    effectiveEngine = 'Ollama Cloud (' + ollama.cloudModel + ')';
   } else if (preferredMode === 'openrouter-claude' && openRouterConfigured) {
-    effectiveEngine = `OpenRouter (${openRouterModel})`;
+    effectiveEngine = 'OpenRouter (' + openRouterModel + ')';
   } else if (preferredMode === 'anthropic-api' && anthropicConfigured) {
     effectiveEngine = 'Anthropic Claude API + MCP';
   } else if (preferredMode === 'auto') {
-    if (cli.available) {
-      effectiveEngine = `Claude Code CLI (${cli.version})`;
-    } else if (bridgeUrl || dockerContainer) {
-      effectiveEngine = bridgeUrl
-        ? 'Claude Code LAN Bridge'
-        : `Claude Code Docker (${dockerContainer})`;
-    } else if (openRouterConfigured) {
-      effectiveEngine = `OpenRouter (${openRouterModel})`;
-    } else if (anthropicConfigured) {
-      effectiveEngine = 'Anthropic Claude API + MCP';
-    } else if (geminiReady) {
-      effectiveEngine = 'Gemini 4 + MCP Orchestrator';
-    }
+    if (cli.available) effectiveEngine = 'Claude Code CLI (' + cli.version + ')';
+    else if (ollama.localConfigured) effectiveEngine = 'Ollama Local (' + ollama.localModel + ')';
+    else if (ollama.cloudConfigured) effectiveEngine = 'Ollama Cloud (' + ollama.cloudModel + ')';
+    else if (openRouterConfigured) effectiveEngine = 'OpenRouter (' + openRouterModel + ')';
+    else if (anthropicConfigured) effectiveEngine = 'Anthropic Claude API + MCP';
   }
 
   return {
-    preferredMode,
-    effectiveEngine,
+    preferredMode, effectiveEngine,
     claudeCliAvailable: cli.available,
     claudeCliVersion: cli.version,
-    claudeDockerContainer: dockerContainer,
-    claudeBridgeConfigured: Boolean(bridgeUrl),
-    openRouterConfigured,
-    openRouterModel,
+    ollamaLocalConfigured: ollama.localConfigured,
+    ollamaLocalBaseUrl: ollama.localBaseUrl,
+    ollamaLocalModel: ollama.localModel,
+    ollamaCloudConfigured: ollama.cloudConfigured,
+    ollamaCloudModel: ollama.cloudModel,
+    openRouterConfigured, openRouterModel,
     anthropicApiConfigured: anthropicConfigured,
     geminiConfigured: geminiReady,
     homeAssistantUrlConfigured: haUrlConfigured,
     homeAssistantTokenConfigured: haTokenConfigured,
     homeAssistantLiveConfigured: mcpManager.isLiveHomeAssistantConfigured(),
-    mcpServerCount: mcpManager.listServers().filter((s) => s.status === 'connected').length,
+    mcpServerCount: mcpManager.listServers().filter((server) => server.status === 'connected').length,
     mcpToolCount: mcpManager.listAllTools().length,
   };
 }
-
 function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]): string {
   const toolListText = tools.map((t) => `- ${t.name} (${t.serverId}): ${t.description}`).join('\n');
   return [
@@ -746,128 +743,75 @@ async function runClaudeCodeCliTurn(params: {
   }
 }
 
-async function runClaudeDockerOrBridgeTurn(params: {
-  prompt: string;
-  history: Array<{ role: 'user' | 'assistant'; text: string }>;
-  voicePersona: VoicePersona;
-}): Promise<{
-  text: string;
-  engineUsed: string;
-  toolCalls: ToolExecutionLog[];
-  webUi?: WebUiPayload;
-}> {
-  const bridgeUrl = getValidatedBridgeUrl();
-  const dockerContainer = getValidatedDockerContainer();
-  const mcpConfig = mcpManager.buildClaudeCodeMcpConfig(true);
-
-  if (bridgeUrl) {
-    const serverConfigs = (mcpConfig as { mcpServers?: Record<string, { headers?: Record<string, string> }> }).mcpServers || {};
-    const hasConfiguredHeaders = Object.values(serverConfigs).some((server) =>
-      Object.keys(server.headers || {}).length > 0
-    );
-    if (hasConfiguredHeaders && bridgeUrl.protocol !== 'https:') {
-      throw new Error('MCP credentials will not be forwarded to a non-HTTPS Claude Code bridge.');
-    }
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const bridgeToken = process.env.CLAUDE_CODE_BRIDGE_TOKEN?.trim();
-    if (bridgeToken) {
-      headers.Authorization = `Bearer ${bridgeToken}`;
-    }
-
-    const res = await fetch(bridgeUrl.toString(), {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        prompt: params.prompt,
-        systemPrompt: params.voicePersona.systemPersonaHint,
-        history: params.history.slice(-10),
-        mcpConfig,
-      }),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Claude Code Bridge error (${res.status}): ${await res.text()}`);
-    }
-
-    const data = (await res.json()) as {
-      text?: string;
-      result?: string;
-      message?: string;
-      webUi?: WebUiPayload;
-    };
-
-    return {
-      text: (data.text || data.result || data.message || 'Done.').trim(),
-      engineUsed: 'Claude Code LAN Bridge',
-      toolCalls: [],
-      webUi: data.webUi,
-    };
-  }
-
-  if (dockerContainer) {
-    const fullPrompt = [
-      `System persona: ${params.voicePersona.systemPersonaHint}`,
-      `Respond concisely for voice playback.`,
-      `User request: ${params.prompt}`,
-    ].join('\n\n');
-
-    const output = await new Promise<string>((resolve, reject) => {
-      const child = spawn(
-        'docker',
-        ['exec', '-i', dockerContainer, 'claude', '-p', fullPrompt, '--output-format', 'json'],
-        {
-          shell: false,
-          env: process.env,
-        }
-      );
-
-      let stdout = '';
-      let stderr = '';
-      const timer = setTimeout(() => {
-        child.kill('SIGTERM');
-        reject(new Error('Claude Code Docker exec timed out after 45 seconds.'));
-      }, 45_000);
-
-      child.stdout.on('data', (chunk) => {
-        stdout += String(chunk);
-      });
-      child.stderr.on('data', (chunk) => {
-        stderr += String(chunk);
-      });
-      child.on('error', (err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        if (code !== 0) {
-          reject(new Error(stderr.trim() || `docker exec exited with status ${code}`));
-        } else {
-          resolve(stdout.trim());
-        }
-      });
-    });
-
-    let parsedText = output;
+async function runOllamaTurn(params: { prompt: string; history: Array<{ role: 'user' | 'assistant'; text: string }>; voicePersona: VoicePersona }, connection: 'local' | 'cloud'): Promise<{ text: string; engineUsed: string; toolCalls: ToolExecutionLog[]; webUi?: WebUiPayload }> {
+  const settings = getOllamaSettings();
+  const isCloud = connection === 'cloud';
+  const model = isCloud ? settings.cloudModel : settings.localModel;
+  const baseUrl = isCloud ? 'https://ollama.com/api' : settings.localBaseUrl;
+  const endpoint = baseUrl.replace(/\/+$/, '') + '/chat';
+  if (isCloud && !settings.apiKey) throw new Error('OLLAMA_API_KEY is required for direct Ollama Cloud access.');
+  if (!isCloud && !settings.localConfigured) throw new Error('Configure a valid OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.');
+  const mcpTools = mcpManager.listAllTools();
+  const systemInstruction = buildSystemInstruction(params.voicePersona, mcpTools);
+  const tools = [
+    ...mcpTools.map((tool) => ({ type: 'function', function: { name: tool.name, description: tool.description || ('MCP tool from ' + tool.serverId), parameters: tool.inputSchema || { type: 'object', properties: {} } } })),
+    { type: 'function', function: { name: 'present_webui', description: PRESENT_WEBUI_JSON_SCHEMA.description, parameters: PRESENT_WEBUI_JSON_SCHEMA } },
+  ];
+  const messages: Array<Record<string, unknown>> = [
+    { role: 'system', content: systemInstruction },
+    ...params.history.slice(-10).map((message) => ({ role: message.role, content: message.text })),
+    { role: 'user', content: params.prompt },
+  ];
+  const toolCalls: ToolExecutionLog[] = [];
+  let webUi: WebUiPayload | undefined;
+  let finalText = '';
+  for (let step = 0; step < 6; step++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), settings.timeoutMs);
+    let response: Response;
     try {
-      const json = JSON.parse(output) as { result?: string; message?: string };
-      parsedText = json.result || json.message || output;
-    } catch {
-      // keep raw stdout
+      response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(isCloud ? { Authorization: 'Bearer ' + settings.apiKey } : {}) },
+        body: JSON.stringify({ model, messages, tools, stream: false, ...(isCloud ? {} : { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }) }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('Ollama ' + (isCloud ? 'Cloud' : 'Local') + ' request timed out after ' + settings.timeoutMs + ' ms.');
+      throw error;
+    } finally { clearTimeout(timeout); }
+    if (!response.ok) throw new Error('Ollama ' + (isCloud ? 'Cloud' : 'Local') + ' API error (' + response.status + '): ' + await response.text());
+    const data = await response.json() as { message?: { role?: string; content?: string; tool_calls?: Array<{ function?: { name?: string; arguments?: Record<string, unknown> | string } }> } };
+    const message = data.message;
+    if (!message) throw new Error('Ollama returned an empty chat response.');
+    const calls = message.tool_calls || [];
+    if (calls.length === 0) { finalText = (message.content || '').trim(); break; }
+    messages.push({ role: 'assistant', content: message.content || '', tool_calls: calls });
+    for (const call of calls) {
+      const fnName = call.function?.name || '';
+      const rawArgs = call.function?.arguments;
+      let fnArgs: Record<string, unknown> = {};
+      try { fnArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) as Record<string, unknown> : (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}); } catch { fnArgs = {}; }
+      let result: unknown;
+      if (fnName === 'present_webui') {
+        const parsedUi = parsePresentWebUiArgs(fnArgs);
+        if (parsedUi) webUi = parsedUi;
+        const uiLog: ToolExecutionLog = {
+          id: 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), serverId: 'webui-renderer', toolName: 'present_webui',
+          args: { kind: fnArgs.kind, title: fnArgs.title },
+          result: parsedUi ? { rendered: parsedUi.kind, title: parsedUi.title } : { error: 'Invalid WebUI payload' },
+          durationMs: 2, status: parsedUi ? 'ok' : 'error', timestamp: new Date().toISOString(),
+        };
+        toolCalls.push(uiLog); result = uiLog.result;
+      } else {
+        const toolResult = await mcpManager.callTool(fnName, fnArgs);
+        toolCalls.push(toolResult.log); result = toolResult.parsedJson;
+      }
+      messages.push({ role: 'tool', tool_name: fnName, content: typeof result === 'string' ? result : JSON.stringify(result ?? null) });
     }
-
-    return {
-      text: parsedText,
-      engineUsed: `Claude Code Docker (${dockerContainer})`,
-      toolCalls: [],
-    };
   }
-
-  throw new Error(
-    'Neither CLAUDE_CODE_BRIDGE_URL nor CLAUDE_CODE_DOCKER_CONTAINER is configured.'
-  );
+  return { text: finalText || (webUi ? 'Displayed ' + webUi.title + '.' : 'Done.'), engineUsed: isCloud ? 'Ollama Cloud (' + model + ')' : 'Ollama Local (' + model + ')', toolCalls, webUi };
 }
-
 async function runOpenRouterClaudeTurn(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
@@ -1036,9 +980,8 @@ export async function executeAssistantTurn(params: {
     return runClaudeCodeCliTurn(params);
   }
 
-  if (params.preferredMode === 'claude-docker-bridge') {
-    return runClaudeDockerOrBridgeTurn(params);
-  }
+  if (params.preferredMode === 'ollama-local') return runOllamaTurn(params, 'local');
+  if (params.preferredMode === 'ollama-cloud') return runOllamaTurn(params, 'cloud');
 
   if (params.preferredMode === 'openrouter-claude') {
     return runOpenRouterClaudeTurn(params);
@@ -1056,12 +999,11 @@ export async function executeAssistantTurn(params: {
         // Fall through cleanly
       }
     }
-    if (status.claudeBridgeConfigured || status.claudeDockerContainer) {
-      try {
-        return await runClaudeDockerOrBridgeTurn(params);
-      } catch {
-        // Fall through cleanly
-      }
+    if (status.ollamaLocalConfigured) {
+      try { return await runOllamaTurn(params, 'local'); } catch { /* Try Ollama Cloud next. */ }
+    }
+    if (status.ollamaCloudConfigured) {
+      try { return await runOllamaTurn(params, 'cloud'); } catch { /* Fall through to other hosted providers. */ }
     }
     if (status.openRouterConfigured) {
       try {
