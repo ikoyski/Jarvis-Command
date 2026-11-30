@@ -115,6 +115,15 @@ export interface BriefingAction {
   prompt: string;
 }
 
+export interface WebEmbedInspection {
+  checkedUrl: string;
+  finalUrl: string;
+  httpStatus: number;
+  pageTitle: string;
+  iframeFriendly: boolean;
+  reason?: string;
+}
+
 export type WebUiPayload =
   | {
       kind: 'home_dashboard';
@@ -170,6 +179,7 @@ export type WebUiPayload =
       youtubeVideoId?: string;
       channel?: string;
       autoplay?: boolean;
+      inspection?: WebEmbedInspection;
     };
 
 export type EngineMode =

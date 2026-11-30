@@ -10,6 +10,7 @@ import type {
   McpToolInfo,
   ToolExecutionLog,
   VoicePersona,
+  WebEmbedInspection,
   WebUiPayload,
 } from '../src/types/assistant.ts';
 import {
@@ -135,7 +136,9 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `Always use real MCP tools when the user asks about smart home devices, Home Assistant, workspace files, host metrics, weather, maps, or connected external tools.`,
     `Whenever displaying a visual page, dashboard, map, code view, YouTube video, webpage, or structured briefing improves comprehension—or whenever the user asks to "show", "display", "open", "play", "watch", "map", or "visualize" something—call the \`present_webui\` tool with a complete payload matching one of the supported kinds (\`home_dashboard\`, \`tactical_map\`, \`analytics_dashboard\`, \`code_workspace\`, \`briefing_page\`, or \`web_embed\`).`,
     `When the user asks to open or play a YouTube video (e.g. "open a YouTube video about..."), first call \`web_search_youtube\` to obtain a real playable \`videoId\` and \`url\`, then call \`present_webui\` with \`kind: "web_embed"\` and \`embedMode: "youtube"\`.`,
-    `When the user asks to open a webpage, optionally call \`web_inspect_url\` first, then call \`present_webui\` with \`kind: "web_embed"\` and \`embedMode: "webpage"\`.`,
+    `For every webpage embed (not YouTube), you MUST call \`web_inspect_url\` on the exact URL immediately before \`present_webui\`. Never skip this check. Only call \`present_webui\` if inspection returns HTTP 2xx and \`iframeFriendly: true\`. If inspection blocks embedding or fails, do not attempt the iframe; explain the reason and offer to open the URL in a separate browser tab.`,
+    `When the user requests a weather map or other provider map, prefer the provider's official widget/embed URL over its ordinary homepage or forecast page. Do not invent an embed URL; inspect the exact official URL before presenting it.`,
+    `A successful \`present_webui\` response means the view was prepared and its HTTP embedding-header preflight passed; it does NOT prove that a cross-origin page rendered in the browser. Never claim that a webpage or map is visibly loaded unless that is independently confirmed.`,
     `Active MCP tools:\n${toolListText}`,
   ].join('\n\n');
 }
@@ -318,6 +321,121 @@ function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPayload | un
   return undefined;
 }
 
+type WebInspectionIndex = Map<string, WebEmbedInspection>;
+
+function normalizeInspectedUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function recordWebInspection(
+  index: WebInspectionIndex,
+  toolName: string,
+  toolArgs: Record<string, unknown>,
+  parsedResult: unknown,
+  toolStatus: ToolExecutionLog['status']
+): void {
+  if (toolName !== 'web_inspect_url' || toolStatus !== 'ok' || !parsedResult || typeof parsedResult !== 'object') {
+    return;
+  }
+
+  const result = parsedResult as Record<string, unknown>;
+  const checkedUrl = normalizeInspectedUrl(result.requestedUrl ?? toolArgs.url);
+  const finalUrl = normalizeInspectedUrl(result.url);
+  const httpStatus = typeof result.status === 'number' ? result.status : 0;
+  if (!checkedUrl || !finalUrl || !httpStatus) return;
+
+  const inspection: WebEmbedInspection = {
+    checkedUrl,
+    finalUrl,
+    httpStatus,
+    pageTitle: typeof result.pageTitle === 'string' ? result.pageTitle : new URL(finalUrl).hostname,
+    iframeFriendly: result.iframeFriendly === true && httpStatus >= 200 && httpStatus < 300,
+    ...(typeof result.reason === 'string' ? { reason: result.reason } : {}),
+  };
+
+  index.set(checkedUrl, inspection);
+  index.set(finalUrl, inspection);
+}
+
+function prepareWebUiPresentation(
+  args: Record<string, unknown>,
+  inspections: WebInspectionIndex
+): {
+  webUi?: WebUiPayload;
+  result: Record<string, unknown>;
+  status: ToolExecutionLog['status'];
+} {
+  const parsedUi = parsePresentWebUiArgs(args);
+  if (!parsedUi) {
+    return { result: { error: 'Invalid WebUI payload.' }, status: 'error' };
+  }
+
+  if (parsedUi.kind === 'web_embed' && parsedUi.embedMode === 'webpage') {
+    const normalizedUrl = normalizeInspectedUrl(parsedUi.url);
+    const inspection = normalizedUrl ? inspections.get(normalizedUrl) : undefined;
+
+    if (!inspection) {
+      return {
+        result: {
+          error: 'Webpage embedding was blocked because this exact URL has not passed web_inspect_url in the current request. Inspect it first, then retry present_webui.',
+        },
+        status: 'error',
+      };
+    }
+
+    if (!inspection.iframeFriendly) {
+      return {
+        result: {
+          error: inspection.reason || `Webpage embedding was blocked by the preflight check (HTTP ${inspection.httpStatus}). Offer the user the original URL in a separate browser tab instead.`,
+          httpStatus: inspection.httpStatus,
+          checkedUrl: inspection.checkedUrl,
+        },
+        status: 'error',
+      };
+    }
+
+    const verifiedUi: WebUiPayload = {
+      ...parsedUi,
+      url: inspection.finalUrl,
+      inspection,
+    };
+    return {
+      webUi: verifiedUi,
+      result: {
+        prepared: verifiedUi.kind,
+        title: verifiedUi.title,
+        iframePreflight: 'passed',
+        httpStatus: inspection.httpStatus,
+        finalUrl: inspection.finalUrl,
+        note: 'The HTTP embedding-header preflight passed; browser rendering of cross-origin content is not verified.',
+      },
+      status: 'ok',
+    };
+  }
+
+  return {
+    webUi: parsedUi,
+    result: { prepared: parsedUi.kind, title: parsedUi.title },
+    status: 'ok',
+  };
+}
+
+function getPreparedWebUiText(webUi?: WebUiPayload): string {
+  if (!webUi) return 'Done.';
+  if (webUi.kind === 'web_embed' && webUi.embedMode === 'webpage') {
+    return `Prepared ${webUi.title} for display after the HTTP embedding-header check passed. The browser's cross-origin rendering is not independently verified.`;
+  }
+  return `Prepared ${webUi.title} for display.`;
+}
+
 function jsonSchemaToGeminiSchema(schema: Record<string, unknown> | undefined): Record<string, unknown> {
   if (!schema || typeof schema !== 'object') {
     return {
@@ -412,6 +530,7 @@ async function runGeminiMcpTurn(params: {
   ];
 
   const toolCalls: ToolExecutionLog[] = [];
+  const inspectedWebpages: WebInspectionIndex = new Map();
   let webUi: WebUiPayload | undefined;
   let finalText = '';
   let activeModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite' = 'gemini-4-hydrogen';
@@ -475,7 +594,8 @@ async function runGeminiMcpTurn(params: {
       const fnArgs = (call.args as Record<string, unknown>) || {};
 
       if (fnName === 'present_webui') {
-        const parsedUi = parsePresentWebUiArgs(fnArgs);
+        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
+        const parsedUi = presentation.webUi;
         if (parsedUi) {
           webUi = parsedUi;
         }
@@ -484,9 +604,9 @@ async function runGeminiMcpTurn(params: {
           serverId: 'webui-renderer',
           toolName: 'present_webui',
           args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: parsedUi ? { rendered: parsedUi.kind, title: parsedUi.title } : { error: 'Invalid WebUI payload' },
+          result: presentation.result,
           durationMs: 2,
-          status: parsedUi ? 'ok' : 'error',
+          status: presentation.status,
           timestamp: new Date().toISOString(),
         };
         toolCalls.push(uiLog);
@@ -499,6 +619,7 @@ async function runGeminiMcpTurn(params: {
         });
       } else {
         const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
+        recordWebInspection(inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
         toolCalls.push(log);
         responseParts.push({
           functionResponse: {
@@ -522,9 +643,7 @@ async function runGeminiMcpTurn(params: {
   }
 
   if (!finalText) {
-    finalText = webUi
-      ? `I have prepared the ${webUi.title} view for you.`
-      : 'Task completed via MCP tools.';
+    finalText = webUi ? getPreparedWebUiText(webUi) : 'Task completed via MCP tools.';
   }
 
   return {
@@ -577,6 +696,7 @@ async function runAnthropicApiTurn(params: {
   ];
 
   const toolCalls: ToolExecutionLog[] = [];
+  const inspectedWebpages: WebInspectionIndex = new Map();
   let webUi: WebUiPayload | undefined;
   let finalText = '';
 
@@ -626,16 +746,17 @@ async function runAnthropicApiTurn(params: {
       const fnName = tu.name || '';
       const fnArgs = tu.input || {};
       if (fnName === 'present_webui') {
-        const parsedUi = parsePresentWebUiArgs(fnArgs);
+        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
+        const parsedUi = presentation.webUi;
         if (parsedUi) webUi = parsedUi;
         const uiLog: ToolExecutionLog = {
           id: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           serverId: 'webui-renderer',
           toolName: 'present_webui',
           args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: parsedUi ? { rendered: parsedUi.kind } : { error: 'Invalid WebUI payload' },
+          result: presentation.result,
           durationMs: 2,
-          status: parsedUi ? 'ok' : 'error',
+          status: presentation.status,
           timestamp: new Date().toISOString(),
         };
         toolCalls.push(uiLog);
@@ -646,6 +767,7 @@ async function runAnthropicApiTurn(params: {
         });
       } else {
         const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
+        recordWebInspection(inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
         toolCalls.push(log);
         toolResults.push({
           type: 'tool_result',
@@ -659,7 +781,7 @@ async function runAnthropicApiTurn(params: {
   }
 
   return {
-    text: finalText || (webUi ? `Displayed ${webUi.title}.` : 'Done.'),
+    text: finalText || getPreparedWebUiText(webUi),
     engineUsed: 'Anthropic Claude API + MCP',
     toolCalls,
     webUi,
@@ -765,6 +887,7 @@ async function runOllamaTurn(params: { prompt: string; history: Array<{ role: 'u
     { role: 'user', content: params.prompt },
   ];
   const toolCalls: ToolExecutionLog[] = [];
+  const inspectedWebpages: WebInspectionIndex = new Map();
   let webUi: WebUiPayload | undefined;
   let finalText = '';
   for (let step = 0; step < 6; step++) {
@@ -796,23 +919,25 @@ async function runOllamaTurn(params: { prompt: string; history: Array<{ role: 'u
       try { fnArgs = typeof rawArgs === 'string' ? JSON.parse(rawArgs) as Record<string, unknown> : (rawArgs && typeof rawArgs === 'object' ? rawArgs : {}); } catch { fnArgs = {}; }
       let result: unknown;
       if (fnName === 'present_webui') {
-        const parsedUi = parsePresentWebUiArgs(fnArgs);
+        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
+        const parsedUi = presentation.webUi;
         if (parsedUi) webUi = parsedUi;
         const uiLog: ToolExecutionLog = {
           id: 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), serverId: 'webui-renderer', toolName: 'present_webui',
           args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: parsedUi ? { rendered: parsedUi.kind, title: parsedUi.title } : { error: 'Invalid WebUI payload' },
-          durationMs: 2, status: parsedUi ? 'ok' : 'error', timestamp: new Date().toISOString(),
+          result: presentation.result,
+          durationMs: 2, status: presentation.status, timestamp: new Date().toISOString(),
         };
         toolCalls.push(uiLog); result = uiLog.result;
       } else {
         const toolResult = await mcpManager.callTool(fnName, fnArgs);
+        recordWebInspection(inspectedWebpages, fnName, fnArgs, toolResult.parsedJson, toolResult.log.status);
         toolCalls.push(toolResult.log); result = toolResult.parsedJson;
       }
       messages.push({ role: 'tool', tool_name: fnName, content: typeof result === 'string' ? result : JSON.stringify(result ?? null) });
     }
   }
-  return { text: finalText || (webUi ? 'Displayed ' + webUi.title + '.' : 'Done.'), engineUsed: isCloud ? 'Ollama Cloud (' + model + ')' : 'Ollama Local (' + model + ')', toolCalls, webUi };
+  return { text: finalText || getPreparedWebUiText(webUi), engineUsed: isCloud ? 'Ollama Cloud (' + model + ')' : 'Ollama Local (' + model + ')', toolCalls, webUi };
 }
 async function runOpenRouterClaudeTurn(params: {
   prompt: string;
@@ -861,6 +986,7 @@ async function runOpenRouterClaudeTurn(params: {
   ];
 
   const toolCalls: ToolExecutionLog[] = [];
+  const inspectedWebpages: WebInspectionIndex = new Map();
   let webUi: WebUiPayload | undefined;
   let finalText = '';
 
@@ -922,16 +1048,17 @@ async function runOpenRouterClaudeTurn(params: {
       }
 
       if (fnName === 'present_webui') {
-        const parsedUi = parsePresentWebUiArgs(fnArgs);
+        const presentation = prepareWebUiPresentation(fnArgs, inspectedWebpages);
+        const parsedUi = presentation.webUi;
         if (parsedUi) webUi = parsedUi;
         const uiLog: ToolExecutionLog = {
           id: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           serverId: 'webui-renderer',
           toolName: 'present_webui',
           args: { kind: fnArgs.kind, title: fnArgs.title },
-          result: parsedUi ? { rendered: parsedUi.kind } : { error: 'Invalid WebUI payload' },
+          result: presentation.result,
           durationMs: 2,
-          status: parsedUi ? 'ok' : 'error',
+          status: presentation.status,
           timestamp: new Date().toISOString(),
         };
         toolCalls.push(uiLog);
@@ -942,6 +1069,7 @@ async function runOpenRouterClaudeTurn(params: {
         });
       } else {
         const { log, parsedJson } = await mcpManager.callTool(fnName, fnArgs);
+        recordWebInspection(inspectedWebpages, fnName, fnArgs, parsedJson, log.status);
         toolCalls.push(log);
         messages.push({
           role: 'tool',
@@ -953,7 +1081,7 @@ async function runOpenRouterClaudeTurn(params: {
   }
 
   return {
-    text: finalText || (webUi ? `Displayed ${webUi.title}.` : 'Done.'),
+    text: finalText || getPreparedWebUiText(webUi),
     engineUsed: `OpenRouter (${model})`,
     toolCalls,
     webUi,
