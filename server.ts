@@ -219,12 +219,17 @@ async function cleanupExpiredSessions(): Promise<void> {
 
 async function ensureRemoteMcpConnections(
   sessionId: string,
-  manager: McpHubManager
+  manager: McpHubManager,
+  retryConnectionId?: string
 ): Promise<void> {
   const tokens = connectedTokens.get(sessionId) || new Map<string, string>();
   const errors = connectionErrors.get(sessionId) || new Map<string, string>();
 
   for (const connection of oauthManager.getConnections(sessionId)) {
+    if (retryConnectionId && connection.id !== retryConnectionId) continue;
+    if (!retryConnectionId && errors.has(connection.id)) continue;
+    if (retryConnectionId === connection.id) errors.delete(connection.id);
+
     let accessToken: string;
     try {
       accessToken = await oauthManager.getAccessToken(sessionId, connection.id);
@@ -238,7 +243,7 @@ async function ensureRemoteMcpConnections(
       continue;
     }
 
-    if (tokens.get(connection.id) === accessToken) continue;
+    if (tokens.get(connection.id) === accessToken && retryConnectionId !== connection.id) continue;
     const existing = manager.listServers().find((server) =>
       server.name === connection.name && server.url === connection.url
     );
@@ -358,7 +363,11 @@ async function startServer() {
         }
         return res.type('text').status(400).send('OAuth callback did not include the authorization code and state. Return to Jarvis and try again.');
       }
-      await oauthManager.completeAuthorization(sessionId, code, state, responseIssuer);
+      const connection = await oauthManager.completeAuthorization(sessionId, code, state, responseIssuer);
+      for (const activeSessionId of sessionManagers.keys()) {
+        connectedTokens.get(activeSessionId)?.delete(connection.id);
+        connectionErrors.get(activeSessionId)?.delete(connection.id);
+      }
       return res.redirect('/?tab=mcp&oauth_connected=1');
     } catch (err) {
       return res.redirect('/?oauth_error=' + encodeURIComponent(err instanceof Error ? err.message : 'OAuth callback failed'));
@@ -443,9 +452,16 @@ async function startServer() {
       const engine = await getEngineStatus(mode);
       const sessionId = ensureSessionId(req, res);
       const listedServers = mcpManager.listServers();
+      const oauthConnections = oauthManager.getConnections(sessionId);
       const registeredServers = new Set(listedServers.map((server) => server.name + '|' + (server.url || '')));
       const errors = connectionErrors.get(sessionId) || new Map<string, string>();
-      const pendingOAuthServers = oauthManager.getConnections(sessionId)
+      const oauthManagedServers = listedServers.map((server) => ({
+        ...server,
+        oauthManaged: oauthConnections.some((connection) =>
+          connection.name === server.name && connection.url === server.url
+        ),
+      }));
+      const pendingOAuthServers = oauthConnections
         .filter((connection) => !registeredServers.has(connection.name + '|' + connection.url))
         .map((connection) => ({
           id: 'oauth-' + connection.id,
@@ -455,11 +471,12 @@ async function startServer() {
           url: connection.url,
           description: 'OAuth-authorized remote MCP server',
           tools: [],
+          oauthManaged: true,
           error: errors.get(connection.id) || 'OAuth authorization completed; MCP server connection is pending.',
         }));
       res.json({
         engine,
-        servers: [...listedServers, ...pendingOAuthServers],
+        servers: [...oauthManagedServers, ...pendingOAuthServers],
         recentLogs: mcpManager.getRecentToolLogs(),
         homeEntities: mcpManager.getHomeEntitiesSnapshot(),
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
@@ -661,6 +678,56 @@ async function startServer() {
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to add MCP server' });
+    }
+  });
+
+  app.post('/api/mcp/servers/:id/retry', async (req, res) => {
+    try {
+      const sessionId = ensureSessionId(req, res);
+      const manager = await getSessionMcpManager(sessionId);
+      const requestedId = String(req.params.id || '');
+      const existing = manager.listServers().find((server) => server.id === requestedId);
+      const connection = oauthManager.getConnections(sessionId).find((item) =>
+        requestedId === 'oauth-' + item.id ||
+        (existing && item.name === existing.name && item.url === existing.url)
+      );
+      if (!connection) {
+        return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
+      }
+
+      await ensureRemoteMcpConnections(sessionId, manager, connection.id);
+      const server = manager.listServers().find((item) =>
+        item.name === connection.name && item.url === connection.url
+      );
+      if (!server) {
+        const message = connectionErrors.get(sessionId)?.get(connection.id) ||
+          'The MCP server could not be reconnected. Check the endpoint and try again.';
+        return res.status(502).json({ error: message });
+      }
+      return res.json({ server: { ...server, oauthManaged: true } });
+    } catch (err) {
+      return res.status(500).json({ error: err instanceof Error ? err.message : 'MCP retry failed.' });
+    }
+  });
+
+  app.post('/api/mcp/servers/:id/reauthorize', async (req, res) => {
+    try {
+      const sessionId = ensureSessionId(req, res);
+      const requestedId = String(req.params.id || '');
+      const manager = await getSessionMcpManager(sessionId);
+      const existing = manager.listServers().find((server) => server.id === requestedId);
+      const connection = oauthManager.getConnections(sessionId).find((item) =>
+        requestedId === 'oauth-' + item.id ||
+        (existing && item.name === existing.name && item.url === existing.url)
+      );
+      if (!connection) {
+        return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
+      }
+
+      const result = await oauthManager.createReauthorizationUrl(sessionId, connection.id);
+      return res.json({ authorizationUrl: result.authorizationUrl });
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to reauthorize MCP server.' });
     }
   });
 

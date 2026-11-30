@@ -36,6 +36,7 @@ export interface McpServerSummary {
   description: string;
   tools: McpToolInfo[];
   error?: string;
+  oauthManaged?: boolean;
 }
 
 export interface ToolExecutionLog {
