@@ -1202,7 +1202,7 @@ export default function App() {
           </nav>
 
           {/* Zone 3: 1 Primary Action */}
-          <div className="shrink-0">
+          <div className="shrink-0 flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -1238,7 +1238,7 @@ export default function App() {
                 onClick={() => void handleLogout()}
                 aria-label="Sign out"
                 title="Sign out"
-                className="ml-2 p-2 rounded-lg border ui-control"
+                className="p-2 rounded-lg border ui-control"
               >
                 <LogOut className="w-4 h-4" />
               </button>
