@@ -175,7 +175,8 @@ export type WebUiPayload =
 export type EngineMode =
   | 'auto'
   | 'claude-code-cli'
-  | 'claude-docker-bridge'
+  | 'ollama-local'
+  | 'ollama-cloud'
   | 'openrouter-claude'
   | 'anthropic-api'
   | 'gemini-mcp';
@@ -185,8 +186,11 @@ export interface AgentEngineStatus {
   effectiveEngine: string;
   claudeCliAvailable: boolean;
   claudeCliVersion: string | null;
-  claudeDockerContainer: string | null;
-  claudeBridgeConfigured: boolean;
+  ollamaLocalConfigured: boolean;
+  ollamaLocalBaseUrl: string;
+  ollamaLocalModel: string;
+  ollamaCloudConfigured: boolean;
+  ollamaCloudModel: string;
   openRouterConfigured: boolean;
   openRouterModel: string;
   anthropicApiConfigured: boolean;
