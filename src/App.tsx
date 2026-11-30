@@ -60,7 +60,23 @@ export default function App() {
   const [speechDetected, setSpeechDetected] = useState(false);
 
   // Engine & MCP state
-  const [preferredMode, setPreferredMode] = useState<EngineMode>('auto');
+  const [preferredMode, setPreferredMode] = useState<EngineMode>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    try {
+      const saved = window.localStorage.getItem('jarvis-engine-mode');
+      const supportedModes: EngineMode[] = [
+        'auto',
+        'claude-code-cli',
+        'claude-docker-bridge',
+        'openrouter-claude',
+        'anthropic-api',
+        'gemini-mcp',
+      ];
+      return supportedModes.includes(saved as EngineMode) ? saved as EngineMode : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
   const [engineStatus, setEngineStatus] = useState<AgentEngineStatus | null>(null);
   const [servers, setServers] = useState<McpServerSummary[]>([]);
   const [recentLogs, setRecentLogs] = useState<ToolExecutionLog[]>([]);
@@ -1598,6 +1614,11 @@ export default function App() {
             activeTheme={theme}
             onChangeMode={(mode) => {
               setPreferredMode(mode);
+              try {
+                window.localStorage.setItem('jarvis-engine-mode', mode);
+              } catch {
+                // Keep the in-memory selection when browser storage is unavailable.
+              }
               void refreshStatus(mode);
             }}
             onChangeTheme={setTheme}
