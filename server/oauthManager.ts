@@ -172,10 +172,15 @@ export class JarvisOAuthManager {
   private readonly publicUrl: URL;
   private readonly redirectUri: string;
   private readonly dataFile: string;
+  private readonly registryFile: string;
+  private readonly encryptionKey: Buffer;
   private readonly sessions = new Map<string, JarvisSession>();
+  private readonly connections = new Map<string, OAuthMcpConnection>();
+  private readonly tokens = new Map<string, OAuthTokenSet>();
   private readonly clients = new Map<string, RegisteredClient>();
   private readonly metadata = new Map<string, AuthorizationServerMetadata>();
   private readonly refreshOperations = new Map<string, Promise<string>>();
+  private persistenceQueue: Promise<void> = Promise.resolve();
 
   constructor() {
     const publicUrlRaw = process.env.JARVIS_PUBLIC_URL?.trim() ||
@@ -191,10 +196,20 @@ export class JarvisOAuthManager {
     }
     this.redirectUri = new URL('/auth/callback', this.publicUrl).toString();
 
-    this.dataFile = path.resolve(
-      process.env.JARVIS_DATA_DIR?.trim() || path.join(process.cwd(), 'data'),
-      'oauth-clients.json'
-    );
+    const dataDir = path.resolve(process.env.JARVIS_DATA_DIR?.trim() || path.join(process.cwd(), 'data'));
+    this.dataFile = path.join(dataDir, 'oauth-clients.json');
+    this.registryFile = path.join(dataDir, 'mcp-registry.enc');
+    const configuredKey = process.env.JARVIS_TOKEN_ENCRYPTION_KEY?.trim() || '';
+    let encryptionKey: Buffer;
+    try {
+      encryptionKey = Buffer.from(configuredKey, 'base64');
+    } catch {
+      throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
+    }
+    if (!configuredKey || encryptionKey.length !== 32 || encryptionKey.toString('base64').replace(/=+$/, '') !== configuredKey.replace(/=+$/, '')) {
+      throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key. Generate one with: openssl rand -base64 32');
+    }
+    this.encryptionKey = encryptionKey;
   }
 
   getClientMetadata(): Record<string, unknown> | undefined {
@@ -216,23 +231,47 @@ export class JarvisOAuthManager {
   }
 
   async initialize(): Promise<void> {
+    await fs.mkdir(path.dirname(this.dataFile), { recursive: true, mode: 0o700 });
+    await fs.chmod(path.dirname(this.dataFile), 0o700);
     try {
       const raw = await fs.readFile(this.dataFile, 'utf8');
       const stored = JSON.parse(raw) as Record<string, RegisteredClient>;
       for (const [key, item] of Object.entries(stored)) {
-        if (
-          item &&
-          typeof item.clientId === 'string' &&
-          typeof item.issuer === 'string' &&
-          item.redirectUri === this.redirectUri &&
-          typeof item.scope === 'string'
-        ) {
-          this.clients.set(key, item);
-        }
+        if (item && typeof item.clientId === 'string' && typeof item.issuer === 'string' &&
+            item.redirectUri === this.redirectUri && typeof item.scope === 'string') this.clients.set(key, item);
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw new Error('Unable to read persisted OAuth client registrations: ' +
+          (error instanceof Error ? error.message : String(error)));
+      }
+    }
+    try {
+      const envelope = JSON.parse(await fs.readFile(this.registryFile, 'utf8')) as {
+        version?: number; iv?: string; tag?: string; ciphertext?: string;
+      };
+      if (envelope.version !== 1 || !envelope.iv || !envelope.tag || !envelope.ciphertext) {
+        throw new Error('Unsupported or malformed encrypted MCP registry.');
+      }
+      const decipher = crypto.createDecipheriv('aes-256-gcm', this.encryptionKey, Buffer.from(envelope.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
+      const plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final()]).toString('utf8');
+      const stored = JSON.parse(plaintext) as { connections?: OAuthMcpConnection[]; tokens?: Record<string, OAuthTokenSet> };
+      if (!Array.isArray(stored.connections) || !stored.tokens || typeof stored.tokens !== 'object') {
+        throw new Error('Encrypted MCP registry payload has an invalid shape.');
+      }
+      for (const item of stored.connections) {
+        if (item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.url === 'string' &&
+            ['streamable-http', 'stateless-http', 'sse'].includes(item.transport) && typeof item.issuer === 'string' &&
+            typeof item.clientId === 'string') this.connections.set(item.id, item);
+      }
+      for (const [id, token] of Object.entries(stored.tokens)) {
+        if (this.connections.has(id) && token && typeof token.accessToken === 'string' &&
+            typeof token.expiresAt === 'number' && typeof token.scope === 'string') this.tokens.set(id, token);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new Error('Unable to decrypt or load the persistent MCP registry. Check JARVIS_TOKEN_ENCRYPTION_KEY; no stored credentials were overwritten. ' +
           (error instanceof Error ? error.message : String(error)));
       }
     }
@@ -257,14 +296,14 @@ export class JarvisOAuthManager {
   }
 
   getConnections(sessionId: string): OAuthMcpConnection[] {
-    return [...this.requireSession(sessionId).connections.values()];
+    this.requireSession(sessionId);
+    return [...this.connections.values()];
   }
 
   getStatus(sessionId: string): OAuthConnectionStatus[] {
-    const session = this.getSession(sessionId);
-    if (!session) return [];
-    return [...session.connections.values()].map((connection) => {
-      const token = session.tokens.get(connection.id);
+    if (!this.getSession(sessionId)) return [];
+    return [...this.connections.values()].map((connection) => {
+      const token = this.tokens.get(connection.id);
       return {
         id: connection.id,
         name: connection.name,
@@ -382,9 +421,10 @@ export class JarvisOAuthManager {
       resource: pending.connection.resourceUri || pending.connection.url,
     });
     const payload = await this.postToken(pending.tokenEndpoint, body);
-    session.tokens.set(pending.connection.id, this.parseTokenSet(payload, pending.connection.scope || ''));
-    session.connections.set(pending.connection.id, pending.connection);
+    this.tokens.set(pending.connection.id, this.parseTokenSet(payload, pending.connection.scope || ''));
+    this.connections.set(pending.connection.id, pending.connection);
     session.lastActivityAt = Date.now();
+    await this.persistRegistry();
     return pending.connection;
   }
 
@@ -409,9 +449,9 @@ export class JarvisOAuthManager {
   }
 
   async getAccessToken(sessionId: string, connectionId: string): Promise<string> {
-    const session = this.requireSession(sessionId);
-    const connection = session.connections.get(connectionId);
-    const current = session.tokens.get(connectionId);
+    this.requireSession(sessionId);
+    const connection = this.connections.get(connectionId);
+    const current = this.tokens.get(connectionId);
     if (!connection || !current) {
       throw new Error('This MCP connection has not been authorized in the current browser session.');
     }
@@ -423,25 +463,23 @@ export class JarvisOAuthManager {
       throw new Error('The access token expired and this provider did not issue a refresh token. Reconnect the MCP server.');
     }
 
-    const key = sessionId + ':' + connectionId;
-    const existing = this.refreshOperations.get(key);
+    const existing = this.refreshOperations.get(connectionId);
     if (existing) return existing;
-    const operation = this.refreshAccessToken(session, connection, current);
-    this.refreshOperations.set(key, operation);
+    const operation = this.refreshAccessToken(connection, current);
+    this.refreshOperations.set(connectionId, operation);
     try {
       return await operation;
     } finally {
-      this.refreshOperations.delete(key);
+      this.refreshOperations.delete(connectionId);
     }
   }
 
-  removeConnection(sessionId: string, connectionId: string): void {
-    const session = this.requireSession(sessionId);
-    session.connections.delete(connectionId);
-    session.tokens.delete(connectionId);
-    for (const key of this.refreshOperations.keys()) {
-      if (key === sessionId + ':' + connectionId) this.refreshOperations.delete(key);
-    }
+  async removeConnection(sessionId: string, connectionId: string): Promise<void> {
+    this.requireSession(sessionId);
+    this.connections.delete(connectionId);
+    this.tokens.delete(connectionId);
+    this.refreshOperations.delete(connectionId);
+    await this.persistRegistry();
   }
 
   logout(sessionId: string): void {
@@ -678,7 +716,6 @@ export class JarvisOAuthManager {
   }
 
   private async refreshAccessToken(
-    session: JarvisSession,
     connection: OAuthMcpConnection,
     current: OAuthTokenSet
   ): Promise<string> {
@@ -695,12 +732,11 @@ export class JarvisOAuthManager {
       if (connection.scope) body.set('scope', connection.scope);
       const payload = await this.postToken(metadata.token_endpoint, body);
       const next = this.parseTokenSet(payload, connection.scope || '', current.refreshToken);
-      session.tokens.set(connection.id, next);
-      session.lastActivityAt = Date.now();
+      this.tokens.set(connection.id, next);
+      await this.persistRegistry();
       return next.accessToken;
     } catch (error) {
-      session.tokens.delete(connection.id);
-      throw new Error('The OAuth session for ' + connection.name + ' could not be refreshed. Reconnect it. ' +
+      throw new Error('The OAuth credentials for ' + connection.name + ' could not be refreshed. Reauthorize it if the provider revoked the grant. ' +
         (error instanceof Error ? error.message : String(error)));
     }
   }
@@ -761,6 +797,33 @@ export class JarvisOAuthManager {
       throw new Error(operation + ' failed (HTTP ' + response.status + '): ' + description);
     }
     return payload;
+  }
+
+  private async persistRegistry(): Promise<void> {
+    const snapshot = JSON.stringify({
+      connections: [...this.connections.values()],
+      tokens: Object.fromEntries(this.tokens.entries()),
+    });
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey, iv);
+    const ciphertext = Buffer.concat([cipher.update(snapshot, 'utf8'), cipher.final()]);
+    const envelope = JSON.stringify({
+      version: 1,
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+    }, null, 2);
+    this.persistenceQueue = this.persistenceQueue.then(async () => {
+      const directory = path.dirname(this.registryFile);
+      await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+      const temporary = this.registryFile + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
+      await fs.writeFile(temporary, envelope, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await fs.chmod(temporary, 0o600);
+      await fs.rename(temporary, this.registryFile);
+      await fs.chmod(this.registryFile, 0o600);
+      await fs.chmod(directory, 0o700);
+    });
+    await this.persistenceQueue;
   }
 
   private async persistClients(): Promise<void> {
