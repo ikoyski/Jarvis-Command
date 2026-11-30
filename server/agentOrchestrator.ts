@@ -508,7 +508,9 @@ async function runGeminiMcpTurn(params: {
             id: call.id,
             name: fnName,
             response:
-              typeof parsedJson === 'object' && parsedJson !== null
+              typeof parsedJson === 'object' &&
+              parsedJson !== null &&
+              !Array.isArray(parsedJson)
                 ? (parsedJson as Record<string, unknown>)
                 : { result: parsedJson },
           },
