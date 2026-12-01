@@ -14,7 +14,7 @@ import {
 import { useEffect, useRef } from 'react';
 import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/themes.ts';
 import { VOICE_PERSONAS } from '../config/voices.ts';
-import type { BrowserAction, ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
+import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
 
