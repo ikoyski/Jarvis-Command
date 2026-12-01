@@ -9,8 +9,11 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
 - **Acoustic Voice Console, 11 Personas & Open Convo VAD**
   - Built-in voice personas: **Jarvis (Iron Man Inspired)**, **Terran Adjutant (StarCraft)** (with real-time 68 Hz Web Audio ring modulation, metallic comb filters, and transmission chirps), **Terran Battlecruiser Commander** (with radio DSP saturation), **Eleanor (British Female)**, **Amara (West African)**, **Zuri (East African)**, **Wei (Chinese Accent)**, **Viktor (Russian Accent)**, **Camille (French Accent)**, **Arjun (Indian Male Accent)**, and **Tariq (Middle Eastern Accent)**, plus a **Custom Voice Designer**.
   - **Open Convo Mode**: Optional hands-free continuous voice loop using adaptive RMS noise-floor tracking and automatic pause detection (`1.15s` tail silence) so Jarvis automatically transcribes, replies, speaks aloud, and resumes listening.
-  - Neural TTS uses Gemini (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback on `v1beta`) with persona-specific style prompts, automatically falling back to accent-matched browser `speechSynthesis` voices if unavailable.
+  - Neural TTS uses a dedicated `GEMINI_TTS_API_KEY` (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback on `v1beta`) with persona-specific style prompts, automatically falling back to accent-matched browser `speechSynthesis` voices if unavailable. Set it equal to `GEMINI_API_KEY` to share usage, or use a different key to isolate TTS usage.
   - Voice input transcription uses Gemini (`gemini-3.5-transcribe`, with `gemini-3.1-flash-lite` and `gemini-4-hydrogen` fallbacks).
+  - **Browser Control**: Opens common web apps and arbitrary HTTP/HTTPS URLs in a new tab; the agent can show, hide, or toggle the WebUI. Visibility transitions are animated and honor reduced-motion preferences. A click-to-open fallback appears if a browser blocks an automatic new tab.
+  - **Web Search & Research**: Tavily Search and Extract tools support MCP-capable agent engines. Jarvis orchestrates multi-query research, source extraction, comparison, and citations itself.
+  - **Google Maps handoff**: Opens Maps searches and directions in the user's browser; interactive navigation uses Google Maps and browser location permissions.
   - **Multiline chat composer**: Auto-grows up to a bounded height, sends on **Enter**, inserts line breaks with **Shift+Enter**.
 
 - **5 HUD Themes & Collapsible Viewport-Locked Workspace**
@@ -29,7 +32,7 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - **Home Assistant MCP**: `ha_list_entities`, `ha_control_device`, `ha_activate_scene` (connects to live `HOME_ASSISTANT_URL` + `HOME_ASSISTANT_TOKEN` or stateful local MCP bridge).
   - **Workspace & Host MCP**: `workspace_list_files`, `workspace_read_file`, `system_runtime_metrics`.
   - **Spatial & Weather MCP**: `geo_compute_route` and `geo_open_meteo_weather` (live Open-Meteo forecasts).
-  - **Web & YouTube MCP**: `web_search_youtube` and `web_inspect_url` (SSRF-safe HTTP/CSP/X-Frame-Options inspector).
+  - **Web & YouTube MCP**: `web_search_youtube`, `web_inspect_url`, `web_search_tavily`, and `web_extract_tavily` (source-backed Tavily search and webpage extraction).
   - **Remote MCP Support**: Connect external endpoints via **Streamable HTTP** (auto-fallback), **Stateless HTTP (`POST` JSON-RPC)**, **SSE**, or export **Stdio Config** entries for Claude Code. Supports Bearer tokens, custom headers, or **OAuth 2.1 Authorization Code + PKCE** via popup flow.
 
 ---
@@ -41,7 +44,8 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
 ├── server.ts                       # Express API, per-session MCP locking, OAuth callbacks, Vite/dist serving
 ├── server/
 │   ├── authGate.ts                 # App password SHA-256 verification, rate limiting, signed cookies, Origin CSRF checks
-│   ├── agentOrchestrator.ts        # Multi-engine agent loops, MCP dispatch, present_webui & preflight enforcement
+│   ├── agentOrchestrator.ts        # Multi-engine agent loops, MCP/browser dispatch, WebUI presentation & preflight enforcement
+│   ├── browserControl.ts           # Direct natural-language browser command resolver
 │   ├── geminiClient.ts             # Gemini v1/v1beta clients, TTS synthesis, STT transcription, retry/backoff
 │   ├── mcpManager.ts               # Built-in MCP servers, remote HTTP/SSE JSON-RPC clients, SSRF DNS/IP validation
 │   └── oauthManager.ts             # Provider-neutral OAuth 2.1 discovery, CIMD, DCR, PKCE, AES-256-GCM registry
@@ -89,10 +93,12 @@ openssl rand -base64 32   # Paste into JARVIS_TOKEN_ENCRYPTION_KEY in .env
 
 ### 2. Configure Environment (`.env`)
 
-Edit `.env` and provide at least `GEMINI_API_KEY`:
+Edit `.env` and configure credentials for the features you use. `GEMINI_API_KEY` is used by the Gemini agent/transcription, `GEMINI_TTS_API_KEY` by neural TTS, and `TAVILY_API_KEY` by Web Search and Web Research:
 
 ```env
-GEMINI_API_KEY="your-gemini-api-key"
+GEMINI_API_KEY="your-gemini-agent-and-transcription-key"
+GEMINI_TTS_API_KEY="your-gemini-tts-key" # May be the same key as above
+TAVILY_API_KEY="your-tavily-key"
 
 # Required in production: 64-char SHA-256 hash of your Jarvis application password
 JARVIS_APP_PASSWORD_HASH=""
