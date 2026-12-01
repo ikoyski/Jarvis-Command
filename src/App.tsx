@@ -282,6 +282,7 @@ export default function App() {
         }
 
         const blockedBrowserActions: BrowserAction[] = [];
+        const browserOutcomeMessages: string[] = [];
         for (const action of data.browserActions || []) {
           if (action.action === 'show_webui') {
             setIsWebUiOpen(true);
@@ -294,21 +295,29 @@ export default function App() {
               const parsed = new URL(action.url);
               if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
               const opened = window.open(parsed.toString(), '_blank');
+              const destination = action.label || parsed.hostname;
               if (opened) {
                 opened.opener = null;
+                browserOutcomeMessages.push(`Opened ${destination} in a new browser tab.`);
               } else {
                 blockedBrowserActions.push({ ...action, url: parsed.toString() });
+                browserOutcomeMessages.push(`Your browser blocked opening ${destination} automatically. Use the link below to open it.`);
               }
             } catch {
               setErrorBanner('Jarvis could not open that browser URL because it was invalid.');
+              browserOutcomeMessages.push('Jarvis could not open the requested website because its URL was invalid.');
             }
           }
         }
 
-        if (blockedBrowserActions.length > 0) {
+        // The server can only queue a browser action; only this client knows whether
+        // window.open actually succeeded. Replace optimistic assistant wording when
+        // a popup is blocked so the chat and spoken response report the real outcome.
+        if (browserOutcomeMessages.length > 0 && (blockedBrowserActions.length > 0 || assistantMsg.engineUsed === 'Browser Control')) {
+          assistantMsg.text = browserOutcomeMessages.join(' ');
           setMessages((prev) => prev.map((message) =>
             message.id === assistantMsg.id
-              ? { ...message, browserFallbacks: blockedBrowserActions }
+              ? { ...message, text: assistantMsg.text, ...(blockedBrowserActions.length > 0 ? { browserFallbacks: blockedBrowserActions } : {}) }
               : message
           ));
         }
