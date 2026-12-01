@@ -17,9 +17,9 @@ import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
 
 function renderMessageText(text: string) {
-  const parts = text.split(/(https?:\\/\\/[^\\s<>\"']+)/gi);
+  const parts = text.split(/(https?:\/\/[^\s<>"']+)/gi);
   return parts.map((part, index) => {
-    if (!/^https?:\\/\\//i.test(part)) return part;
+    if (!/^https?:\/\//i.test(part)) return part;
     const trailing = part.match(/[),.;!?]+$/)?.[0] || '';
     const url = trailing ? part.slice(0, -trailing.length) : part;
     try {
@@ -404,6 +404,7 @@ export function ConsoleWorkspace({
 
       <section
         aria-hidden={!isWebUiOpen}
+        inert={!isWebUiOpen}
         className={"min-w-0 flex flex-col gap-3 min-h-0 h-[78dvh] lg:h-full overflow-hidden webui-stage " + (isWebUiOpen ? 'opacity-100 translate-x-0 max-h-[78dvh] lg:max-h-full' : 'opacity-0 translate-x-3 max-h-0 pointer-events-none')}
       >
           {webUiHistory.length > 0 && (
