@@ -1,4 +1,5 @@
-import { Check, Copy, Cpu, Terminal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, Cpu, Terminal } from 'lucide-react';
+import type { AiProviderId } from '../types/providers.ts';
 import { useState } from 'react';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
@@ -7,6 +8,8 @@ interface EngineConfigViewProps {
   preferredMode: EngineMode;
   claudeMcpConfig: Record<string, unknown>;
   onChangeMode: (mode: EngineMode) => void;
+  autoProviderOrder: AiProviderId[];
+  onChangeAutoProviderOrder: (order: AiProviderId[]) => void;
 }
 
 const ENGINE_OPTIONS: Array<{
@@ -18,8 +21,8 @@ const ENGINE_OPTIONS: Array<{
   {
     mode: 'auto',
     title: 'Auto Agent Router',
-    subtitle: 'Claude Code CLI -> OpenRouter -> Ollama Local -> Ollama Cloud -> Anthropic -> Gemini 4',
-    detail: 'Routes through available engines, preferring local inference before cloud services.',
+    subtitle: 'Configurable provider priority with automatic fallback',
+    detail: 'Tries configured and available AI providers in your chosen order. Manual provider selection bypasses automatic routing.',
   },
   {
     mode: 'claude-code-cli',
@@ -62,6 +65,8 @@ export function EngineConfigView({
   preferredMode,
   claudeMcpConfig,
   onChangeMode,
+  autoProviderOrder,
+  onChangeAutoProviderOrder,
 }: EngineConfigViewProps) {
   const [copied, setCopied] = useState(false);
   const configText = JSON.stringify(claudeMcpConfig, null, 2);
@@ -94,6 +99,20 @@ export function EngineConfigView({
           </div>
         )}
       </div>
+
+      <section className="p-5 rounded-xl border ui-surface space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries providers when Agent Engine is set to Auto.</p></div>
+          <span className={preferredMode === 'auto' ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{preferredMode === 'auto' ? 'Automatic routing active' : 'Manual provider selected'}</span></div>
+        <div className="space-y-2">{autoProviderOrder.map((provider, index) => {
+          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI', 'openrouter-claude': 'OpenRouter', 'ollama-local': 'Ollama Local', 'ollama-cloud': 'Ollama Cloud', 'anthropic-api': 'Anthropic API', 'gemini-mcp': 'Gemini + MCP' };
+          const configured = provider === 'claude-code-cli' ? Boolean(status?.claudeCliAvailable) : provider === 'openrouter-claude' ? Boolean(status?.openRouterConfigured) : provider === 'ollama-local' ? Boolean(status?.ollamaLocalConfigured) : provider === 'ollama-cloud' ? Boolean(status?.ollamaCloudConfigured) : provider === 'anthropic-api' ? Boolean(status?.anthropicApiConfigured) : Boolean(status?.geminiConfigured);
+          const move = (direction: -1 | 1) => { const next = [...autoProviderOrder]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; onChangeAutoProviderOrder(next); };
+          return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 text-sm ui-text-primary">{labels[provider]}</span>
+            <span className={configured ? 'text-[10px] ui-status-ok' : 'text-[10px] ui-text-muted'}>{configured ? 'Configured' : 'Unavailable'}</span>
+            <button type="button" aria-label={'Move ' + labels[provider] + ' up'} disabled={index === 0} onClick={() => move(-1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowUp className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-label={'Move ' + labels[provider] + ' down'} disabled={index === autoProviderOrder.length - 1} onClick={() => move(1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowDown className="w-3.5 h-3.5" /></button></div>;
+        })}</div><p className="text-[11px] ui-text-muted">Auto mode skips unconfigured providers and continues after provider errors. Gemini + MCP is the final built-in fallback. Priority is saved in this browser.</p>
+      </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {ENGINE_OPTIONS.map((opt) => {
@@ -155,6 +174,11 @@ export function EngineConfigView({
         })}
       </div>
 
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-5 rounded-xl border ui-surface space-y-2"><h2 className="text-base font-semibold ui-text-primary">Web Search Provider</h2><div className="flex items-center justify-between gap-3"><span className="text-sm ui-text-primary">Tavily</span><span className={status?.tavilyConfigured ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{status?.tavilyConfigured ? 'Configured' : 'Not configured'}</span></div><p className="text-xs ui-text-muted">Search providers are independent of AI providers. Additional search adapters can be added without changing the AI router.</p></div>
+        <div className="p-5 rounded-xl border ui-surface space-y-2"><h2 className="text-base font-semibold ui-text-primary">Web Research Executor</h2><div className="flex items-center justify-between gap-3"><span className="text-sm ui-text-primary">Jarvis-managed research</span><span className="text-xs ui-status-ok">Active strategy</span></div><p className="text-xs ui-text-muted">Jarvis orchestrates queries, source extraction, comparison, and synthesis. Research execution is independent from the selected search provider.</p></div>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="p-5 rounded-xl border ui-surface space-y-4">
           <h2 className="text-base font-semibold ui-text-primary">Host & LAN Connections</h2>
@@ -179,6 +203,7 @@ export function EngineConfigView({
                   : 'Optional · Set OPENROUTER_API_KEY'}
               </span>
             </div>
+            <div className="py-2.5 flex items-center justify-between"><span className="ui-text-muted">Tavily Web Search</span><span className={status?.tavilyConfigured ? 'ui-status-ok' : 'ui-text-secondary'}>{status?.tavilyConfigured ? 'Configured' : 'Set TAVILY_API_KEY'}</span></div>
             <div className="py-2.5 flex items-center justify-between">
               <span className="ui-text-muted">Home Assistant LAN Bridge</span>
               <span
@@ -198,9 +223,9 @@ export function EngineConfigView({
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="ui-text-muted">Gemini Agent & Voice TTS</span>
+              <span className="ui-text-muted">Gemini Agent</span>
               <span className={status?.geminiConfigured ? 'ui-status-ok' : 'ui-status-warn'}>
-                {status?.geminiConfigured ? 'Ready' : 'Configure GEMINI_API_KEY in Secrets'}
+                {status?.geminiConfigured ? 'Configured' : 'Configure GEMINI_API_KEY in Secrets'}
               </span>
             </div>
           </div>
