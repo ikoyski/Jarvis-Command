@@ -17,6 +17,7 @@ import { DEFAULT_VOICE_ID, VOICE_PERSONAS } from './config/voices.ts';
 import { useVoiceEngine } from './hooks/useVoiceEngine.ts';
 import type {
   AgentEngineStatus,
+  BrowserAction,
   ChatMessage,
   EngineMode,
   HomeEntity,
@@ -76,6 +77,7 @@ export default function App() {
   const [activeWebUi, setActiveWebUi] = useState<WebUiPayload | null>(null);
   const [webUiHistory, setWebUiHistory] = useState<WebUiPayload[]>([]);
   const [isWebUiOpen, setIsWebUiOpen] = useState(false);
+  const [pendingBrowserAction, setPendingBrowserAction] = useState<BrowserAction | null>(null);
   const [theme, setTheme] = useState<ThemeId>(() => {
     if (typeof window === 'undefined') return DEFAULT_THEME_ID;
     const saved = window.localStorage.getItem('jarvis-theme') as ThemeId | null;
@@ -221,6 +223,7 @@ export default function App() {
           engineUsed?: string;
           toolCalls?: ToolExecutionLog[];
           webUi?: WebUiPayload;
+          browserActions?: BrowserAction[];
           homeEntities?: HomeEntity[];
           recentLogs?: ToolExecutionLog[];
           error?: string;
@@ -249,6 +252,30 @@ export default function App() {
           setActiveWebUi(data.webUi);
           setWebUiHistory((prev) => [data.webUi!, ...prev.slice(0, 5)]);
           setIsWebUiOpen(true);
+        }
+
+        for (const action of data.browserActions || []) {
+          if (action.action === 'show_webui') {
+            setIsWebUiOpen(true);
+          } else if (action.action === 'hide_webui') {
+            setIsWebUiOpen(false);
+          } else if (action.action === 'toggle_webui') {
+            setIsWebUiOpen((open) => !open);
+          } else if (action.action === 'open_url' && action.url) {
+            try {
+              const parsed = new URL(action.url);
+              if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
+              const opened = window.open(parsed.toString(), '_blank');
+              if (opened) {
+                opened.opener = null;
+                setPendingBrowserAction(null);
+              } else {
+                setPendingBrowserAction(action);
+              }
+            } catch {
+              setErrorBanner('Jarvis could not open that browser URL because it was invalid.');
+            }
+          }
         }
 
         if (autoSpeak && assistantMsg.text) {
@@ -377,6 +404,8 @@ export default function App() {
           }}
           isWebUiOpen={isWebUiOpen}
           onToggleWebUi={() => setIsWebUiOpen((open) => !open)}
+          pendingBrowserAction={pendingBrowserAction}
+          onDismissPendingBrowserAction={() => setPendingBrowserAction(null)}
           activityState={activityState}
           audioLevel={voice.audioLevel}
           voiceLabel={activeVoiceLabel}
