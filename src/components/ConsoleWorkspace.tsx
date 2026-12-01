@@ -2,7 +2,6 @@ import {
   ArrowUpRight,
   Mic,
   MicOff,
-  Palette,
   PanelRightClose,
   PanelRightOpen,
   Radio,
@@ -11,7 +10,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { THEME_OPTIONS, type ThemeId } from '../config/themes.ts';
+import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/themes.ts';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
@@ -113,7 +112,7 @@ export function ConsoleWorkspace({
       <section
         className={`${
           isWebUiOpen ? 'lg:col-span-5' : 'lg:col-span-12'
-        } flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-200`}
+        } flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-200 theme-panel-frame`}
       >
         <div className="px-3 sm:px-5 pt-3.5 pb-3 border-b ui-border flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 shrink-0">
           <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
@@ -134,24 +133,30 @@ export function ConsoleWorkspace({
               {customStylePrompt && <option value="custom">Custom Persona</option>}
             </select>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Palette className="w-3.5 h-3.5 ui-accent-text shrink-0" aria-hidden="true" />
-              <label htmlFor="console-theme-select" className="sr-only">
-                Console Theme
-              </label>
-              <select
-                id="console-theme-select"
-                value={theme}
-                onChange={(e) => onChangeTheme(e.target.value as ThemeId)}
-                className="max-w-[132px] px-2.5 py-1.5 text-xs rounded-md border ui-control focus:outline-none"
-              >
-                {THEME_OPTIONS.map((t) => (
+            <label htmlFor="console-theme-select" className="sr-only">
+              Console Theme
+            </label>
+            <select
+              id="console-theme-select"
+              value={theme}
+              onChange={(e) => onChangeTheme(e.target.value as ThemeId)}
+              className="shrink-0 max-w-[164px] px-2.5 py-1.5 text-xs rounded-md border ui-control focus:outline-none"
+            >
+              <optgroup label="Lightweight">
+                {LIGHTWEIGHT_THEMES.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.label}
                   </option>
                 ))}
-              </select>
-            </div>
+              </optgroup>
+              <optgroup label="Animated">
+                {ANIMATED_THEMES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -208,6 +213,7 @@ export function ConsoleWorkspace({
             state={activityState}
             audioLevel={audioLevel}
             voiceLabel={voiceLabel}
+            theme={theme}
             continuousMode={continuousVoice}
             continuousActive={isContinuousSession}
             speechDetected={speechDetected}
@@ -367,7 +373,7 @@ export function ConsoleWorkspace({
             </div>
           )}
 
-          <div className="flex-1 min-h-0 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-hidden rounded-xl theme-panel-frame">
             <DynamicWebUiStage
               webUi={activeWebUi}
               homeEntities={homeEntities}

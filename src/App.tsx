@@ -3,9 +3,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssistantActivityState } from './components/AcousticCore.tsx';
 import { ConsoleWorkspace } from './components/ConsoleWorkspace.tsx';
 import { EngineConfigView } from './components/EngineConfigView.tsx';
+import { LcarsFrame } from './components/LcarsChrome.tsx';
 import { McpHubView } from './components/McpHubView.tsx';
+import { ThemeBackdrop } from './components/ThemeBackdrop.tsx';
 import { VoiceStudioView } from './components/VoiceStudioView.tsx';
-import { DEFAULT_THEME_ID, THEME_OPTIONS, type ThemeId } from './config/themes.ts';
+import {
+  DEFAULT_THEME_ID,
+  THEME_OPTIONS,
+  isDarkTheme,
+  type ThemeId,
+} from './config/themes.ts';
 import { DEFAULT_VOICE_ID, VOICE_PERSONAS } from './config/voices.ts';
 import { useVoiceEngine } from './hooks/useVoiceEngine.ts';
 import type {
@@ -158,7 +165,7 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme;
-    root.classList.toggle('dark', theme !== 'light');
+    root.classList.toggle('dark', isDarkTheme(theme));
     try {
       window.localStorage.setItem('jarvis-theme', theme);
     } catch {
@@ -320,12 +327,138 @@ export default function App() {
     }
   };
 
+  const tabItems = [
+    { id: 'console', label: 'Console' },
+    { id: 'voices', label: 'Voice Studio' },
+    { id: 'mcp', label: 'MCP Hub' },
+    { id: 'engine', label: 'Agent Engine' },
+  ] as const;
+
+  const activeTabLabel = tabItems.find((item) => item.id === activeTab)?.label || 'Console';
+
+  const workspaceBody = (
+    <>
+      {errorBanner && (
+        <div className="mb-3 px-4 py-2.5 rounded-lg border ui-status-error-box text-xs flex items-center justify-between gap-4 shrink-0">
+          <span>{errorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            className="hover:underline font-medium whitespace-nowrap"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {activeTab === 'console' && (
+        <ConsoleWorkspace
+          selectedVoiceId={selectedVoiceId}
+          useCustomVoice={useCustomVoice}
+          customStylePrompt={customStylePrompt}
+          onSelectVoice={(val) => {
+            if (val === 'custom') {
+              setUseCustomVoice(true);
+            } else {
+              setUseCustomVoice(false);
+              setSelectedVoiceId(val);
+            }
+          }}
+          theme={theme}
+          onChangeTheme={setTheme}
+          continuousVoice={voice.continuousVoice}
+          isContinuousSession={voice.isContinuousSession}
+          speechDetected={voice.speechDetected}
+          onToggleContinuousMode={voice.toggleContinuousMode}
+          autoSpeak={autoSpeak}
+          onToggleAutoSpeak={() => {
+            if (autoSpeak) voice.stopSpeaking();
+            setAutoSpeak((s) => !s);
+          }}
+          isWebUiOpen={isWebUiOpen}
+          onToggleWebUi={() => setIsWebUiOpen((open) => !open)}
+          activityState={activityState}
+          audioLevel={voice.audioLevel}
+          voiceLabel={activeVoiceLabel}
+          onToggleListening={() => {
+            setErrorBanner(null);
+            void voice.toggleListening();
+          }}
+          onStopSpeaking={() =>
+            voice.stopSpeaking({ resumeContinuous: voice.isContinuousActive() })
+          }
+          messages={messages}
+          inputText={inputText}
+          onChangeInputText={setInputText}
+          onSendPrompt={(text) => void sendPrompt(text)}
+          onUnlockAudio={() => void voice.ensureRunningAudioContext()}
+          onSpeakMessage={(text) => void voice.playTtsAudio({ text })}
+          activeWebUi={activeWebUi}
+          webUiHistory={webUiHistory}
+          onSelectWebUi={(payload, openStage) => {
+            setActiveWebUi(payload);
+            if (openStage) setIsWebUiOpen(true);
+          }}
+          homeEntities={homeEntities}
+          onControlHomeEntity={handleControlHomeEntity}
+          onActivateScene={handleActivateScene}
+        />
+      )}
+
+      {activeTab === 'voices' && (
+        <VoiceStudioView
+          selectedVoiceId={selectedVoiceId}
+          customStylePrompt={customStylePrompt}
+          customPrebuiltVoice={customPrebuiltVoice}
+          useCustomVoice={useCustomVoice}
+          onSelectPreset={(id) => {
+            setUseCustomVoice(false);
+            setSelectedVoiceId(id);
+          }}
+          onApplyCustomVoice={(prebuilt, style) => {
+            setCustomPrebuiltVoice(prebuilt);
+            setCustomStylePrompt(style);
+            setUseCustomVoice(true);
+          }}
+          onAuditionVoice={voice.playTtsAudio}
+        />
+      )}
+
+      {activeTab === 'mcp' && (
+        <McpHubView
+          servers={servers}
+          recentLogs={recentLogs}
+          onRefresh={() => refreshStatus()}
+          onCallTool={handleCallMcpTool}
+        />
+      )}
+
+      {activeTab === 'engine' && (
+        <EngineConfigView
+          status={engineStatus}
+          preferredMode={preferredMode}
+          claudeMcpConfig={claudeMcpConfig}
+          onChangeMode={(mode) => {
+            setPreferredMode(mode);
+            try {
+              window.localStorage.setItem('jarvis-engine-mode', mode);
+            } catch {
+              // Keep the in-memory selection when browser storage is unavailable.
+            }
+            void refreshStatus(mode);
+          }}
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       className={`${
         activeTab === 'console' ? 'lg:h-dvh lg:overflow-hidden min-h-dvh' : 'min-h-dvh'
-      } flex flex-col ui-canvas`}
+      } relative flex flex-col ui-canvas`}
     >
+      <ThemeBackdrop theme={theme} activityState={activityState} />
       <header className="border-b ui-header backdrop-blur-sm sticky top-0 z-30 shrink-0">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-x-8 sm:py-3.5">
           <a
@@ -343,22 +476,23 @@ export default function App() {
             aria-label="Main navigation"
             className="order-3 basis-full min-w-0 flex items-center gap-5 overflow-x-auto whitespace-nowrap pb-1 text-sm font-medium [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:order-none sm:basis-auto sm:flex-1 sm:justify-center sm:gap-6 sm:pb-0"
           >
-            {(
-              [
-                { id: 'console', label: 'Console' },
-                { id: 'voices', label: 'Voice Studio' },
-                { id: 'mcp', label: 'MCP Hub' },
-                { id: 'engine', label: 'Agent Engine' },
-              ] as const
-            ).map((item) => (
+            {tabItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === item.id
-                    ? 'ui-accent-border ui-text-primary'
-                    : 'border-transparent ui-text-muted hover:ui-text-primary'
+                className={`${
+                  theme === 'startrek'
+                    ? `px-3 py-1 rounded-full transition-colors whitespace-nowrap shrink-0 ${
+                        activeTab === item.id
+                          ? 'bg-[#ff9900] text-black font-semibold'
+                          : 'bg-[#1a1f36] text-[#ffd27d] hover:bg-[#9999ff] hover:text-black'
+                      }`
+                    : `py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                        activeTab === item.id
+                          ? 'ui-accent-border ui-text-primary'
+                          : 'border-transparent ui-text-muted hover:ui-text-primary'
+                      }`
                 }`}
               >
                 {item.label}
@@ -374,7 +508,9 @@ export default function App() {
                 setErrorBanner(null);
                 void voice.toggleListening();
               }}
-              className={`px-4 py-2 text-xs font-medium rounded-lg transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
+              className={`px-4 py-2 text-xs font-medium ${
+                theme === 'startrek' ? 'rounded-full' : 'rounded-lg'
+              } transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 ${
                 voice.isContinuousSession || activityState === 'listening'
                   ? 'bg-red-500 text-white hover:bg-red-400'
                   : 'ui-accent-btn'
@@ -412,125 +548,28 @@ export default function App() {
         </div>
       </header>
 
-      <main
-        className={
-          activeTab === 'console'
-            ? 'flex-1 min-h-0 flex flex-col max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4'
-            : 'flex-1 max-w-[1440px] w-full mx-auto px-6 py-6'
-        }
-      >
-        {errorBanner && (
-          <div className="mb-3 px-4 py-2.5 rounded-lg border ui-status-error-box text-xs flex items-center justify-between gap-4 shrink-0">
-            <span>{errorBanner}</span>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="hover:underline font-medium whitespace-nowrap"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {activeTab === 'console' && (
-          <ConsoleWorkspace
-            selectedVoiceId={selectedVoiceId}
-            useCustomVoice={useCustomVoice}
-            customStylePrompt={customStylePrompt}
-            onSelectVoice={(val) => {
-              if (val === 'custom') {
-                setUseCustomVoice(true);
-              } else {
-                setUseCustomVoice(false);
-                setSelectedVoiceId(val);
-              }
-            }}
-            theme={theme}
-            onChangeTheme={setTheme}
-            continuousVoice={voice.continuousVoice}
-            isContinuousSession={voice.isContinuousSession}
-            speechDetected={voice.speechDetected}
-            onToggleContinuousMode={voice.toggleContinuousMode}
-            autoSpeak={autoSpeak}
-            onToggleAutoSpeak={() => {
-              if (autoSpeak) voice.stopSpeaking();
-              setAutoSpeak((s) => !s);
-            }}
-            isWebUiOpen={isWebUiOpen}
-            onToggleWebUi={() => setIsWebUiOpen((open) => !open)}
+      {theme === 'startrek' ? (
+        <main className="relative z-10 flex-1 min-h-0 flex flex-col">
+          <LcarsFrame
+            activeTabLabel={activeTabLabel}
             activityState={activityState}
-            audioLevel={voice.audioLevel}
-            voiceLabel={activeVoiceLabel}
-            onToggleListening={() => {
-              setErrorBanner(null);
-              void voice.toggleListening();
-            }}
-            onStopSpeaking={() =>
-              voice.stopSpeaking({ resumeContinuous: voice.isContinuousActive() })
-            }
-            messages={messages}
-            inputText={inputText}
-            onChangeInputText={setInputText}
-            onSendPrompt={(text) => void sendPrompt(text)}
-            onUnlockAudio={() => void voice.ensureRunningAudioContext()}
-            onSpeakMessage={(text) => void voice.playTtsAudio({ text })}
-            activeWebUi={activeWebUi}
-            webUiHistory={webUiHistory}
-            onSelectWebUi={(payload, openStage) => {
-              setActiveWebUi(payload);
-              if (openStage) setIsWebUiOpen(true);
-            }}
-            homeEntities={homeEntities}
-            onControlHomeEntity={handleControlHomeEntity}
-            onActivateScene={handleActivateScene}
-          />
-        )}
-
-        {activeTab === 'voices' && (
-          <VoiceStudioView
-            selectedVoiceId={selectedVoiceId}
-            customStylePrompt={customStylePrompt}
-            customPrebuiltVoice={customPrebuiltVoice}
-            useCustomVoice={useCustomVoice}
-            onSelectPreset={(id) => {
-              setUseCustomVoice(false);
-              setSelectedVoiceId(id);
-            }}
-            onApplyCustomVoice={(prebuilt, style) => {
-              setCustomPrebuiltVoice(prebuilt);
-              setCustomStylePrompt(style);
-              setUseCustomVoice(true);
-            }}
-            onAuditionVoice={voice.playTtsAudio}
-          />
-        )}
-
-        {activeTab === 'mcp' && (
-          <McpHubView
-            servers={servers}
-            recentLogs={recentLogs}
-            onRefresh={() => refreshStatus()}
-            onCallTool={handleCallMcpTool}
-          />
-        )}
-
-        {activeTab === 'engine' && (
-          <EngineConfigView
-            status={engineStatus}
-            preferredMode={preferredMode}
-            claudeMcpConfig={claudeMcpConfig}
-            onChangeMode={(mode) => {
-              setPreferredMode(mode);
-              try {
-                window.localStorage.setItem('jarvis-engine-mode', mode);
-              } catch {
-                // Keep the in-memory selection when browser storage is unavailable.
-              }
-              void refreshStatus(mode);
-            }}
-          />
-        )}
-      </main>
+            mcpServerCount={engineStatus?.mcpServerCount ?? servers.filter((s) => s.status === 'connected').length}
+            effectiveEngine={engineStatus?.effectiveEngine}
+          >
+            {workspaceBody}
+          </LcarsFrame>
+        </main>
+      ) : (
+        <main
+          className={
+            activeTab === 'console'
+              ? 'relative z-10 flex-1 min-h-0 flex flex-col max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4'
+              : 'relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-6 py-6'
+          }
+        >
+          {workspaceBody}
+        </main>
+      )}
     </div>
   );
 }

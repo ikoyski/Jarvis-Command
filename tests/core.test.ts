@@ -14,6 +14,13 @@ import {
 import { AppAuthGate } from '../server/authGate.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
+import {
+  ANIMATED_THEMES,
+  LIGHTWEIGHT_THEMES,
+  THEME_OPTIONS,
+  isAnimatedTheme,
+  isDarkTheme,
+} from '../src/config/themes.ts';
 
 test('validateExternalUrl blocks loopback, private, CGNAT, metadata, and IPv6-mapped SSRF targets', () => {
   const blocked = [
@@ -230,4 +237,23 @@ test('JarvisOAuthManager initializes cleanly in temp data dir and protects misma
     else process.env.JARVIS_TOKEN_ENCRYPTION_KEY = prevKey;
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('theme catalog cleanly separates Lightweight and Animated tiers and dark-mode flags', () => {
+  assert.deepEqual(
+    LIGHTWEIGHT_THEMES.map((t) => t.id),
+    ['dark', 'light']
+  );
+  assert.deepEqual(
+    ANIMATED_THEMES.map((t) => t.id),
+    ['dark-v2', 'light-v2', 'matrix', 'startrek', 'stark', 'terran', 'zerg', 'protoss']
+  );
+  assert.equal(THEME_OPTIONS.length, LIGHTWEIGHT_THEMES.length + ANIMATED_THEMES.length);
+  assert.equal(isAnimatedTheme('dark'), false);
+  assert.equal(isAnimatedTheme('light'), false);
+  assert.equal(isAnimatedTheme('dark-v2'), true);
+  assert.equal(isAnimatedTheme('protoss'), true);
+  assert.equal(isDarkTheme('light'), false);
+  assert.equal(isDarkTheme('light-v2'), false);
+  assert.equal(isDarkTheme('stark'), true);
 });

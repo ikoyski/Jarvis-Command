@@ -1,5 +1,6 @@
 import { Mic, MicOff, Volume2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import type { ThemeId } from '../config/themes.ts';
 
 export type AssistantActivityState = 'idle' | 'listening' | 'thinking' | 'speaking';
 
@@ -7,6 +8,7 @@ interface AcousticCoreProps {
   state: AssistantActivityState;
   audioLevel: number;
   voiceLabel: string;
+  theme?: ThemeId;
   continuousMode?: boolean;
   continuousActive?: boolean;
   speechDetected?: boolean;
@@ -18,6 +20,7 @@ export function AcousticCore({
   state,
   audioLevel,
   voiceLabel,
+  theme,
   continuousMode = false,
   continuousActive = false,
   speechDetected = false,
@@ -27,6 +30,7 @@ export function AcousticCore({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const levelRef = useRef(audioLevel);
   const stateRef = useRef(state);
+  const themeRef = useRef<ThemeId | undefined>(theme);
 
   useEffect(() => {
     levelRef.current = audioLevel;
@@ -37,6 +41,10 @@ export function AcousticCore({
   }, [state]);
 
   useEffect(() => {
+    themeRef.current = theme;
+  }, [theme]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -45,24 +53,45 @@ export function AcousticCore({
     let rafId = 0;
     let phase = 0;
     let smoothedLevel = 0;
+    let reducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    const mq =
+      typeof window !== 'undefined' && window.matchMedia
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    const handleMotionChange = () => {
+      if (mq) reducedMotion = mq.matches;
+    };
+    mq?.addEventListener('change', handleMotionChange);
 
     const render = () => {
-      const dpr = window.devicePixelRatio || 1;
+      rafId = requestAnimationFrame(render);
+      if (document.hidden) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const size = 220;
-      if (canvas.width !== size * dpr) {
-        canvas.width = size * dpr;
-        canvas.height = size * dpr;
+      if (canvas.width !== Math.floor(size * dpr)) {
+        canvas.width = Math.floor(size * dpr);
+        canvas.height = Math.floor(size * dpr);
       }
+
       ctx.save();
-      ctx.scale(dpr, dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, size, size);
 
       const styles = getComputedStyle(document.documentElement);
       const accentColor = styles.getPropertyValue('--accent').trim() || '#38bdf8';
+      const solidAccent = styles.getPropertyValue('--accent-solid').trim() || accentColor;
       const okColor = styles.getPropertyValue('--status-ok').trim() || '#34d399';
       const warnColor = styles.getPropertyValue('--status-warn').trim() || '#fbbf24';
       const ringMuted =
         styles.getPropertyValue('--ring-muted').trim() || 'rgba(148, 163, 184, 0.16)';
+
+      const activeTheme =
+        themeRef.current ||
+        ((document.documentElement.dataset.theme as ThemeId | undefined) ?? 'dark');
 
       const cx = size / 2;
       const cy = size / 2;
@@ -70,70 +99,358 @@ export function AcousticCore({
       smoothedLevel += (targetLevel - smoothedLevel) * 0.22;
       const currentState = stateRef.current;
 
-      phase += currentState === 'thinking' ? 0.07 : currentState === 'idle' ? 0.015 : 0.045;
+      if (!reducedMotion) {
+        phase += currentState === 'thinking' ? 0.065 : currentState === 'idle' ? 0.016 : 0.045;
+      }
 
-      // Subtle outer telemetry ring
-      ctx.beginPath();
-      ctx.arc(cx, cy, 88, 0, Math.PI * 2);
-      ctx.strokeStyle = ringMuted;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Segmented orbital arc
-      const arcColor =
+      const primaryColor =
         currentState === 'speaking'
           ? okColor
           : currentState === 'thinking'
             ? warnColor
             : accentColor;
 
-      ctx.globalAlpha = currentState === 'idle' ? 0.42 : 0.9;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 78, phase, phase + Math.PI * 1.15);
-      ctx.strokeStyle = arcColor;
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      if (activeTheme === 'matrix') {
+        // Phosphor digital oscilloscope + perimeter hex ticks
+        ctx.beginPath();
+        ctx.arc(cx, cy, 92, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(34, 197, 94, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(cx, cy, 78, phase + Math.PI * 1.35, phase + Math.PI * 1.85);
-      ctx.strokeStyle = arcColor;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+        ctx.save();
+        ctx.globalAlpha = currentState === 'idle' ? 0.55 : 0.95;
+        ctx.strokeStyle = primaryColor;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 84, phase, phase + Math.PI * 1.9);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
 
-      // Harmonic radial bars reacting to real mic/TTS amplitude
-      const barCount = 48;
-      const baseRadius = 50;
-      for (let i = 0; i < barCount; i++) {
-        const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
-        const wave = Math.sin(angle * 4 + phase * 2.2) * 0.5 + 0.5;
-        const amp =
-          currentState === 'idle'
-            ? 3 + wave * 3
-            : currentState === 'thinking'
-              ? 6 + wave * 10
-              : 5 + smoothedLevel * 28 * (0.45 + wave * 0.75);
+        const barCount = 60;
+        const baseRadius = 50;
+        for (let i = 0; i < barCount; i++) {
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 6 + phase * 3) * 0.5 + 0.5;
+          const amp =
+            currentState === 'idle'
+              ? 3 + wave * 5
+              : currentState === 'thinking'
+                ? 7 + wave * 12
+                : 6 + smoothedLevel * 30 * (0.4 + wave * 0.8);
 
-        const x1 = cx + Math.cos(angle) * baseRadius;
-        const y1 = cy + Math.sin(angle) * baseRadius;
-        const x2 = cx + Math.cos(angle) * (baseRadius + amp);
-        const y2 = cy + Math.sin(angle) * (baseRadius + amp);
+          const x1 = cx + Math.cos(angle) * baseRadius;
+          const y1 = cy + Math.sin(angle) * baseRadius;
+          const x2 = cx + Math.cos(angle) * (baseRadius + amp);
+          const y2 = cy + Math.sin(angle) * (baseRadius + amp);
+
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = i % 5 === 0 ? '#dcfce7' : primaryColor;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      } else if (activeTheme === 'startrek') {
+        // LCARS amber & periwinkle swept sensor arcs
+        ctx.lineCap = 'butt';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 89, phase * 0.8, phase * 0.8 + Math.PI * 0.85);
+        ctx.strokeStyle = '#ff9900';
+        ctx.lineWidth = 6;
+        ctx.stroke();
 
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.strokeStyle = arcColor;
-        ctx.lineWidth = 2;
-        ctx.lineCap = 'round';
+        ctx.arc(cx, cy, 89, phase * 0.8 + Math.PI, phase * 0.8 + Math.PI * 1.78);
+        ctx.strokeStyle = '#9999ff';
+        ctx.lineWidth = 6;
         ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 78, -phase * 0.6, -phase * 0.6 + Math.PI * 0.55);
+        ctx.strokeStyle = '#55ccff';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        const barCount = 44;
+        const baseRadius = 48;
+        for (let i = 0; i < barCount; i++) {
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 3 + phase * 2.4) * 0.5 + 0.5;
+          const amp =
+            currentState === 'idle'
+              ? 4 + wave * 4
+              : currentState === 'thinking'
+                ? 7 + wave * 11
+                : 5 + smoothedLevel * 26 * (0.45 + wave * 0.75);
+
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
+          ctx.lineTo(
+            cx + Math.cos(angle) * (baseRadius + amp),
+            cy + Math.sin(angle) * (baseRadius + amp)
+          );
+          ctx.strokeStyle = i % 2 === 0 ? '#ff9900' : '#9999ff';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+        }
+      } else if (activeTheme === 'stark') {
+        // Calm avionics radial instrument: 72 hairline ticks + single-hue cyan (amber strictly on thinking)
+        const starkPrimary =
+          currentState === 'thinking'
+            ? '#f59e0b'
+            : currentState === 'speaking'
+              ? okColor
+              : '#22d3ee';
+
+        ctx.strokeStyle =
+          currentState === 'thinking' ? 'rgba(245, 158, 11, 0.35)' : 'rgba(34, 211, 238, 0.24)';
+        ctx.lineWidth = 1;
+        for (let t = 0; t < 72; t++) {
+          const a = (t / 72) * Math.PI * 2;
+          const r1 = t % 6 === 0 ? 89 : t % 2 === 0 ? 93 : 95;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+          ctx.lineTo(cx + Math.cos(a) * 98, cy + Math.sin(a) * 98);
+          ctx.stroke();
+        }
+
+        // Crisp segmented instrument rings
+        ctx.beginPath();
+        ctx.arc(cx, cy, 83, phase * 0.75, phase * 0.75 + Math.PI * 0.9);
+        ctx.strokeStyle = starkPrimary;
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 83, phase * 0.75 + Math.PI * 1.12, phase * 0.75 + Math.PI * 1.85);
+        ctx.strokeStyle = starkPrimary;
+        ctx.lineWidth = 1.75;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 74, -phase, -phase + Math.PI * 0.72);
+        ctx.strokeStyle =
+          currentState === 'thinking' ? 'rgba(245, 158, 11, 0.75)' : 'rgba(34, 211, 238, 0.45)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+
+        const barCount = 52;
+        const baseRadius = 49;
+        for (let i = 0; i < barCount; i++) {
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 4 + phase * 2.4) * 0.5 + 0.5;
+          const amp =
+            currentState === 'idle'
+              ? 3 + wave * 3.5
+              : currentState === 'thinking'
+                ? 6 + wave * 11
+                : 5 + smoothedLevel * 27 * (0.45 + wave * 0.75);
+
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
+          ctx.lineTo(
+            cx + Math.cos(angle) * (baseRadius + amp),
+            cy + Math.sin(angle) * (baseRadius + amp)
+          );
+          ctx.strokeStyle = starkPrimary;
+          ctx.lineWidth = 1.75;
+          ctx.stroke();
+        }
+      } else if (activeTheme === 'terran') {
+        // Dominion tactical radar sweep + crosshair rings
+        ctx.strokeStyle = 'rgba(74, 222, 128, 0.25)';
+        ctx.lineWidth = 1;
+        for (const r of [64, 88]) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(cx - 94, cy);
+        ctx.lineTo(cx + 94, cy);
+        ctx.moveTo(cx, cy - 94);
+        ctx.lineTo(cx, cy + 94);
+        ctx.stroke();
+
+        // Radar sweep wedge
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(phase * 1.15);
+        const wedge = ctx.createLinearGradient(0, 0, 88, 0);
+        wedge.addColorStop(0, 'rgba(74, 222, 128, 0.34)');
+        wedge.addColorStop(1, 'rgba(74, 222, 128, 0.04)');
+        ctx.fillStyle = wedge;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, 88, -0.45, 0.03);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        const barCount = 48;
+        const baseRadius = 48;
+        for (let i = 0; i < barCount; i++) {
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 4 + phase * 2.5) * 0.5 + 0.5;
+          const amp =
+            currentState === 'idle'
+              ? 3 + wave * 3.5
+              : currentState === 'thinking'
+                ? 6 + wave * 11
+                : 5 + smoothedLevel * 28 * (0.4 + wave * 0.8);
+
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
+          ctx.lineTo(
+            cx + Math.cos(angle) * (baseRadius + amp),
+            cy + Math.sin(angle) * (baseRadius + amp)
+          );
+          ctx.strokeStyle = i % 3 === 0 ? '#eab308' : '#4ade80';
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+        }
+      } else if (activeTheme === 'zerg') {
+        // Bioluminescent organic hive membrane + pulsing spore satellites
+        for (let ring = 0; ring < 2; ring++) {
+          ctx.beginPath();
+          const steps = 64;
+          const baseR = ring === 0 ? 64 : 80;
+          for (let i = 0; i <= steps; i++) {
+            const angle = (i / steps) * Math.PI * 2;
+            const lobe =
+              Math.sin(angle * 5 + phase * (ring === 0 ? 2 : -1.5)) *
+              (ring === 0 ? 4 + smoothedLevel * 18 : 3 + smoothedLevel * 12);
+            const r = baseR + lobe;
+            const x = cx + Math.cos(angle) * r;
+            const y = cy + Math.sin(angle) * r;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = ring === 0 ? '#a3e635' : 'rgba(192, 132, 252, 0.72)';
+          ctx.lineWidth = ring === 0 ? 2.2 : 1.5;
+          ctx.stroke();
+        }
+
+        // Orbiting bioluminescent hive nodes
+        for (let n = 0; n < 6; n++) {
+          const a = (n / 6) * Math.PI * 2 + phase * 0.75;
+          const r = 88 + Math.sin(phase * 2 + n) * 4;
+          ctx.fillStyle = n % 2 === 0 ? '#a3e635' : '#c084fc';
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (activeTheme === 'protoss') {
+        // Khalai golden octagonal filigree + psionic cyan diamond warp reticle
+        const drawPoly = (sides: number, radius: number, rot: number, color: string, lw: number) => {
+          ctx.beginPath();
+          for (let i = 0; i <= sides; i++) {
+            const a = (i / sides) * Math.PI * 2 + rot;
+            const x = cx + Math.cos(a) * radius;
+            const y = cy + Math.sin(a) * radius;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = color;
+          ctx.lineWidth = lw;
+          ctx.stroke();
+        };
+
+        drawPoly(8, 88, phase * 0.4, 'rgba(250, 204, 21, 0.72)', 1.8);
+        drawPoly(4, 78, -phase * 0.65, 'rgba(56, 189, 248, 0.68)', 1.6);
+
+        const barCount = 48;
+        const baseRadius = 49;
+        for (let i = 0; i < barCount; i++) {
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 4 + phase * 2.2) * 0.5 + 0.5;
+          const amp =
+            currentState === 'idle'
+              ? 3.5 + wave * 3.5
+              : currentState === 'thinking'
+                ? 6 + wave * 10
+                : 5 + smoothedLevel * 28 * (0.45 + wave * 0.75);
+
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
+          ctx.lineTo(
+            cx + Math.cos(angle) * (baseRadius + amp),
+            cy + Math.sin(angle) * (baseRadius + amp)
+          );
+          ctx.strokeStyle = i % 6 === 0 ? '#facc15' : primaryColor;
+          ctx.lineWidth = 2;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
+      } else {
+        // Lightweight Dark/Light + elevated Dark v2 / Light v2
+        const isV2 = activeTheme === 'dark-v2' || activeTheme === 'light-v2';
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 88, 0, Math.PI * 2);
+        ctx.strokeStyle = ringMuted;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.globalAlpha = currentState === 'idle' ? (isV2 ? 0.58 : 0.42) : 0.9;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 78, phase, phase + Math.PI * 1.15);
+        ctx.strokeStyle = primaryColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 78, phase + Math.PI * 1.35, phase + Math.PI * 1.85);
+        ctx.strokeStyle = primaryColor;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        if (isV2) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, 94, -phase * 0.75, -phase * 0.75 + Math.PI * 0.65);
+          ctx.strokeStyle = solidAccent;
+          ctx.lineWidth = 1.25;
+          ctx.stroke();
+        }
+
+        const barCount = isV2 ? 56 : 48;
+        const baseRadius = 50;
+        for (let i = 0; i < barCount; i++) {
+          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 4 + phase * 2.2) * 0.5 + 0.5;
+          const amp =
+            currentState === 'idle'
+              ? 3 + wave * 3
+              : currentState === 'thinking'
+                ? 6 + wave * 10
+                : 5 + smoothedLevel * 28 * (0.45 + wave * 0.75);
+
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
+          ctx.lineTo(
+            cx + Math.cos(angle) * (baseRadius + amp),
+            cy + Math.sin(angle) * (baseRadius + amp)
+          );
+          ctx.strokeStyle = primaryColor;
+          ctx.lineWidth = 2;
+          ctx.lineCap = 'round';
+          ctx.stroke();
+        }
       }
 
       ctx.globalAlpha = 1;
       ctx.restore();
-      rafId = requestAnimationFrame(render);
     };
 
     rafId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      mq?.removeEventListener('change', handleMotionChange);
+    };
   }, []);
 
   const statusText =
