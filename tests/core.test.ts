@@ -140,6 +140,65 @@ test('present_webui preflight blocks unchecked webpages and permits verified or 
   );
   assert.equal(blocked.status, 'error');
   assert.equal(blocked.webUi, undefined);
+  assert.equal(blocked.fallbackBrowserUrl, undefined);
+
+  recordWebInspection(
+    inspections,
+    'web_inspect_url',
+    { url: 'https://example.org/docs' },
+    {
+      requestedUrl: 'https://example.org/docs',
+      url: 'https://example.org/docs',
+      status: 200,
+      pageTitle: 'Docs',
+      iframeFriendly: false,
+      reason: 'The site prohibits framing.',
+    },
+    'ok'
+  );
+  const blockedWithFallback = prepareWebUiPresentation(
+    {
+      kind: 'web_embed',
+      title: 'Docs',
+      subtitle: 'Example',
+      payloadJson: JSON.stringify({ url: 'https://example.org/docs', embedMode: 'webpage' }),
+    },
+    inspections
+  );
+  assert.equal(blockedWithFallback.status, 'error');
+  assert.equal(blockedWithFallback.webUi, undefined);
+  assert.equal(blockedWithFallback.fallbackBrowserUrl, 'https://example.org/docs');
+  assert.deepEqual(blockedWithFallback.result.browserFallback, {
+    status: 'queued',
+    url: 'https://example.org/docs',
+    note: 'A browser-tab fallback has been queued for the client. Do not claim it has opened; the client will report success or show a click-to-open fallback.',
+  });
+
+  const unavailableInspections: WebInspectionIndex = new Map();
+  recordWebInspection(
+    unavailableInspections,
+    'web_inspect_url',
+    { url: 'https://example.org/unavailable' },
+    {
+      requestedUrl: 'https://example.org/unavailable',
+      url: 'https://example.org/unavailable',
+      status: 503,
+      pageTitle: 'Unavailable',
+      iframeFriendly: false,
+    },
+    'ok'
+  );
+  const unavailable = prepareWebUiPresentation(
+    {
+      kind: 'web_embed',
+      title: 'Unavailable',
+      subtitle: 'Example',
+      payloadJson: JSON.stringify({ url: 'https://example.org/unavailable', embedMode: 'webpage' }),
+    },
+    unavailableInspections
+  );
+  assert.equal(unavailable.status, 'error');
+  assert.equal(unavailable.fallbackBrowserUrl, undefined);
 
   recordWebInspection(
     inspections,
