@@ -598,3 +598,21 @@
     display: none;
   }
 }
+
+
+/* Reversible WebUI stage transitions. Hidden content cannot intercept pointer input. */
+.webui-grid {
+  transition: grid-template-columns 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.webui-stage {
+  transition:
+    opacity 260ms ease,
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-height 320ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .webui-grid,
+  .webui-stage {
+    transition: none !important;
+  }
+}
