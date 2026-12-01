@@ -208,17 +208,54 @@ export class AppAuthGate {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Jarvis Command — Sign in</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090e18;color:#e5e7eb;font:15px system-ui,sans-serif}
-main{width:min(92vw,390px);padding:32px;border:1px solid #293548;border-radius:16px;background:#111a29;box-shadow:0 24px 70px #0006}
-h1{margin:0 0 8px;font-size:24px}p{color:#9ca3af;line-height:1.5}label{display:block;margin:24px 0 8px;font-size:13px}
-input{width:100%;padding:12px;border:1px solid #46556c;border-radius:8px;background:#0b1220;color:#fff;font:inherit}
-button{width:100%;margin-top:16px;padding:12px;border:0;border-radius:8px;background:#38bdf8;color:#082032;font-weight:700;cursor:pointer}
-#error{min-height:20px;color:#f87171;font-size:13px}
+:root{color-scheme:dark;--bg:#060a12;--panel:rgba(10,18,33,.82);--line:rgba(56,189,248,.22);--cyan:#38bdf8;--text:#f1f5f9;--muted:#94a3b8}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--bg)}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;overflow:hidden;padding:24px;background:radial-gradient(ellipse at 50% 42%,rgba(14,116,144,.16),transparent 48%),radial-gradient(ellipse at 12% 12%,rgba(37,99,235,.12),transparent 38%),linear-gradient(145deg,#060a12 0%,#0a1324 52%,#050914 100%);color:var(--text);font:15px/1.5 "Plus Jakarta Sans",Inter,ui-sans-serif,system-ui,sans-serif}
+body:before,body:after{content:"";position:fixed;inset:-35%;pointer-events:none;z-index:0}
+body:before{background:repeating-linear-gradient(0deg,transparent 0 47px,rgba(56,189,248,.045) 48px),repeating-linear-gradient(90deg,transparent 0 47px,rgba(56,189,248,.045) 48px);mask-image:radial-gradient(ellipse at center,#000 10%,transparent 68%);animation:grid-drift 34s linear infinite}
+body:after{inset:auto;width:min(70vw,720px);aspect-ratio:1;border:1px solid rgba(56,189,248,.12);border-radius:50%;box-shadow:0 0 0 48px rgba(56,189,248,.025),0 0 0 96px rgba(56,189,248,.018),0 0 100px rgba(14,165,233,.08);animation:orbit 42s linear infinite}
+.ambient{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.ambient i{position:absolute;display:block;width:3px;height:3px;border-radius:50%;background:#7dd3fc;box-shadow:0 0 12px 2px rgba(56,189,248,.6);opacity:.5;animation:float 12s ease-in-out infinite}
+.ambient i:nth-child(1){left:12%;top:22%;animation-delay:-2s}.ambient i:nth-child(2){left:82%;top:18%;animation-delay:-7s}.ambient i:nth-child(3){left:72%;top:78%;animation-delay:-4s}.ambient i:nth-child(4){left:22%;top:82%;animation-delay:-9s}.ambient i:nth-child(5){left:50%;top:12%;animation-delay:-5s}
+main{position:relative;z-index:1;width:min(100%,440px);padding:clamp(30px,5vw,48px);border:1px solid var(--line);border-radius:24px;background:linear-gradient(145deg,rgba(15,27,47,.92),var(--panel));box-shadow:0 30px 100px rgba(0,0,0,.58),inset 0 1px rgba(255,255,255,.055),0 0 70px rgba(14,165,233,.075);backdrop-filter:blur(24px);animation:card-enter .8s cubic-bezier(.2,.8,.2,1) both}
+main:before{content:"";position:absolute;left:12%;right:12%;top:-1px;height:1px;background:linear-gradient(90deg,transparent,rgba(125,211,252,.9),transparent);box-shadow:0 0 18px rgba(56,189,248,.55)}
+.brand{display:flex;align-items:center;gap:15px;margin-bottom:34px}
+.emblem{display:grid;place-items:center;width:54px;height:54px;flex:0 0 auto;border:1px solid rgba(56,189,248,.42);border-radius:17px;background:linear-gradient(145deg,rgba(14,165,233,.2),rgba(30,64,175,.12));box-shadow:inset 0 0 22px rgba(56,189,248,.1),0 0 28px rgba(14,165,233,.12)}
+.emblem svg{width:32px;height:32px;filter:drop-shadow(0 0 7px rgba(56,189,248,.8))}
+.eyebrow{margin:0 0 3px;color:#7dd3fc;font-size:10px;font-weight:800;letter-spacing:.24em;text-transform:uppercase}
+h1{margin:0;font-size:clamp(24px,5vw,30px);line-height:1.15;letter-spacing:-.045em;font-weight:750}
+.intro{margin:0 0 28px;color:#a8b8cc;font-size:14px}
+.status{display:flex;align-items:center;gap:8px;margin:0 0 24px;color:#7dd3fc;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:#34d399;box-shadow:0 0 12px #34d399;animation:pulse 2s ease-in-out infinite}
+label{display:block;margin:0 0 9px;color:#cbd5e1;font-size:12px;font-weight:700;letter-spacing:.04em}
+.field{position:relative}
+input{width:100%;height:54px;padding:0 16px;border:1px solid rgba(100,116,139,.48);border-radius:12px;outline:none;background:rgba(3,9,20,.72);color:#f8fafc;font:inherit;transition:border-color .2s,box-shadow .2s,background .2s}
+input::placeholder{color:#64748b}
+input:hover{border-color:rgba(56,189,248,.48)}
+input:focus{border-color:var(--cyan);background:rgba(5,14,28,.96);box-shadow:0 0 0 4px rgba(56,189,248,.12),0 0 24px rgba(14,165,233,.1)}
+button{position:relative;width:100%;min-height:54px;margin-top:18px;overflow:hidden;border:1px solid rgba(125,211,252,.48);border-radius:12px;background:linear-gradient(110deg,#0284c7,#0ea5e9 48%,#2563eb);color:#f8fafc;font:inherit;font-size:14px;font-weight:800;letter-spacing:.04em;cursor:pointer;box-shadow:0 10px 28px rgba(2,132,199,.25),inset 0 1px rgba(255,255,255,.22);transition:transform .2s,filter .2s,box-shadow .2s}
+button:before{content:"";position:absolute;inset:0;transform:translateX(-120%);background:linear-gradient(100deg,transparent,rgba(255,255,255,.24),transparent);transition:transform .65s}
+button:hover{transform:translateY(-2px);filter:brightness(1.12);box-shadow:0 14px 34px rgba(2,132,199,.34),inset 0 1px rgba(255,255,255,.24)}
+button:hover:before{transform:translateX(120%)}
+button:active{transform:translateY(0)}
+button:disabled{opacity:.65;cursor:wait;transform:none}
+#error{min-height:22px;margin:14px 0 0;color:#fda4af;font-size:12px}
+.footer{margin:20px 0 0;color:#64748b;font-size:10px;letter-spacing:.08em;text-align:center;text-transform:uppercase}
+@keyframes card-enter{from{opacity:0;transform:translateY(22px) scale(.985);filter:blur(8px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}
+@keyframes grid-drift{to{transform:translate3d(48px,48px,0)}}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@keyframes float{0%,100%{transform:translate3d(0,0,0);opacity:.25}50%{transform:translate3d(14px,-22px,0);opacity:.8}}
+@keyframes pulse{0%,100%{opacity:.55;box-shadow:0 0 6px #34d399}50%{opacity:1;box-shadow:0 0 15px #34d399}}
+@media(max-width:520px){body{padding:18px}main{border-radius:20px}.brand{margin-bottom:28px}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 </style>
 </head>
-<body><main><h1>Jarvis Command</h1><p>Enter the application password to continue.</p>
-<form id="login"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
-<button type="submit">Sign in</button><p id="error" role="alert"></p></form></main>
+<body><div class="ambient" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><main>
+<div class="brand"><div class="emblem" aria-hidden="true"><svg viewBox="0 0 40 40" fill="none"><path d="M20 3.5 34.3 11.7v16.6L20 36.5 5.7 28.3V11.7L20 3.5Z" stroke="#7dd3fc" stroke-width="1.4"/><circle cx="20" cy="20" r="9.2" stroke="#38bdf8" stroke-width="1.5"/><circle cx="20" cy="20" r="3.4" fill="#7dd3fc"/><path d="M20 7v4m0 18v4M7 20h4m18 0h4" stroke="#38bdf8" stroke-width="1.5" stroke-linecap="round"/></svg></div><div><p class="eyebrow">Personal command interface</p><h1>Jarvis Command</h1></div></div>
+<p class="status">Secure session gateway</p><p class="intro">Welcome back. Authenticate to access your command environment.</p>
+<form id="login"><label for="password">Application password</label><div class="field"><input id="password" name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required autofocus></div>
+<button type="submit">Authenticate <span aria-hidden="true">→</span></button><p id="error" role="alert" aria-live="polite"></p></form><p class="footer">Encrypted session · Authorized access only</p></main>
 <script>
 document.getElementById('login').addEventListener('submit',async(e)=>{e.preventDefault();const button=e.target.querySelector('button');const error=document.getElementById('error');button.disabled=true;error.textContent='';
 try{const response=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('password').value})});const data=await response.json();if(!response.ok)throw new Error(data.error||'Sign-in failed.');window.location.replace('/');}
