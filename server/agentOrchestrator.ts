@@ -168,7 +168,7 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `For places and routes, use Tavily to research public place information when appropriate and offer Google Maps for interactive, user-location-aware search or directions. Do not invent the user's location, distances, travel times, or live availability. A Google Maps handoff is not a Maps API route calculation.`,
     `Whenever displaying a visual page, dashboard, map, code view, YouTube video, webpage, or structured briefing improves comprehension—or whenever the user asks to "show", "display", "open", "play", "watch", "map", or "visualize" something—call the \`present_webui\` tool with a complete payload matching one of the supported kinds (\`home_dashboard\`, \`tactical_map\`, \`analytics_dashboard\`, \`code_workspace\`, \`briefing_page\`, or \`web_embed\`).`,
     `When the user asks to open or play a YouTube video (e.g. "open a YouTube video about..."), first call \`web_search_youtube\` to obtain a real playable \`videoId\` and \`url\`, then call \`present_webui\` with \`kind: "web_embed"\` and \`embedMode: "youtube"\`.`,
-    `For every webpage embed (not YouTube), you MUST call \`web_inspect_url\` on the exact URL immediately before \`present_webui\`. Never skip this check. Only call \`present_webui\` if inspection returns HTTP 2xx and \`iframeFriendly: true\`. If inspection confirms that embedding is blocked, call \`present_webui\` with the same URL so the server can queue a browser-tab fallback automatically; do not claim the page has opened. If inspection itself fails, explain the failure and ask before attempting a browser open. The client will report whether the queued popup opened or was blocked.`,
+    `For every webpage embed (not YouTube), you MUST call \`web_inspect_url\` on the exact URL immediately before deciding how to present it. Never skip this check. If inspection returns HTTP 2xx and \`iframeFriendly: true\`, call \`present_webui\` to embed the page. If inspection completes with HTTP 2xx but \`iframeFriendly: false\`, also call \`present_webui\` with the same URL; the server will reject the iframe and queue a browser-tab fallback automatically. Do not make a second browser_control call for that same URL and do not claim it has opened. If inspection fails or the page does not return HTTP 2xx, explain the failure and do not claim a browser open. The client will report whether a queued popup opened or was blocked.`,
     `When the user requests a weather map or other provider map, prefer the provider's official widget/embed URL over its ordinary homepage or forecast page. Do not invent an embed URL; inspect the exact official URL before presenting it.`,
     `A successful \`present_webui\` response means the view was prepared and its HTTP embedding-header preflight passed; it does NOT prove that a cross-origin page rendered in the browser. Never claim that a webpage or map is visibly loaded unless that is independently confirmed.`,
     `Active MCP tools:\n${toolListText}`,
@@ -446,7 +446,9 @@ export function prepareWebUiPresentation(
     }
 
     if (!inspection.iframeFriendly) {
-      const fallbackUrl = normalizeInspectedUrl(inspection.finalUrl);
+      const fallbackUrl = inspection.httpStatus >= 200 && inspection.httpStatus < 300
+        ? normalizeInspectedUrl(inspection.finalUrl)
+        : undefined;
       const safeFallbackUrl = fallbackUrl && !new URL(fallbackUrl).username && !new URL(fallbackUrl).password
         ? fallbackUrl
         : undefined;
