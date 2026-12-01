@@ -5,14 +5,12 @@ import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrator.ts';
 import { AppAuthGate } from './server/authGate.ts';
-import {
-  TtsQuotaError,
-  synthesizePersonaSpeech,
-  transcribeAudioClip,
-} from './server/geminiClient.ts';
+import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
+import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
 import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
+import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
 import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
 const authGate = new AppAuthGate();
@@ -497,12 +495,13 @@ async function startServer() {
 
   app.post('/api/assistant/chat', async (req, res) => {
     try {
-      const { prompt, history, voiceId, customPersona, engineMode } = req.body as {
+      const { prompt, history, voiceId, customPersona, engineMode, autoProviderOrder } = req.body as {
         prompt?: string;
         history?: Array<{ role: 'user' | 'assistant'; text: string }>;
         voiceId?: string;
         customPersona?: Partial<VoicePersona>;
         engineMode?: EngineMode;
+        autoProviderOrder?: AiProviderId[];
       };
 
       if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
@@ -524,6 +523,7 @@ async function startServer() {
         history: Array.isArray(history) ? history : [],
         voicePersona: activePersona,
         preferredMode: engineMode || 'auto',
+        autoProviderOrder: Array.isArray(autoProviderOrder) ? autoProviderOrder : undefined,
       });
 
       res.json({
@@ -537,33 +537,26 @@ async function startServer() {
     }
   });
 
+  app.get('/api/tts/providers', async (_req, res) => {
+    try { res.setHeader('Cache-Control', 'no-store'); res.json(await getTtsProviderCatalog()); }
+    catch (err) { res.status(500).json({ error: err instanceof Error ? err.message : 'TTS provider inspection failed.' }); }
+  });
+
   app.post('/api/tts', async (req, res) => {
     try {
-      const { text, voiceId, prebuiltVoice, stylePrompt } = req.body as {
-        text?: string;
-        voiceId?: string;
-        prebuiltVoice?: PrebuiltVoiceName;
-        stylePrompt?: string;
+      const { text, voiceId, prebuiltVoice, stylePrompt, ttsProvider, ttsProviderOrder, elevenLabsVoiceId } = req.body as {
+        text?: string; voiceId?: string; prebuiltVoice?: PrebuiltVoiceName; stylePrompt?: string;
+        ttsProvider?: TtsRoutingMode; ttsProviderOrder?: string[]; elevenLabsVoiceId?: string;
       };
-
-      if (!text || typeof text !== 'string' || !text.trim()) {
-        return res.status(400).json({ error: 'Text is required for speech synthesis.' });
-      }
-
+      if (!text || typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Text is required for speech synthesis.' });
       const persona = VOICE_PERSONAS.find((v) => v.id === voiceId) || VOICE_PERSONAS[0];
-      const audio = await synthesizePersonaSpeech({
-        text: text.trim(),
-        prebuiltVoice: prebuiltVoice || persona.prebuiltVoice,
-        stylePrompt: stylePrompt?.trim() || persona.stylePrompt,
-      });
-
+      const audio = await synthesizeSpeechWithRouter({ text: text.trim(), provider: ttsProvider, providerOrder: ttsProviderOrder,
+        elevenLabsVoiceId: typeof elevenLabsVoiceId === 'string' ? elevenLabsVoiceId : undefined,
+        prebuiltVoice: prebuiltVoice || persona.prebuiltVoice, stylePrompt: stylePrompt?.trim() || persona.stylePrompt });
       res.json(audio);
     } catch (err) {
-      if (err instanceof TtsQuotaError) {
-        return res.status(429).json({ error: err.message, code: err.code });
-      }
-      const message = err instanceof Error ? err.message : 'TTS synthesis failed';
-      res.status(500).json({ error: message });
+      if (err instanceof TtsQuotaError) return res.status(429).json({ error: err.message, code: err.code });
+      res.status(502).json({ error: err instanceof Error ? err.message : 'TTS synthesis failed' });
     }
   });
 

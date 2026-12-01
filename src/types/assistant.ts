@@ -212,6 +212,7 @@ export interface AgentEngineStatus {
   openRouterModel: string;
   anthropicApiConfigured: boolean;
   geminiConfigured: boolean;
+  tavilyConfigured: boolean;
   homeAssistantUrlConfigured: boolean;
   homeAssistantTokenConfigured: boolean;
   homeAssistantLiveConfigured: boolean;
