@@ -1,4 +1,4 @@
-import { KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
+import { ChevronDown, KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 
@@ -30,6 +30,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
   const [formError, setFormError] = useState<string | null>(null);
   const [connectionActions, setConnectionActions] = useState<Record<string, 'retry' | 'reauthorize' | null>>({});
   const [connectionActionErrors, setConnectionActionErrors] = useState<Record<string, string>>({});
+  const [expandedToolServers, setExpandedToolServers] = useState<Record<string, boolean>>({});
 
   const allTools = servers.flatMap((s) => s.tools);
   const [selectedToolName, setSelectedToolName] = useState<string>(
@@ -334,23 +335,50 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               </div>
 
               {srv.tools.length > 0 && (
-                <div className="mt-4 pt-3 border-t ui-border grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {srv.tools.map((tool) => (
-                    <button
-                      key={tool.name}
-                      type="button"
-                      onClick={() => {
-                        setSelectedToolName(tool.name);
-                        setToolArgsJson('{}');
-                      }}
-                      className="text-left p-2.5 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors"
+                <div className="mt-4 pt-3 border-t ui-border">
+                  <button
+                    type="button"
+                    aria-expanded={Boolean(expandedToolServers[srv.id])}
+                    aria-controls={`mcp-tools-${srv.id}`}
+                    onClick={() =>
+                      setExpandedToolServers((current) => ({
+                        ...current,
+                        [srv.id]: !current[srv.id],
+                      }))
+                    }
+                    className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium ui-text-secondary transition-colors hover:ui-accent-text hover:bg-black/5 dark:hover:bg-white/5"
+                  >
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-200 ${expandedToolServers[srv.id] ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{expandedToolServers[srv.id] ? 'Hide tools' : 'Show tools'}</span>
+                    <span className="tabular-nums ui-text-muted">({srv.tools.length})</span>
+                  </button>
+
+                  {expandedToolServers[srv.id] && (
+                    <div
+                      id={`mcp-tools-${srv.id}`}
+                      className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
                     >
-                      <div className="text-xs font-mono ui-accent-text">{tool.name}</div>
-                      <div className="text-[11px] ui-text-muted mt-0.5 line-clamp-2">
-                        {tool.description}
-                      </div>
-                    </button>
-                  ))}
+                      {srv.tools.map((tool) => (
+                        <button
+                          key={tool.name}
+                          type="button"
+                          onClick={() => {
+                            setSelectedToolName(tool.name);
+                            setToolArgsJson('{}');
+                          }}
+                          className="text-left p-2.5 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors"
+                        >
+                          <div className="text-xs font-mono ui-accent-text">{tool.name}</div>
+                          <div className="text-[11px] ui-text-muted mt-0.5 line-clamp-2">
+                            {tool.description}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
