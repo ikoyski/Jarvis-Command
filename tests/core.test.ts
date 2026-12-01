@@ -13,6 +13,7 @@ import {
 } from '../server/agentOrchestrator.ts';
 import { AppAuthGate } from '../server/authGate.ts';
 import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
+import { normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
 import {
@@ -22,6 +23,13 @@ import {
   isAnimatedTheme,
   isDarkTheme,
 } from '../src/config/themes.ts';
+
+test('AI and TTS provider priorities are normalized and completed with registered providers', () => {
+  assert.deepEqual(normalizeAiProviderOrder(['ollama-local', 'openrouter-claude', 'ollama-local', 'unknown']), [
+    'ollama-local', 'openrouter-claude', 'claude-code-cli', 'ollama-cloud', 'anthropic-api', 'gemini-mcp',
+  ]);
+  assert.deepEqual(normalizeTtsProviderOrder(['gemini', 'gemini', 'unknown']), ['gemini', 'elevenlabs']);
+});
 
 test('direct browser commands cover visibility, common apps, Maps search, and directions', () => {
   assert.deepEqual(resolveDirectBrowserCommand('Jarvis, hide the WebUI'), {

@@ -24,6 +24,7 @@ import {
 } from './geminiClient.ts';
 import { mcpManager } from './mcpManager.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
+import { normalizeAiProviderOrder, type AiProviderId } from '../src/types/providers.ts';
 
 const execFileAsync = promisify(execFile);
 const MAX_TOOL_STEPS = 8;
@@ -108,6 +109,7 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
   const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4';
   const anthropicConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   const geminiReady = isGeminiConfigured();
+  const tavilyConfigured = Boolean(process.env.TAVILY_API_KEY?.trim());
   const haUrlConfigured = Boolean(process.env.HOME_ASSISTANT_URL?.trim());
   const haTokenConfigured = Boolean(process.env.HOME_ASSISTANT_TOKEN?.trim());
 
@@ -144,6 +146,7 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
     openRouterModel,
     anthropicApiConfigured: anthropicConfigured,
     geminiConfigured: geminiReady,
+    tavilyConfigured,
     homeAssistantUrlConfigured: haUrlConfigured,
     homeAssistantTokenConfigured: haTokenConfigured,
     homeAssistantLiveConfigured: mcpManager.isLiveHomeAssistantConfigured(),
@@ -1220,6 +1223,7 @@ export async function executeAssistantTurn(params: {
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
   preferredMode: EngineMode;
+  autoProviderOrder?: AiProviderId[];
 }): Promise<OrchestratorTurnResult> {
   const directAction = resolveDirectBrowserCommand(params.prompt);
   if (directAction) {
@@ -1252,43 +1256,29 @@ export async function executeAssistantTurn(params: {
   if (params.preferredMode === 'openrouter-claude') return runOpenRouterClaudeTurn(params);
   if (params.preferredMode === 'anthropic-api') return runAnthropicApiTurn(params);
 
-  if (params.preferredMode === 'auto') {
-    if (status.claudeCliAvailable) {
-      try {
-        return await runClaudeCodeCliTurn(params);
-      } catch {
-        // Fall through cleanly
-      }
-    }
-    if (status.openRouterConfigured) {
-      try {
-        return await runOpenRouterClaudeTurn(params);
-      } catch {
-        // Fall through cleanly
-      }
-    }
-    if (status.ollamaLocalConfigured) {
-      try {
-        return await runOllamaTurn(params, 'local');
-      } catch {
-        // Fall through cleanly
-      }
-    }
-    if (status.ollamaCloudConfigured) {
-      try {
-        return await runOllamaTurn(params, 'cloud');
-      } catch {
-        // Fall through cleanly
-      }
-    }
-    if (status.anthropicApiConfigured) {
-      try {
-        return await runAnthropicApiTurn(params);
-      } catch {
-        // Fall through cleanly
-      }
-    }
-  }
+  if (params.preferredMode === 'gemini-mcp') return runGeminiMcpTurn(params);
 
+  if (params.preferredMode === 'auto') {
+    let geminiAttempted = false;
+    let lastProviderError: unknown;
+    for (const provider of normalizeAiProviderOrder(params.autoProviderOrder)) {
+      try {
+        switch (provider) {
+          case 'claude-code-cli': if (status.claudeCliAvailable) return await runClaudeCodeCliTurn(params); break;
+          case 'openrouter-claude': if (status.openRouterConfigured) return await runOpenRouterClaudeTurn(params); break;
+          case 'ollama-local': if (status.ollamaLocalConfigured) return await runOllamaTurn(params, 'local'); break;
+          case 'ollama-cloud': if (status.ollamaCloudConfigured) return await runOllamaTurn(params, 'cloud'); break;
+          case 'anthropic-api': if (status.anthropicApiConfigured) return await runAnthropicApiTurn(params); break;
+          case 'gemini-mcp':
+            geminiAttempted = true;
+            return await runGeminiMcpTurn(params);
+        }
+      } catch (error) {
+        lastProviderError = error;
+      }
+    }
+    if (geminiAttempted && lastProviderError) throw lastProviderError;
+    if (!geminiAttempted) return runGeminiMcpTurn(params);
+  }
   return runGeminiMcpTurn(params);
 }

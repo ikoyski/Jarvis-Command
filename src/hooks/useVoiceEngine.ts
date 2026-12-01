@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import type { AssistantActivityState } from '../components/AcousticCore.tsx';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
+import type { TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
 
 interface UseVoiceEngineOptions {
+  ttsSettings: TtsRouterSettings;
   selectedVoiceId: string;
   useCustomVoice: boolean;
   customPrebuiltVoice: PrebuiltVoiceName;
@@ -38,6 +40,7 @@ function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 }
 
 export function useVoiceEngine({
+  ttsSettings,
   selectedVoiceId,
   useCustomVoice,
   customPrebuiltVoice,
@@ -509,6 +512,7 @@ export function useVoiceEngine({
       voiceId?: string;
       prebuiltVoice?: PrebuiltVoiceName;
       stylePrompt?: string;
+      ttsProvider?: TtsProviderId;
     }) => {
       abortActiveRecording();
       stopSpeaking();
@@ -535,6 +539,9 @@ export function useVoiceEngine({
             voiceId: targetVoiceId,
             prebuiltVoice: resolvedPrebuilt,
             stylePrompt: resolvedStyle,
+            ttsProvider: opts.ttsProvider || ttsSettings.mode,
+            ttsProviderOrder: ttsSettings.priority,
+            elevenLabsVoiceId: ttsSettings.elevenLabsVoiceId || undefined,
           }),
         });
       } catch (err) {
@@ -649,6 +656,7 @@ export function useVoiceEngine({
       speakWithWebSpeechFallback,
       stopSpeaking,
       useCustomVoice,
+      ttsSettings,
     ]
   );
 

@@ -15,6 +15,14 @@ import {
 } from './config/themes.ts';
 import { DEFAULT_VOICE_ID, VOICE_PERSONAS } from './config/voices.ts';
 import { useVoiceEngine } from './hooks/useVoiceEngine.ts';
+import {
+  DEFAULT_AUTO_AI_PROVIDER_ORDER,
+  DEFAULT_TTS_ROUTER_SETTINGS,
+  normalizeAiProviderOrder,
+  normalizeTtsProviderOrder,
+  type AiProviderId,
+  type TtsRouterSettings,
+} from './types/providers.ts';
 import type {
   AgentEngineStatus,
   BrowserAction,
@@ -43,6 +51,17 @@ export default function App() {
   const [customPrebuiltVoice, setCustomPrebuiltVoice] = useState<PrebuiltVoiceName>('Charon');
   const [customStylePrompt, setCustomStylePrompt] = useState('');
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [ttsSettings, setTtsSettings] = useState<TtsRouterSettings>(() => {
+    if (typeof window === 'undefined') return DEFAULT_TTS_ROUTER_SETTINGS;
+    try { const saved = JSON.parse(window.localStorage.getItem('jarvis-tts-router') || 'null') as Partial<TtsRouterSettings> | null;
+      return { mode: saved?.mode === 'elevenlabs' || saved?.mode === 'gemini' ? saved.mode : 'auto', priority: normalizeTtsProviderOrder(saved?.priority), elevenLabsVoiceId: typeof saved?.elevenLabsVoiceId === 'string' ? saved.elevenLabsVoiceId : '' };
+    } catch { return DEFAULT_TTS_ROUTER_SETTINGS; }
+  });
+  const [autoProviderOrder, setAutoProviderOrder] = useState<AiProviderId[]>(() => {
+    if (typeof window === 'undefined') return DEFAULT_AUTO_AI_PROVIDER_ORDER;
+    try { return normalizeAiProviderOrder(JSON.parse(window.localStorage.getItem('jarvis-ai-provider-order') || 'null')); }
+    catch { return DEFAULT_AUTO_AI_PROVIDER_ORDER; }
+  });
 
   // Engine & MCP state
   const [preferredMode, setPreferredMode] = useState<EngineMode>(() => {
@@ -118,7 +137,15 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    try { window.localStorage.setItem('jarvis-tts-router', JSON.stringify(ttsSettings)); } catch { /* keep settings in memory */ }
+  }, [ttsSettings]);
+  useEffect(() => {
+    try { window.localStorage.setItem('jarvis-ai-provider-order', JSON.stringify(autoProviderOrder)); } catch { /* keep priority in memory */ }
+  }, [autoProviderOrder]);
+
   const voice = useVoiceEngine({
+    ttsSettings,
     selectedVoiceId,
     useCustomVoice,
     customPrebuiltVoice,
@@ -215,6 +242,7 @@ export default function App() {
                 }
               : undefined,
             engineMode: preferredMode,
+            autoProviderOrder,
           }),
         });
 
@@ -450,6 +478,8 @@ export default function App() {
             setUseCustomVoice(true);
           }}
           onAuditionVoice={voice.playTtsAudio}
+          ttsSettings={ttsSettings}
+          onChangeTtsSettings={setTtsSettings}
         />
       )}
 
@@ -467,6 +497,8 @@ export default function App() {
           status={engineStatus}
           preferredMode={preferredMode}
           claudeMcpConfig={claudeMcpConfig}
+          autoProviderOrder={autoProviderOrder}
+          onChangeAutoProviderOrder={setAutoProviderOrder}
           onChangeMode={(mode) => {
             setPreferredMode(mode);
             try {
