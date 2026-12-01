@@ -16,6 +16,29 @@ import type { BrowserAction, ChatMessage, HomeEntity, WebUiPayload } from '../ty
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
 
+function renderMessageText(text: string) {
+  const parts = text.split(/(https?:\\/\\/[^\\s<>\"']+)/gi);
+  return parts.map((part, index) => {
+    if (!/^https?:\\/\\//i.test(part)) return part;
+    const trailing = part.match(/[),.;!?]+$/)?.[0] || '';
+    const url = trailing ? part.slice(0, -trailing.length) : part;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return part;
+      return (
+        <span key={index}>
+          <a href={parsed.toString()} target="_blank" rel="noopener noreferrer" className="ui-accent-text underline underline-offset-2 break-all">
+            {url}
+          </a>
+          {trailing}
+        </span>
+      );
+    } catch {
+      return part;
+    }
+  });
+}
+
 interface ConsoleWorkspaceProps {
   selectedVoiceId: string;
   useCustomVoice: boolean;
@@ -272,7 +295,7 @@ export function ConsoleWorkspace({
                     msg.role === 'user' ? 'ui-accent-soft text-left' : 'ui-subsurface ui-text-primary'
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p className="whitespace-pre-wrap">{renderMessageText(msg.text)}</p>
                   {msg.role === 'assistant' && (
                     <div className="mt-2 pt-2 border-t ui-border flex flex-wrap items-center justify-between gap-3 text-[11px] ui-text-muted">
                       <span>{msg.engineUsed || 'Agent'}</span>
