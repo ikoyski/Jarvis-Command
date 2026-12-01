@@ -31,6 +31,8 @@ export function AcousticCore({
   const levelRef = useRef(audioLevel);
   const stateRef = useRef(state);
   const themeRef = useRef<ThemeId | undefined>(theme);
+  const reducedMotionRef = useRef(false);
+  const wakeRenderRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     levelRef.current = audioLevel;
@@ -56,18 +58,15 @@ export function AcousticCore({
     let reducedMotion =
       typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    reducedMotionRef.current = reducedMotion;
 
     const mq =
       typeof window !== 'undefined' && window.matchMedia
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
-    const handleMotionChange = () => {
-      if (mq) reducedMotion = mq.matches;
-    };
-    mq?.addEventListener('change', handleMotionChange);
 
     const render = () => {
-      rafId = requestAnimationFrame(render);
+      rafId = 0;
       if (document.hidden) return;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -444,14 +443,66 @@ export function AcousticCore({
 
       ctx.globalAlpha = 1;
       ctx.restore();
+
+      // Under reduced motion, keep audio-reactive updates only while listening or speaking.
+      // Idle and thinking states render once instead of continuously consuming animation frames.
+      if (
+        !reducedMotion ||
+        currentState === 'listening' ||
+        currentState === 'speaking'
+      ) {
+        rafId = requestAnimationFrame(render);
+      }
     };
 
-    rafId = requestAnimationFrame(render);
+    const scheduleRender = () => {
+      if (rafId !== 0 || document.hidden) return;
+      rafId = requestAnimationFrame(render);
+    };
+
+    const handleMotionChange = () => {
+      if (mq) {
+        reducedMotion = mq.matches;
+        reducedMotionRef.current = reducedMotion;
+      }
+      scheduleRender();
+    };
+    mq?.addEventListener('change', handleMotionChange);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) scheduleRender();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    wakeRenderRef.current = scheduleRender;
+    scheduleRender();
+
     return () => {
       cancelAnimationFrame(rafId);
       mq?.removeEventListener('change', handleMotionChange);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (wakeRenderRef.current === scheduleRender) {
+        wakeRenderRef.current = null;
+      }
     };
   }, []);
+
+  // Audio-level changes wake the renderer only when motion is allowed or audio is active.
+  useEffect(() => {
+    if (
+      !reducedMotionRef.current ||
+      state === 'listening' ||
+      state === 'speaking' ||
+      state === 'thinking'
+    ) {
+      wakeRenderRef.current?.();
+    }
+  }, [state, audioLevel]);
+
+  // A theme switch must repaint the acoustic core even when the reduced-motion loop is idle.
+  useEffect(() => {
+    wakeRenderRef.current?.();
+  }, [theme]);
 
   const statusText =
     state === 'listening'
