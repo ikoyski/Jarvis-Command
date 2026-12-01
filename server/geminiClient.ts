@@ -3,6 +3,7 @@ import type { PrebuiltVoiceName } from '../src/types/assistant.ts';
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedBetaClient: GoogleGenAI | null = null;
+let cachedTtsClient: GoogleGenAI | null = null;
 
 export function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -39,6 +40,25 @@ export function getGeminiBetaClient(): GoogleGenAI {
     });
   }
   return cachedBetaClient;
+}
+
+export function isGeminiTtsConfigured(): boolean {
+  return Boolean(process.env.GEMINI_TTS_API_KEY?.trim());
+}
+
+export function getGeminiTtsClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_TTS_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_TTS_API_KEY is not configured. Set it explicitly; TTS does not fall back to GEMINI_API_KEY.');
+  }
+  if (!cachedTtsClient) {
+    cachedTtsClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedTtsClient;
 }
 
 export function isGeminiConfigured(): boolean {
@@ -128,7 +148,7 @@ export async function synthesizePersonaSpeech(params: {
   prebuiltVoice: PrebuiltVoiceName;
   stylePrompt: string;
 }): Promise<{ base64Wav: string; mimeType: string }> {
-  const ai = getGeminiBetaClient();
+  const ai = getGeminiTtsClient();
   const cleanText = params.text.trim().slice(0, 1500);
   if (!cleanText) {
     throw new Error('Cannot synthesize empty text.');
