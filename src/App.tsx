@@ -439,6 +439,13 @@ export default function App() {
           }}
           isWebUiOpen={isWebUiOpen}
           onToggleWebUi={() => setIsWebUiOpen((open) => !open)}
+          onDismissBrowserFallback={(messageId, actionId) => {
+            setMessages((prev) => prev.map((message) =>
+              message.id === messageId
+                ? { ...message, browserFallbacks: message.browserFallbacks?.filter((action) => action.id !== actionId) }
+                : message
+            ));
+          }}
           activityState={activityState}
           audioLevel={voice.audioLevel}
           voiceLabel={activeVoiceLabel}
