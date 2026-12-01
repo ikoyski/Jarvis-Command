@@ -229,4 +229,5 @@ export interface ChatMessage {
   engineUsed?: string;
   toolCalls: ToolExecutionLog[];
   webUi?: WebUiPayload;
+  browserFallbacks?: BrowserAction[];
 }
