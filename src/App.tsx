@@ -96,7 +96,6 @@ export default function App() {
   const [activeWebUi, setActiveWebUi] = useState<WebUiPayload | null>(null);
   const [webUiHistory, setWebUiHistory] = useState<WebUiPayload[]>([]);
   const [isWebUiOpen, setIsWebUiOpen] = useState(false);
-  const [pendingBrowserAction, setPendingBrowserAction] = useState<BrowserAction | null>(null);
   const [theme, setTheme] = useState<ThemeId>(() => {
     if (typeof window === 'undefined') return DEFAULT_THEME_ID;
     const saved = window.localStorage.getItem('jarvis-theme') as ThemeId | null;
@@ -282,6 +281,7 @@ export default function App() {
           setIsWebUiOpen(true);
         }
 
+        const blockedBrowserActions: BrowserAction[] = [];
         for (const action of data.browserActions || []) {
           if (action.action === 'show_webui') {
             setIsWebUiOpen(true);
@@ -296,14 +296,21 @@ export default function App() {
               const opened = window.open(parsed.toString(), '_blank');
               if (opened) {
                 opened.opener = null;
-                setPendingBrowserAction(null);
               } else {
-                setPendingBrowserAction(action);
+                blockedBrowserActions.push({ ...action, url: parsed.toString() });
               }
             } catch {
               setErrorBanner('Jarvis could not open that browser URL because it was invalid.');
             }
           }
+        }
+
+        if (blockedBrowserActions.length > 0) {
+          setMessages((prev) => prev.map((message) =>
+            message.id === assistantMsg.id
+              ? { ...message, browserFallbacks: blockedBrowserActions }
+              : message
+          ));
         }
 
         if (autoSpeak && assistantMsg.text) {
@@ -432,8 +439,13 @@ export default function App() {
           }}
           isWebUiOpen={isWebUiOpen}
           onToggleWebUi={() => setIsWebUiOpen((open) => !open)}
-          pendingBrowserAction={pendingBrowserAction}
-          onDismissPendingBrowserAction={() => setPendingBrowserAction(null)}
+          onDismissBrowserFallback={(messageId, actionId) => {
+            setMessages((prev) => prev.map((message) =>
+              message.id === messageId
+                ? { ...message, browserFallbacks: message.browserFallbacks?.filter((action) => action.id !== actionId) }
+                : message
+            ));
+          }}
           activityState={activityState}
           audioLevel={voice.audioLevel}
           voiceLabel={activeVoiceLabel}

@@ -1,5 +1,7 @@
 import {
+  AlertCircle,
   ArrowUpRight,
+  ExternalLink,
   Mic,
   MicOff,
   PanelRightClose,
@@ -12,7 +14,7 @@ import {
 import { useEffect, useRef } from 'react';
 import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/themes.ts';
 import { VOICE_PERSONAS } from '../config/voices.ts';
-import type { BrowserAction, ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
+import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
 
@@ -54,8 +56,7 @@ interface ConsoleWorkspaceProps {
   onToggleAutoSpeak: () => void;
   isWebUiOpen: boolean;
   onToggleWebUi: () => void;
-  pendingBrowserAction: BrowserAction | null;
-  onDismissPendingBrowserAction: () => void;
+  onDismissBrowserFallback: (messageId: string, actionId: string) => void;
   activityState: AssistantActivityState;
   audioLevel: number;
   voiceLabel: string;
@@ -94,8 +95,7 @@ export function ConsoleWorkspace({
   onToggleAutoSpeak,
   isWebUiOpen,
   onToggleWebUi,
-  pendingBrowserAction,
-  onDismissPendingBrowserAction,
+  onDismissBrowserFallback,
   activityState,
   audioLevel,
   voiceLabel,
@@ -251,27 +251,6 @@ export function ConsoleWorkspace({
           />
         </div>
 
-        {pendingBrowserAction?.url && (
-          <div className="px-4 py-2.5 border-b ui-border ui-subsurface flex flex-wrap items-center justify-between gap-3 text-xs shrink-0" role="status">
-            <span className="ui-text-secondary">
-              Your browser blocked an automatic new tab. Open {pendingBrowserAction.label || 'the requested page'}:
-            </span>
-            <div className="flex items-center gap-3">
-              <a
-                href={pendingBrowserAction.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={onDismissPendingBrowserAction}
-                className="ui-accent-text font-semibold hover:underline"
-              >
-                Open in browser
-              </a>
-              <button type="button" onClick={onDismissPendingBrowserAction} className="ui-text-muted hover:ui-text-primary">
-                Dismiss
-              </button>
-            </div>
-          </div>
-        )}
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {messages.length === 0 ? (
             <div className="text-xs ui-text-muted space-y-2 py-4 max-w-2xl">
@@ -321,6 +300,46 @@ export function ConsoleWorkspace({
                     </div>
                   )}
                 </div>
+
+                {msg.role === 'assistant' && msg.browserFallbacks && msg.browserFallbacks.length > 0 && (
+                  <div className="ml-2 max-w-xl space-y-2">
+                    {msg.browserFallbacks.map((action) => (
+                      <div
+                        key={action.id}
+                        className="rounded-lg border ui-border ui-subsurface px-3.5 py-3 text-xs space-y-2"
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <div className="flex items-center gap-2 font-semibold ui-text-primary">
+                          <AlertCircle className="w-3.5 h-3.5 ui-status-warn shrink-0" />
+                          <span>Browser blocked automatic opening</span>
+                        </div>
+                        <p className="ui-text-secondary">
+                          Your browser prevented a new tab from opening automatically. Open {action.label || 'the requested page'} using the link below.
+                        </p>
+                        <div className="flex items-center gap-4">
+                          <a
+                            href={action.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => onDismissBrowserFallback(msg.id, action.id)}
+                            className="ui-accent-text font-semibold hover:underline inline-flex items-center gap-1.5"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            Open in browser
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => onDismissBrowserFallback(msg.id, action.id)}
+                            className="ui-text-muted hover:ui-text-primary"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {msg.toolCalls.length > 0 && (
                   <div className="space-y-1">
