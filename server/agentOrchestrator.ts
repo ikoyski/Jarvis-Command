@@ -1259,6 +1259,8 @@ export async function executeAssistantTurn(params: {
   if (params.preferredMode === 'gemini-mcp') return runGeminiMcpTurn(params);
 
   if (params.preferredMode === 'auto') {
+    let geminiAttempted = false;
+    let lastProviderError: unknown;
     for (const provider of normalizeAiProviderOrder(params.autoProviderOrder)) {
       try {
         switch (provider) {
@@ -1267,11 +1269,16 @@ export async function executeAssistantTurn(params: {
           case 'ollama-local': if (status.ollamaLocalConfigured) return await runOllamaTurn(params, 'local'); break;
           case 'ollama-cloud': if (status.ollamaCloudConfigured) return await runOllamaTurn(params, 'cloud'); break;
           case 'anthropic-api': if (status.anthropicApiConfigured) return await runAnthropicApiTurn(params); break;
-          case 'gemini-mcp': return await runGeminiMcpTurn(params);
+          case 'gemini-mcp':
+            geminiAttempted = true;
+            return await runGeminiMcpTurn(params);
         }
-      } catch { // Try the next configured provider in the user's Auto priority order.
+      } catch (error) {
+        lastProviderError = error;
       }
     }
+    if (geminiAttempted && lastProviderError) throw lastProviderError;
+    if (!geminiAttempted) return runGeminiMcpTurn(params);
   }
   return runGeminiMcpTurn(params);
 }
