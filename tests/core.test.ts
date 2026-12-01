@@ -174,6 +174,32 @@ test('present_webui preflight blocks unchecked webpages and permits verified or 
     note: 'A browser-tab fallback has been queued for the client. Do not claim it has opened; the client will report success or show a click-to-open fallback.',
   });
 
+  const unavailableInspections: WebInspectionIndex = new Map();
+  recordWebInspection(
+    unavailableInspections,
+    'web_inspect_url',
+    { url: 'https://example.org/unavailable' },
+    {
+      requestedUrl: 'https://example.org/unavailable',
+      url: 'https://example.org/unavailable',
+      status: 503,
+      pageTitle: 'Unavailable',
+      iframeFriendly: false,
+    },
+    'ok'
+  );
+  const unavailable = prepareWebUiPresentation(
+    {
+      kind: 'web_embed',
+      title: 'Unavailable',
+      subtitle: 'Example',
+      payloadJson: JSON.stringify({ url: 'https://example.org/unavailable', embedMode: 'webpage' }),
+    },
+    unavailableInspections
+  );
+  assert.equal(unavailable.status, 'error');
+  assert.equal(unavailable.fallbackBrowserUrl, undefined);
+
   recordWebInspection(
     inspections,
     'web_inspect_url',
