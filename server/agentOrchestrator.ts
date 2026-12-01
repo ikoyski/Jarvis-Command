@@ -533,6 +533,33 @@ async function executeOrchestratedToolCall(
       if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) throw new Error('Only credential-free HTTP and HTTPS URLs can be opened.');
       url = parsed.toString();
     }
+    const existingBrowserAction = action === 'open_url' && url
+      ? context.browserActions.find(
+          (queued) =>
+            queued.action === 'open_url' &&
+            normalizeInspectedUrl(queued.url) === normalizeInspectedUrl(url)
+        )
+      : undefined;
+    if (existingBrowserAction) {
+      const result = {
+        accepted: true,
+        action,
+        url,
+        deduplicated: true,
+        note: 'A browser-open action for this URL is already queued in the current request.',
+      };
+      context.toolCalls.push({
+        id: 'browser-dedupe-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        serverId: 'browser-control',
+        toolName: 'browser_control',
+        args: { action, url },
+        result,
+        durationMs: 0,
+        status: 'ok',
+        timestamp: new Date().toISOString(),
+      });
+      return result;
+    }
     const browserAction: BrowserAction = {
       id: 'browser-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), action,
       ...(url ? { url } : {}),
