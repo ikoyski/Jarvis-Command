@@ -12,9 +12,32 @@ import {
 import { useEffect, useRef } from 'react';
 import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/themes.ts';
 import { VOICE_PERSONAS } from '../config/voices.ts';
-import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
+import type { BrowserAction, ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
+
+function renderMessageText(text: string) {
+  const parts = text.split(/(https?:\/\/[^\s<>"']+)/gi);
+  return parts.map((part, index) => {
+    if (!/^https?:\/\//i.test(part)) return part;
+    const trailing = part.match(/[),.;!?]+$/)?.[0] || '';
+    const url = trailing ? part.slice(0, -trailing.length) : part;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return part;
+      return (
+        <span key={index}>
+          <a href={parsed.toString()} target="_blank" rel="noopener noreferrer" className="ui-accent-text underline underline-offset-2 break-all">
+            {url}
+          </a>
+          {trailing}
+        </span>
+      );
+    } catch {
+      return part;
+    }
+  });
+}
 
 interface ConsoleWorkspaceProps {
   selectedVoiceId: string;
@@ -31,6 +54,8 @@ interface ConsoleWorkspaceProps {
   onToggleAutoSpeak: () => void;
   isWebUiOpen: boolean;
   onToggleWebUi: () => void;
+  pendingBrowserAction: BrowserAction | null;
+  onDismissPendingBrowserAction: () => void;
   activityState: AssistantActivityState;
   audioLevel: number;
   voiceLabel: string;
@@ -69,6 +94,8 @@ export function ConsoleWorkspace({
   onToggleAutoSpeak,
   isWebUiOpen,
   onToggleWebUi,
+  pendingBrowserAction,
+  onDismissPendingBrowserAction,
   activityState,
   audioLevel,
   voiceLabel,
@@ -108,12 +135,14 @@ export function ConsoleWorkspace({
   };
 
   return (
-    <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-      <section
-        className={`${
-          isWebUiOpen ? 'lg:col-span-5' : 'lg:col-span-12'
-        } flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-200 theme-panel-frame`}
-      >
+    <div
+      className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--console-main-fr))_minmax(0,var(--webui-stage-fr))] gap-5 items-stretch webui-grid"
+      style={{
+        '--console-main-fr': isWebUiOpen ? '5fr' : '1fr',
+        '--webui-stage-fr': isWebUiOpen ? '7fr' : '0fr',
+      } as React.CSSProperties}
+    >
+      <section className="min-w-0 flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-300 ease-in-out theme-panel-frame">
         <div className="px-3 sm:px-5 pt-3.5 pb-3 border-b ui-border flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 shrink-0">
           <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
             <label htmlFor="quick-voice-select" className="sr-only">
@@ -222,6 +251,27 @@ export function ConsoleWorkspace({
           />
         </div>
 
+        {pendingBrowserAction?.url && (
+          <div className="px-4 py-2.5 border-b ui-border ui-subsurface flex flex-wrap items-center justify-between gap-3 text-xs shrink-0" role="status">
+            <span className="ui-text-secondary">
+              Your browser blocked an automatic new tab. Open {pendingBrowserAction.label || 'the requested page'}:
+            </span>
+            <div className="flex items-center gap-3">
+              <a
+                href={pendingBrowserAction.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onDismissPendingBrowserAction}
+                className="ui-accent-text font-semibold hover:underline"
+              >
+                Open in browser
+              </a>
+              <button type="button" onClick={onDismissPendingBrowserAction} className="ui-text-muted hover:ui-text-primary">
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {messages.length === 0 ? (
             <div className="text-xs ui-text-muted space-y-2 py-4 max-w-2xl">
@@ -245,7 +295,7 @@ export function ConsoleWorkspace({
                     msg.role === 'user' ? 'ui-accent-soft text-left' : 'ui-subsurface ui-text-primary'
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                  <p className="whitespace-pre-wrap">{renderMessageText(msg.text)}</p>
                   {msg.role === 'assistant' && (
                     <div className="mt-2 pt-2 border-t ui-border flex flex-wrap items-center justify-between gap-3 text-[11px] ui-text-muted">
                       <span>{msg.engineUsed || 'Agent'}</span>
@@ -352,8 +402,11 @@ export function ConsoleWorkspace({
         </form>
       </section>
 
-      {isWebUiOpen && (
-        <section className="lg:col-span-7 flex flex-col gap-3 min-h-0 h-[78dvh] lg:h-full">
+      <section
+        aria-hidden={!isWebUiOpen}
+        inert={!isWebUiOpen}
+        className={"min-w-0 flex flex-col gap-3 min-h-0 h-[78dvh] lg:h-full overflow-hidden webui-stage " + (isWebUiOpen ? 'opacity-100 translate-x-0 max-h-[78dvh] lg:max-h-full' : 'opacity-0 translate-x-3 max-h-0 pointer-events-none')}
+      >
           {webUiHistory.length > 0 && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0 shrink-0">
               {webUiHistory.map((item, idx) => (
@@ -382,8 +435,7 @@ export function ConsoleWorkspace({
               onSendPrompt={onSendPrompt}
             />
           </div>
-        </section>
-      )}
+      </section>
     </div>
   );
 }

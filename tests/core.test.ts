@@ -12,6 +12,7 @@ import {
   type WebInspectionIndex,
 } from '../server/agentOrchestrator.ts';
 import { AppAuthGate } from '../server/authGate.ts';
+import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
 import {
@@ -21,6 +22,31 @@ import {
   isAnimatedTheme,
   isDarkTheme,
 } from '../src/config/themes.ts';
+
+test('direct browser commands cover visibility, common apps, Maps search, and directions', () => {
+  assert.deepEqual(resolveDirectBrowserCommand('Jarvis, hide the WebUI'), {
+    action: 'hide_webui',
+    label: 'WebUI',
+  });
+  assert.deepEqual(resolveDirectBrowserCommand('show yourself'), {
+    action: 'show_webui',
+    label: 'WebUI',
+  });
+  assert.deepEqual(resolveDirectBrowserCommand('open Spotify'), {
+    action: 'open_url',
+    url: 'https://open.spotify.com/',
+    label: 'Spotify',
+  });
+  assert.equal(
+    resolveDirectBrowserCommand('find coffee shops near me')?.url,
+    'https://www.google.com/maps/search/?api=1&query=coffee%20shops%20near%20me'
+  );
+  assert.equal(
+    resolveDirectBrowserCommand('show me directions to Manila')?.url,
+    'https://www.google.com/maps/dir/?api=1&destination=Manila'
+  );
+  assert.equal(resolveDirectBrowserCommand('tell me about Spotify'), undefined);
+});
 
 test('validateExternalUrl blocks loopback, private, CGNAT, metadata, and IPv6-mapped SSRF targets', () => {
   const blocked = [

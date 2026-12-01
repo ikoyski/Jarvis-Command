@@ -921,6 +921,73 @@ export class McpHubManager {
     );
 
     server.registerTool(
+      'web_search_tavily',
+      {
+        description: 'Search the public web using Tavily for current information, sourced facts, recent news, and discovery of pages to extract. Returns ranked source titles, URLs, dates, snippets, and relevance scores.',
+        inputSchema: {
+          query: z.string().min(2).max(400).describe('A focused web search query.'),
+          limit: z.number().int().min(1).max(10).optional().describe('Maximum results (default 5).'),
+          searchDepth: z.enum(['basic', 'advanced']).optional().describe('Use basic for routine searches and advanced for difficult research.'),
+          topic: z.enum(['general', 'news', 'finance']).optional().describe('Search vertical; use news for current events.'),
+          timeRange: z.enum(['day', 'week', 'month', 'year']).optional().describe('Optional recency filter.'),
+        },
+      },
+      async ({ query, limit, searchDepth, topic, timeRange }) => {
+        const apiKey = process.env.TAVILY_API_KEY?.trim();
+        if (!apiKey) throw new Error('TAVILY_API_KEY is not configured. Add it to the server .env to enable Web Search and Web Research.');
+        const response = await fetch('https://api.tavily.com/search', {
+          method: 'POST', signal: AbortSignal.timeout(25000),
+          headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: query.trim(), search_depth: searchDepth || 'basic', topic: topic || 'general',
+            max_results: limit ?? 5, include_answer: false, include_raw_content: false,
+            ...(timeRange ? { time_range: timeRange } : {}),
+          }),
+        });
+        if (!response.ok) throw new Error('Tavily Search API error (' + response.status + '): ' + (await response.text()).slice(0, 500));
+        const data = (await response.json()) as {
+          results?: Array<{title?:string;url?:string;content?:string;score?:number;published_date?:string}>;
+          response_time?: number;
+        };
+        const results = (data.results || []).slice(0, limit ?? 5).map(item => ({
+          title: String(item.title || 'Untitled source').slice(0, 300), url: String(item.url || ''),
+          publishedDate: item.published_date || null, score: typeof item.score === 'number' ? item.score : null,
+          content: String(item.content || '').slice(0, 1800),
+        })).filter(item => item.url.startsWith('https://') || item.url.startsWith('http://'));
+        return { content: [{ type: 'text', text: JSON.stringify({ query, count: results.length, results, responseTimeSeconds: data.response_time ?? null }) }] };
+      }
+    );
+
+    server.registerTool(
+      'web_extract_tavily',
+      {
+        description: 'Extract readable content from up to five public webpages using Tavily. Use after web_search_tavily to examine authoritative or directly relevant sources before synthesizing research.',
+        inputSchema: {
+          urls: z.array(z.string().url()).min(1).max(5).describe('One to five public HTTP or HTTPS source URLs from Tavily search results.'),
+          extractDepth: z.enum(['basic', 'advanced']).optional().describe('Extraction depth.'),
+        },
+      },
+      async ({ urls, extractDepth }) => {
+        const apiKey = process.env.TAVILY_API_KEY?.trim();
+        if (!apiKey) throw new Error('TAVILY_API_KEY is not configured. Add it to the server .env to enable Web Search and Web Research.');
+        const safeUrls = await Promise.all(urls.map(async raw => (await validateExternalUrlWithDns(raw)).toString()));
+        const response = await fetch('https://api.tavily.com/extract', {
+          method: 'POST', signal: AbortSignal.timeout(35000),
+          headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls: safeUrls, extract_depth: extractDepth || 'basic', format: 'markdown' }),
+        });
+        if (!response.ok) throw new Error('Tavily Extract API error (' + response.status + '): ' + (await response.text()).slice(0, 500));
+        const data = (await response.json()) as { results?: Array<{url?:string;raw_content?:string;content?:string;title?:string;error?:string}> };
+        const results = (data.results || []).slice(0, 5).map(item => ({
+          title: String(item.title || '').slice(0, 300), url: String(item.url || ''),
+          content: String(item.raw_content || item.content || '').slice(0, 9000),
+          ...(item.error ? { error: String(item.error).slice(0, 300) } : {}),
+        }));
+        return { content: [{ type: 'text', text: JSON.stringify({ requested: safeUrls.length, extracted: results.filter(r => r.content.length > 0).length, results }) }] };
+      }
+    );
+
+    server.registerTool(
       'web_inspect_url',
       {
         description:

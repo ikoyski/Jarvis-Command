@@ -115,6 +115,13 @@ export interface BriefingAction {
   prompt: string;
 }
 
+export interface BrowserAction {
+  id: string;
+  action: 'open_url' | 'show_webui' | 'hide_webui' | 'toggle_webui';
+  url?: string;
+  label?: string;
+}
+
 export interface WebEmbedInspection {
   checkedUrl: string;
   finalUrl: string;

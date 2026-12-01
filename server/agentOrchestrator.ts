@@ -7,6 +7,7 @@ import path from 'path';
 import { promisify } from 'util';
 import type {
   AgentEngineStatus,
+  BrowserAction,
   EngineMode,
   McpToolInfo,
   ToolExecutionLog,
@@ -22,9 +23,10 @@ import {
   withExponentialBackoff,
 } from './geminiClient.ts';
 import { mcpManager } from './mcpManager.ts';
+import { resolveDirectBrowserCommand } from './browserControl.ts';
 
 const execFileAsync = promisify(execFile);
-const MAX_TOOL_STEPS = 6;
+const MAX_TOOL_STEPS = 8;
 const UPSTREAM_LLM_TIMEOUT_MS = 90_000;
 
 let cachedClaudeCheck: { available: boolean; version: string | null; checkedAt: number } | null =
@@ -156,7 +158,11 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `You are Jarvis Command, a voice-first intelligent assistant with direct MCP tool execution and dynamic WebUI rendering.`,
     `Persona guidance: ${voicePersona.systemPersonaHint}`,
     `Keep your spoken reply natural, direct, and concise (typically 1-4 sentences, no markdown formatting symbols like asterisks or backticks in the spoken answer) because it will be synthesized to speech.`,
-    `Always use real MCP tools when the user asks about smart home devices, Home Assistant, workspace files, host metrics, weather, maps, or connected external tools.`,
+    `Always use real MCP tools when the user asks about smart home devices, Home Assistant, workspace files, host metrics, weather, maps, current information, or connected external tools.`,
+    `Use web_search_tavily for internet searches that require current or source-backed information. Include source title, URL, and publication date when available; never invent sources or dates. Use the news topic and a timeRange filter for current-events requests.`,
+    `For Web Research, you—not the search provider—manage the work: break the request into 3-5 sub-questions, run targeted Tavily searches, extract up to five authoritative or relevant sources with web_extract_tavily, compare evidence, identify disagreements or gaps, and synthesize a cited report. Keep search and extraction volume proportionate to the question.`,
+    `Use browser_control for explicit requests to open websites or web applications, or show/hide/toggle the WebUI. Actions are open_url (requires absolute HTTP/HTTPS URL), show_webui, hide_webui, and toggle_webui. For Google Maps use https://www.google.com/maps/search/?api=1&query=... or https://www.google.com/maps/dir/?api=1&destination=.... A browser may block an automatic new tab; the WebUI can provide a click fallback.`,
+    `For places and routes, use Tavily to research public place information when appropriate and offer Google Maps for interactive, user-location-aware search or directions. Do not invent the user's location, distances, travel times, or live availability. A Google Maps handoff is not a Maps API route calculation.`,
     `Whenever displaying a visual page, dashboard, map, code view, YouTube video, webpage, or structured briefing improves comprehension—or whenever the user asks to "show", "display", "open", "play", "watch", "map", or "visualize" something—call the \`present_webui\` tool with a complete payload matching one of the supported kinds (\`home_dashboard\`, \`tactical_map\`, \`analytics_dashboard\`, \`code_workspace\`, \`briefing_page\`, or \`web_embed\`).`,
     `When the user asks to open or play a YouTube video (e.g. "open a YouTube video about..."), first call \`web_search_youtube\` to obtain a real playable \`videoId\` and \`url\`, then call \`present_webui\` with \`kind: "web_embed"\` and \`embedMode: "youtube"\`.`,
     `For every webpage embed (not YouTube), you MUST call \`web_inspect_url\` on the exact URL immediately before \`present_webui\`. Never skip this check. Only call \`present_webui\` if inspection returns HTTP 2xx and \`iframeFriendly: true\`. If inspection blocks embedding or fails, do not attempt the iframe; explain the reason and offer to open the URL in a separate browser tab.`,
@@ -165,6 +171,17 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `Active MCP tools:\n${toolListText}`,
   ].join('\n\n');
 }
+
+export const BROWSER_CONTROL_JSON_SCHEMA = {
+  type: 'object',
+  description: 'Control the user-facing browser or Jarvis WebUI. open_url opens a website in a new tab; show_webui, hide_webui, and toggle_webui control the Jarvis stage without stopping the agent.',
+  properties: {
+    action: { type: 'string', enum: ['open_url', 'show_webui', 'hide_webui', 'toggle_webui'] },
+    url: { type: 'string', description: 'Required for open_url. Absolute HTTP or HTTPS URL.' },
+    label: { type: 'string', description: 'Short human-readable destination label.' },
+  },
+  required: ['action'],
+};
 
 export const PRESENT_WEBUI_JSON_SCHEMA = {
   type: 'object',
@@ -484,8 +501,33 @@ async function executeOrchestratedToolCall(
     toolCalls: ToolExecutionLog[];
     inspectedWebpages: WebInspectionIndex;
     onWebUi: (ui: WebUiPayload) => void;
+    browserActions: BrowserAction[];
   }
 ): Promise<unknown> {
+  if (fnName === 'browser_control') {
+    const action = String(fnArgs.action || '') as BrowserAction['action'];
+    if (!['open_url', 'show_webui', 'hide_webui', 'toggle_webui'].includes(action)) throw new Error('Unsupported browser action.');
+    let url: string | undefined;
+    if (action === 'open_url') {
+      const raw = typeof fnArgs.url === 'string' ? fnArgs.url.trim() : '';
+      let parsed: URL;
+      try { parsed = new URL(raw); } catch { throw new Error('browser_control open_url requires an absolute HTTP or HTTPS URL.'); }
+      if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) throw new Error('Only credential-free HTTP and HTTPS URLs can be opened.');
+      url = parsed.toString();
+    }
+    const browserAction: BrowserAction = {
+      id: 'browser-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), action,
+      ...(url ? { url } : {}),
+      ...(typeof fnArgs.label === 'string' && fnArgs.label.trim() ? { label: fnArgs.label.trim().slice(0, 100) } : {}),
+    };
+    context.browserActions.push(browserAction);
+    const result = { accepted: true, action, ...(url ? { url } : {}), note: 'The client WebUI will execute this action and report any browser pop-up restriction.' };
+    context.toolCalls.push({
+      id: browserAction.id, serverId: 'browser-control', toolName: 'browser_control',
+      args: { action, ...(url ? { url } : {}) }, result, durationMs: 0, status: 'ok', timestamp: new Date().toISOString(),
+    });
+    return result;
+  }
   if (fnName === 'present_webui') {
     const presentation = prepareWebUiPresentation(fnArgs, context.inspectedWebpages);
     if (presentation.webUi) {
@@ -573,6 +615,7 @@ interface OrchestratorTurnResult {
   engineUsed: string;
   toolCalls: ToolExecutionLog[];
   webUi?: WebUiPayload;
+  browserActions?: BrowserAction[];
 }
 
 async function runGeminiMcpTurn(params: {
@@ -590,6 +633,11 @@ async function runGeminiMcpTurn(params: {
       description: tool.description || `MCP tool from ${tool.serverId}`,
       parameters: jsonSchemaToGeminiSchema(tool.inputSchema) as unknown as FunctionDeclaration['parameters'],
     })),
+    {
+      name: 'browser_control',
+      description: BROWSER_CONTROL_JSON_SCHEMA.description,
+      parameters: jsonSchemaToGeminiSchema(BROWSER_CONTROL_JSON_SCHEMA) as unknown as FunctionDeclaration['parameters'],
+    },
     {
       name: 'present_webui',
       description: PRESENT_WEBUI_JSON_SCHEMA.description,
@@ -609,6 +657,7 @@ async function runGeminiMcpTurn(params: {
 
   const toolCalls: ToolExecutionLog[] = [];
   const inspectedWebpages: WebInspectionIndex = new Map();
+  const browserActions: BrowserAction[] = [];
   let webUi: WebUiPayload | undefined;
   let finalText = '';
   let activeModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite' = 'gemini-4-hydrogen';
@@ -673,6 +722,8 @@ async function runGeminiMcpTurn(params: {
       const rawResult = await executeOrchestratedToolCall(fnName, fnArgs, {
         toolCalls,
         inspectedWebpages,
+
+        browserActions,
         onWebUi: (ui) => {
           webUi = ui;
         },
@@ -703,6 +754,7 @@ async function runGeminiMcpTurn(params: {
         : 'Gemini 3.1 Flash Lite + MCP Orchestrator',
     toolCalls,
     webUi,
+    browserActions,
   };
 }
 
@@ -725,6 +777,11 @@ async function runAnthropicApiTurn(params: {
       input_schema: t.inputSchema || { type: 'object', properties: {} },
     })),
     {
+      name: 'browser_control',
+      description: BROWSER_CONTROL_JSON_SCHEMA.description,
+      input_schema: BROWSER_CONTROL_JSON_SCHEMA,
+    },
+    {
       name: 'present_webui',
       description: PRESENT_WEBUI_JSON_SCHEMA.description,
       input_schema: PRESENT_WEBUI_JSON_SCHEMA,
@@ -741,6 +798,7 @@ async function runAnthropicApiTurn(params: {
 
   const toolCalls: ToolExecutionLog[] = [];
   const inspectedWebpages: WebInspectionIndex = new Map();
+  const browserActions: BrowserAction[] = [];
   let webUi: WebUiPayload | undefined;
   let finalText = '';
 
@@ -793,6 +851,8 @@ async function runAnthropicApiTurn(params: {
       const result = await executeOrchestratedToolCall(fnName, fnArgs, {
         toolCalls,
         inspectedWebpages,
+
+        browserActions,
         onWebUi: (ui) => {
           webUi = ui;
         },
@@ -812,6 +872,7 @@ async function runAnthropicApiTurn(params: {
     engineUsed: 'Anthropic Claude API + MCP',
     toolCalls,
     webUi,
+    browserActions,
   };
 }
 
@@ -917,6 +978,14 @@ async function runOpenAiStyleToolTurn(params: {
     {
       type: 'function',
       function: {
+        name: 'browser_control',
+        description: BROWSER_CONTROL_JSON_SCHEMA.description,
+        parameters: BROWSER_CONTROL_JSON_SCHEMA,
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'present_webui',
         description: PRESENT_WEBUI_JSON_SCHEMA.description,
         parameters: PRESENT_WEBUI_JSON_SCHEMA,
@@ -935,6 +1004,7 @@ async function runOpenAiStyleToolTurn(params: {
 
   const toolCalls: ToolExecutionLog[] = [];
   const inspectedWebpages: WebInspectionIndex = new Map();
+  const browserActions: BrowserAction[] = [];
   let webUi: WebUiPayload | undefined;
   let finalText = '';
 
@@ -1001,6 +1071,8 @@ async function runOpenAiStyleToolTurn(params: {
         const result = await executeOrchestratedToolCall(fnName, fnArgs, {
           toolCalls,
           inspectedWebpages,
+
+          browserActions,
           onWebUi: (ui) => {
             webUi = ui;
           },
@@ -1048,6 +1120,8 @@ async function runOpenAiStyleToolTurn(params: {
         const result = await executeOrchestratedToolCall(fnName, fnArgs, {
           toolCalls,
           inspectedWebpages,
+
+          browserActions,
           onWebUi: (ui) => {
             webUi = ui;
           },
@@ -1066,6 +1140,7 @@ async function runOpenAiStyleToolTurn(params: {
     engineUsed: params.engineUsed,
     toolCalls,
     webUi,
+    browserActions,
   };
 }
 
@@ -1146,6 +1221,21 @@ export async function executeAssistantTurn(params: {
   voicePersona: VoicePersona;
   preferredMode: EngineMode;
 }): Promise<OrchestratorTurnResult> {
+  const directAction = resolveDirectBrowserCommand(params.prompt);
+  if (directAction) {
+    const action: BrowserAction = { id: 'browser-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), ...directAction };
+    const text = action.action === 'hide_webui' ? 'Hiding the WebUI.'
+      : action.action === 'show_webui' ? 'Showing the WebUI.'
+      : action.action === 'toggle_webui' ? 'Toggling WebUI visibility.'
+      : 'Opening ' + (action.label || action.url) + ' in your browser.';
+    const timestamp = new Date().toISOString();
+    const toolCall: ToolExecutionLog = {
+      id: action.id, serverId: 'browser-control', toolName: 'browser_control',
+      args: { action: action.action, ...(action.url ? { url: action.url } : {}) },
+      result: { accepted: true, action: action.action }, durationMs: 0, status: 'ok', timestamp,
+    };
+    return { text, engineUsed: 'Browser Control', toolCalls: [toolCall], browserActions: [action] };
+  }
   const status = await getEngineStatus(params.preferredMode);
 
   if (params.preferredMode === 'claude-code-cli') {
