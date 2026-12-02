@@ -452,7 +452,8 @@ async function startServer() {
   app.get('/api/status', async (req, res) => {
     try {
       const mode = (String(req.query.mode || 'auto') as EngineMode) || 'auto';
-      const engine = await getEngineStatus(mode);
+      const providerOrder = String(req.query.providers || '').split(',').filter(Boolean) as AiProviderId[];
+      const engine = await getEngineStatus(mode, providerOrder);
       const sessionId = ensureSessionId(req, res);
       const listedServers = mcpManager.listServers();
       const oauthConnections = oauthManager.getConnections(sessionId);

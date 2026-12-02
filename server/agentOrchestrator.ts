@@ -102,7 +102,58 @@ function getOllamaSettings(): OllamaSettings {
   };
 }
 
-export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentEngineStatus> {
+type AutoProviderReadiness = Pick<AgentEngineStatus,
+  | 'claudeCliAvailable'
+  | 'claudeCliVersion'
+  | 'ollamaLocalConfigured'
+  | 'ollamaLocalModel'
+  | 'ollamaCloudConfigured'
+  | 'ollamaCloudModel'
+  | 'openRouterConfigured'
+  | 'openRouterModel'
+  | 'anthropicApiConfigured'
+  | 'geminiConfigured'
+>;
+
+export function resolveAutoProviderCandidate(
+  readiness: AutoProviderReadiness,
+  providerOrder?: AiProviderId[]
+): string {
+  for (const provider of normalizeAiProviderOrder(providerOrder)) {
+    switch (provider) {
+      case 'claude-code-cli':
+        if (readiness.claudeCliAvailable) {
+          return 'Claude Code CLI (' + (readiness.claudeCliVersion || 'installed') + ')';
+        }
+        break;
+      case 'openrouter-claude':
+        if (readiness.openRouterConfigured) return 'OpenRouter (' + readiness.openRouterModel + ')';
+        break;
+      case 'ollama-local':
+        if (readiness.ollamaLocalConfigured) return 'Ollama Local (' + readiness.ollamaLocalModel + ')';
+        break;
+      case 'ollama-cloud':
+        if (readiness.ollamaCloudConfigured) return 'Ollama Cloud (' + readiness.ollamaCloudModel + ')';
+        break;
+      case 'anthropic-api':
+        if (readiness.anthropicApiConfigured) return 'Anthropic Claude API + MCP';
+        break;
+      case 'gemini-mcp':
+        return readiness.geminiConfigured
+          ? 'Gemini 4 + MCP Orchestrator'
+          : 'Gemini + MCP fallback (API key not configured)';
+    }
+  }
+
+  return readiness.geminiConfigured
+    ? 'Gemini 4 + MCP Orchestrator'
+    : 'Gemini + MCP fallback (API key not configured)';
+}
+
+export async function getEngineStatus(
+  preferredMode: EngineMode,
+  autoProviderOrder?: AiProviderId[]
+): Promise<AgentEngineStatus> {
   const cli = await checkClaudeCli();
   const ollama = getOllamaSettings();
   const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
@@ -112,6 +163,18 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
   const tavilyConfigured = Boolean(process.env.TAVILY_API_KEY?.trim());
   const haUrlConfigured = Boolean(process.env.HOME_ASSISTANT_URL?.trim());
   const haTokenConfigured = Boolean(process.env.HOME_ASSISTANT_TOKEN?.trim());
+  const autoProviderCandidate = resolveAutoProviderCandidate({
+    claudeCliAvailable: cli.available,
+    claudeCliVersion: cli.version,
+    ollamaLocalConfigured: ollama.localConfigured,
+    ollamaLocalModel: ollama.localModel,
+    ollamaCloudConfigured: ollama.cloudConfigured,
+    ollamaCloudModel: ollama.cloudModel,
+    openRouterConfigured,
+    openRouterModel,
+    anthropicApiConfigured: anthropicConfigured,
+    geminiConfigured: geminiReady,
+  }, autoProviderOrder);
 
   let effectiveEngine = 'Gemini 4 + MCP Orchestrator';
   if (preferredMode === 'claude-code-cli' && cli.available) {
@@ -125,16 +188,13 @@ export async function getEngineStatus(preferredMode: EngineMode): Promise<AgentE
   } else if (preferredMode === 'anthropic-api' && anthropicConfigured) {
     effectiveEngine = 'Anthropic Claude API + MCP';
   } else if (preferredMode === 'auto') {
-    if (cli.available) effectiveEngine = 'Claude Code CLI (' + cli.version + ')';
-    else if (openRouterConfigured) effectiveEngine = 'OpenRouter (' + openRouterModel + ')';
-    else if (ollama.localConfigured) effectiveEngine = 'Ollama Local (' + ollama.localModel + ')';
-    else if (ollama.cloudConfigured) effectiveEngine = 'Ollama Cloud (' + ollama.cloudModel + ')';
-    else if (anthropicConfigured) effectiveEngine = 'Anthropic Claude API + MCP';
+    effectiveEngine = autoProviderCandidate;
   }
 
   return {
     preferredMode,
     effectiveEngine,
+    autoProviderCandidate,
     claudeCliAvailable: cli.available,
     claudeCliVersion: cli.version,
     ollamaLocalConfigured: ollama.localConfigured,
