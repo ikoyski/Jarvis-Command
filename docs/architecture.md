@@ -90,7 +90,7 @@ Do not merge these provider registries or collapse these responsibilities when e
 
 ### Playwright integration
 
-The Playwright MCP worker is a separate Docker Compose service. The Jarvis container connects to `PLAYWRIGHT_MCP_URL`, which Compose sets to the private service endpoint. The worker's HTTP port is exposed to the Compose network but is not published on the host.
+The Playwright MCP worker is a separate Docker Compose service. The Jarvis container connects to `PLAYWRIGHT_MCP_URL`, which Compose sets to the private service endpoint. The worker's HTTP port is exposed to the Compose network but is not published on the host. The worker also validates the HTTP `Host` header separately from its bind address. Compose explicitly allows `jarvis-playwright:8931`, the service hostname and port used by the Jarvis container; it does not disable host validation.
 
 Jarvis creates an MCP client for the active Jarvis MCP session and exposes the tools using the `playwright_browser_*` prefix. Tools are added to an agent turn only when the current prompt or recent user context indicates website interaction. A plain request such as opening Spotify remains a Browser Control action; a request to navigate to a site and find/click/fill something can receive Playwright tools.
 
