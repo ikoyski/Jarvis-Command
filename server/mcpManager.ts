@@ -34,6 +34,7 @@ interface ManagedMcpServer {
   tools: McpToolInfo[];
   error?: string;
   customHeaders?: Record<string, string>;
+  upstreamToolNames?: Record<string, string>;
 }
 
 const initialHomeEntities: HomeEntity[] = [
@@ -298,6 +299,7 @@ export class McpHubManager {
     await this.registerWorkspaceOpsMcp();
     await this.registerSpatialGeoMcp();
     await this.registerWebMediaMcp();
+    await this.registerPlaywrightMcp();
   }
 
   isLiveHomeAssistantConfigured(): boolean {
@@ -1321,6 +1323,129 @@ export class McpHubManager {
     return this.toSummary(entry);
   }
 
+  private async registerPlaywrightMcp(): Promise<void> {
+    const id = 'playwright-browser';
+    const name = 'Playwright Browser Automation';
+    const description =
+      'Built-in managed browser automation for navigating and interacting with public websites. Separate from desktop Browser Control, Web Search, and Web Research.';
+    const endpoint = process.env.PLAYWRIGHT_MCP_URL?.trim();
+    const allowedToolNames = new Set([
+      'browser_navigate',
+      'browser_navigate_back',
+      'browser_snapshot',
+      'browser_find',
+      'browser_click',
+      'browser_hover',
+      'browser_drag',
+      'browser_select_option',
+      'browser_type',
+      'browser_fill_form',
+      'browser_press_key',
+      'browser_wait_for',
+      'browser_tabs',
+      'browser_console_messages',
+    ]);
+
+    if (!endpoint) {
+      this.servers.set(id, {
+        id,
+        name,
+        transport: 'builtin',
+        status: 'error',
+        description,
+        client: null,
+        tools: [],
+        error: 'Playwright browser worker is not configured. Set PLAYWRIGHT_MCP_URL and start the Jarvis Playwright service.',
+      });
+      return;
+    }
+
+    let lastError = 'The Playwright browser worker did not respond.';
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const client = new Client({ name: 'jarvis-command-host', version: '1.0.0' });
+      try {
+        const parsedEndpoint = new URL(endpoint);
+        if (
+          (parsedEndpoint.protocol !== 'http:' && parsedEndpoint.protocol !== 'https:') ||
+          parsedEndpoint.username ||
+          parsedEndpoint.password
+        ) {
+          throw new Error('PLAYWRIGHT_MCP_URL must be a credential-free HTTP or HTTPS URL.');
+        }
+
+        await client.connect(new StreamableHTTPClientTransport(parsedEndpoint));
+        const listed = await client.listTools();
+        const selectedTools = (listed.tools || []).filter((tool) => allowedToolNames.has(tool.name));
+        if (!selectedTools.some((tool) => tool.name === 'browser_navigate')) {
+          throw new Error('The Playwright MCP endpoint did not expose the required browser_navigate tool.');
+        }
+
+        const upstreamToolNames: Record<string, string> = {};
+        const tools: McpToolInfo[] = selectedTools.map((tool) => {
+          const exposedName = `playwright_${tool.name}`;
+          upstreamToolNames[exposedName] = tool.name;
+          return {
+            serverId: id,
+            name: exposedName,
+            description: tool.description || `Playwright browser automation tool: ${tool.name}`,
+            inputSchema:
+              (tool.inputSchema as Record<string, unknown>) || {
+                type: 'object',
+                properties: {},
+              },
+          };
+        });
+
+        this.servers.set(id, {
+          id,
+          name,
+          transport: 'builtin',
+          status: 'connected',
+          description,
+          client,
+          tools,
+          upstreamToolNames,
+        });
+        return;
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : 'Unknown Playwright connection error.';
+        await client.close().catch(() => undefined);
+        if (attempt < 3) {
+          await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+      }
+    }
+
+    this.servers.set(id, {
+      id,
+      name,
+      transport: 'builtin',
+      status: 'error',
+      description,
+      client: null,
+      tools: [],
+      error: `Unable to connect to the Playwright browser worker at ${endpoint}: ${lastError}`,
+    });
+  }
+
+  async retryBuiltinServer(id: string): Promise<McpServerSummary> {
+    if (id !== 'playwright-browser') {
+      throw new Error('This built-in MCP integration does not support manual retry.');
+    }
+
+    const existing = this.servers.get(id);
+    if (existing?.client) {
+      await existing.client.close().catch(() => undefined);
+    }
+    this.servers.delete(id);
+    await this.registerPlaywrightMcp();
+    const refreshed = this.servers.get(id);
+    if (!refreshed) {
+      throw new Error('Playwright MCP registration did not return a server status.');
+    }
+    return this.toSummary(refreshed);
+  }
+
   async close(): Promise<void> {
     for (const entry of this.servers.values()) {
       if (entry.client) {
@@ -1417,18 +1542,29 @@ export class McpHubManager {
       return { log: errLog, parsedJson: errLog.result };
     }
 
+    let browserTransportAttempted = false;
     try {
+      const upstreamToolName = targetServer.upstreamToolNames?.[toolName] || toolName;
+      let callArgs = args;
+
+      if (targetServer.id === 'playwright-browser' && upstreamToolName === 'browser_navigate') {
+        const requestedUrl = typeof args.url === 'string' ? args.url : '';
+        const validatedUrl = await validateExternalUrlWithDns(requestedUrl);
+        callArgs = { ...args, url: validatedUrl.toString() };
+      }
+
+      browserTransportAttempted = targetServer.id === 'playwright-browser';
       const response =
         targetServer.transport === 'stateless-http' && targetServer.url
           ? ((await this.sendStatelessJsonRpc(
               targetServer.url,
               targetServer.customHeaders || {},
               'tools/call',
-              { name: toolName, arguments: args }
+              { name: upstreamToolName, arguments: callArgs }
             )) as { content?: Array<{ type?: string; text?: string }>; isError?: boolean })
           : await targetServer.client!.callTool({
-              name: toolName,
-              arguments: args,
+              name: upstreamToolName,
+              arguments: callArgs,
             });
 
       const textParts = Array.isArray(response.content)
@@ -1458,6 +1594,13 @@ export class McpHubManager {
       return { log, parsedJson: parsed };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Tool invocation failed';
+      if (targetServer.id === 'playwright-browser' && browserTransportAttempted) {
+        targetServer.status = 'error';
+        targetServer.error = `Playwright worker connection failed: ${msg}`;
+        targetServer.tools = [];
+        await targetServer.client?.close().catch(() => undefined);
+        targetServer.client = null;
+      }
       const errLog: ToolExecutionLog = {
         id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         serverId: targetServer.id,

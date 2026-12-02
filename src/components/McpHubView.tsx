@@ -279,7 +279,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                           : 'CLI Config Only'}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono">{srv.transport}</span>
+                    <span className="font-mono">{srv.transport === 'builtin' ? 'Built-in' : srv.transport}</span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">{srv.tools.length} tools</span>
                   </div>
@@ -298,38 +298,40 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                   )}
                 </div>
 
-                {srv.transport !== 'builtin' && (
+                {(srv.transport !== 'builtin' || (srv.id === 'playwright-browser' && srv.status === 'error')) && (
                   <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
-                    {srv.oauthManaged && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => void handleRetryServer(srv.id)}
-                          disabled={Boolean(connectionActions[srv.id])}
-                          className="inline-flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-2 text-xs ui-control ui-text-secondary transition-colors hover:ui-accent-border disabled:opacity-50 sm:flex-none"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${connectionActions[srv.id] === 'retry' ? 'animate-spin' : ''}`} />
-                          {connectionActions[srv.id] === 'retry' ? 'Retrying…' : 'Retry'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleReauthorizeServer(srv.id)}
-                          disabled={Boolean(connectionActions[srv.id])}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border ui-control text-xs ui-text-secondary hover:ui-accent-border disabled:opacity-50 transition-colors"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          Reauthorize
-                        </button>
-                      </>
+                    {(srv.oauthManaged || (srv.id === 'playwright-browser' && srv.status === 'error')) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRetryServer(srv.id)}
+                        disabled={Boolean(connectionActions[srv.id])}
+                        className="inline-flex min-h-10 min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-2 text-xs ui-control ui-text-secondary transition-colors hover:ui-accent-border disabled:opacity-50 sm:flex-none"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${connectionActions[srv.id] === 'retry' ? 'animate-spin' : ''}`} />
+                        {connectionActions[srv.id] === 'retry' ? 'Retrying…' : 'Retry'}
+                      </button>
                     )}
-                    <button
-                      type="button"
-                      aria-label={`Remove ${srv.name}`}
-                      onClick={() => handleDeleteServer(srv.id)}
-                      className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border p-2 ui-control ui-text-muted transition-colors hover:ui-status-error"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    {srv.oauthManaged && (
+                      <button
+                        type="button"
+                        onClick={() => void handleReauthorizeServer(srv.id)}
+                        disabled={Boolean(connectionActions[srv.id])}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg border ui-control text-xs ui-text-secondary hover:ui-accent-border disabled:opacity-50 transition-colors"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        Reauthorize
+                      </button>
+                    )}
+                    {srv.transport !== 'builtin' && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${srv.name}`}
+                        onClick={() => handleDeleteServer(srv.id)}
+                        className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border p-2 ui-control ui-text-muted transition-colors hover:ui-status-error"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

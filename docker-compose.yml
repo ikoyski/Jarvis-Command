@@ -29,10 +29,36 @@ services:
       - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
       - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
+      - PLAYWRIGHT_MCP_URL=http://jarvis-playwright:8931/mcp
+    depends_on:
+      jarvis-playwright:
+        condition: service_started
     volumes:
       - jarvis_data:/data
     # For LAN-only HTTP, restrict this port to the trusted local network.
     # Prefer HTTPS via a trusted reverse proxy when exposing beyond the LAN.
+
+  jarvis-playwright:
+    image: mcr.microsoft.com/playwright/mcp:latest
+    container_name: jarvis-playwright
+    restart: unless-stopped
+    init: true
+    shm_size: 1gb
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=512m
+    expose:
+      - "8931"
+    command:
+      - --port
+      - "8931"
+      - --host
+      - 0.0.0.0
+      - --isolated
+      - --no-webmcp
 
 volumes:
   jarvis_data:
