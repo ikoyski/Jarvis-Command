@@ -16,7 +16,7 @@ import {
 } from '../server/agentOrchestrator.ts';
 import { AppAuthGate } from '../server/authGate.ts';
 import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
-import { normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
+import { normalizeAgentRuntimeLabel, normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
 import {
@@ -59,6 +59,16 @@ test('agent fallback reports failed MCP tools instead of claiming completion', (
   ] as Parameters<typeof getFallbackCompletionText>[0]);
   assert.match(incomplete, /couldn't produce a complete answer/i);
   assert.doesNotMatch(incomplete, /^Completed requested operations/i);
+});
+
+test('persisted legacy runtime labels are displayed with standardized agent names', () => {
+  assert.equal(normalizeAgentRuntimeLabel('Gemini 4 + MCP Orchestrator'), 'Gemini Agent (gemini-4-hydrogen)');
+  assert.equal(normalizeAgentRuntimeLabel('Gemini 3.1 Flash Lite + MCP Orchestrator'), 'Gemini Agent (gemini-3.1-flash-lite)');
+  assert.equal(normalizeAgentRuntimeLabel('Anthropic Claude API + MCP'), 'Anthropic API Agent');
+  assert.equal(normalizeAgentRuntimeLabel('OpenRouter (openrouter/free)'), 'OpenRouter Agent (openrouter/free)');
+  assert.equal(normalizeAgentRuntimeLabel('Ollama Local (qwen3.5:0.8b)'), 'Ollama Local Agent (qwen3.5:0.8b)');
+  assert.equal(normalizeAgentRuntimeLabel('Claude Code CLI'), 'Claude Code CLI Agent');
+  assert.equal(normalizeAgentRuntimeLabel('Browser Control'), 'Browser Control');
 });
 
 test('AI and TTS provider priorities are normalized and completed with registered providers', () => {
