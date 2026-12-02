@@ -192,7 +192,7 @@ The repository `Dockerfile` and `docker-compose.yml` build the Jarvis Node 22 Al
 docker compose up -d --build jarvis-command jarvis-playwright
 ```
 
-The Compose file sets `PLAYWRIGHT_MCP_URL` to the private sidecar endpoint automatically. Check logs with `docker compose logs --since 15m jarvis-command` and `docker compose logs --since 15m jarvis-playwright`. If the sidecar starts after Jarvis's initial connection attempt, use **Retry** on the Playwright entry in MCP Hub. The browser worker is a separate container, not a security boundary; retain appropriate container/network egress controls and do not use it to access private services unless a deliberate access policy is added. Because `OLLAMA_BASE_URL` is blank by default, Auto mode immediately skips local Ollama unless you explicitly point it to your Ollama server root (e.g., `http://192.168.0.22:11434`).
+The Compose file sets `PLAYWRIGHT_MCP_URL` to the private sidecar endpoint automatically. Check logs with `docker compose logs --since 15m jarvis-command` and `docker compose logs --since 15m jarvis-playwright`. If the sidecar starts after Jarvis's initial connection attempt, use **Retry** on the Playwright entry in MCP Hub. Jarvis validates direct `browser_navigate` destinations against private and loopback addresses. That check does not inspect every page-driven link, redirect, or subresource. The browser worker is a separate container, not a security boundary; retain appropriate container/network egress controls and do not use it to access private services unless a deliberate access policy is added. Because `OLLAMA_BASE_URL` is blank by default, Auto mode immediately skips local Ollama unless you explicitly point it to your Ollama server root (e.g., `http://192.168.0.22:11434`).
 
 ---
 
