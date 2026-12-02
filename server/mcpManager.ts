@@ -1343,7 +1343,6 @@ export class McpHubManager {
       'browser_press_key',
       'browser_wait_for',
       'browser_tabs',
-      'browser_close',
       'browser_console_messages',
     ]);
 
