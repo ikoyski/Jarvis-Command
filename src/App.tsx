@@ -83,6 +83,11 @@ export default function App() {
     }
   });
   const [engineStatus, setEngineStatus] = useState<AgentEngineStatus | null>(null);
+  const [lastRuntime, setLastRuntime] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try { return window.localStorage.getItem('jarvis-last-engine-used'); }
+    catch { return null; }
+  });
   const [servers, setServers] = useState<McpServerSummary[]>([]);
   const [recentLogs, setRecentLogs] = useState<ToolExecutionLog[]>([]);
   const [homeEntities, setHomeEntities] = useState<HomeEntity[]>([]);
@@ -165,7 +170,7 @@ export default function App() {
     async (modeOverride?: EngineMode) => {
       try {
         const mode = modeOverride ?? preferredMode;
-        const res = await fetch(`/api/status?mode=${encodeURIComponent(mode)}`);
+        const res = await fetch(`/api/status?mode=${encodeURIComponent(mode)}&providers=${encodeURIComponent(autoProviderOrder.join(','))}`);
         if (!res.ok) return;
         const data = (await res.json()) as {
           engine: AgentEngineStatus;
@@ -183,7 +188,7 @@ export default function App() {
         // ignore transient network check on initial boot
       }
     },
-    [preferredMode]
+    [autoProviderOrder, preferredMode]
   );
 
   useEffect(() => {
@@ -260,6 +265,11 @@ export default function App() {
           throw new Error(data.error || 'Assistant request failed.');
         }
 
+        if (typeof data.engineUsed === 'string' && data.engineUsed.trim()) {
+          setLastRuntime(data.engineUsed);
+          try { window.localStorage.setItem('jarvis-last-engine-used', data.engineUsed); }
+          catch { /* Keep the in-memory runtime label when storage is unavailable. */ }
+        }
         if (data.homeEntities) setHomeEntities(data.homeEntities);
         if (data.recentLogs) setRecentLogs(data.recentLogs);
 
@@ -520,6 +530,7 @@ export default function App() {
           claudeMcpConfig={claudeMcpConfig}
           autoProviderOrder={autoProviderOrder}
           onChangeAutoProviderOrder={setAutoProviderOrder}
+          lastRuntime={lastRuntime}
           onChangeMode={(mode) => {
             setPreferredMode(mode);
             try {
@@ -636,7 +647,7 @@ export default function App() {
             activeTabLabel={activeTabLabel}
             activityState={activityState}
             mcpServerCount={engineStatus?.mcpServerCount ?? servers.filter((s) => s.status === 'connected').length}
-            effectiveEngine={engineStatus?.effectiveEngine}
+            effectiveEngine={preferredMode === 'auto' ? engineStatus?.autoProviderCandidate : engineStatus?.effectiveEngine}
           >
             {workspaceBody}
           </LcarsFrame>
