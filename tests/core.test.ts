@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import {
   getEngineStatus,
   getFallbackCompletionText,
+  resolveAutoProviderCandidate,
   parsePresentWebUiArgs,
   prepareWebUiPresentation,
   recordWebInspection,
@@ -65,6 +66,34 @@ test('AI and TTS provider priorities are normalized and completed with registere
     'ollama-local', 'openrouter-claude', 'claude-code-cli', 'ollama-cloud', 'anthropic-api', 'gemini-mcp',
   ]);
   assert.deepEqual(normalizeTtsProviderOrder(['gemini', 'gemini', 'unknown']), ['gemini', 'elevenlabs']);
+});
+
+test('auto runtime candidate follows saved provider priority and skips unavailable providers', () => {
+  const readiness = {
+    claudeCliAvailable: false,
+    claudeCliVersion: null,
+    ollamaLocalConfigured: true,
+    ollamaLocalModel: 'qwen3.5:0.8b',
+    ollamaCloudConfigured: true,
+    ollamaCloudModel: 'gemma4:31b',
+    openRouterConfigured: true,
+    openRouterModel: 'openrouter/free',
+    anthropicApiConfigured: true,
+    geminiConfigured: true,
+  };
+
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['gemini-mcp', 'openrouter-claude']),
+    'Gemini 4 + MCP Orchestrator'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['claude-code-cli', 'openrouter-claude', 'gemini-mcp']),
+    'OpenRouter (openrouter/free)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['ollama-local', 'openrouter-claude']),
+    'Ollama Local (qwen3.5:0.8b)'
+  );
 });
 
 test('Playwright tools are exposed only for website-interaction tasks', () => {
