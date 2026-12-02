@@ -719,6 +719,14 @@ export function useVoiceEngine({
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
+      if (isStaleContinuousStart()) {
+        if (micStreamRef.current === stream) {
+          releaseMicStream();
+        } else {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        return;
+      }
 
       if (!micSourceRef.current || !micAnalyserRef.current) {
         const source = ctx.createMediaStreamSource(stream);
