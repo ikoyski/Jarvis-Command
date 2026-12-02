@@ -17,6 +17,7 @@ import {
 import { AppAuthGate } from '../server/authGate.ts';
 import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
 import { normalizeAgentRuntimeLabel, normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
+import { activityStateAfterEndingContinuousSession } from '../src/hooks/continuousSessionState.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
 import {
@@ -59,6 +60,13 @@ test('agent fallback reports failed MCP tools instead of claiming completion', (
   ] as Parameters<typeof getFallbackCompletionText>[0]);
   assert.match(incomplete, /couldn't produce a complete answer/i);
   assert.doesNotMatch(incomplete, /^Completed requested operations/i);
+});
+
+test('ending Open Convo preserves an active assistant turn but idles a listening session', () => {
+  assert.equal(activityStateAfterEndingContinuousSession('listening'), 'idle');
+  assert.equal(activityStateAfterEndingContinuousSession('idle'), 'idle');
+  assert.equal(activityStateAfterEndingContinuousSession('thinking'), 'thinking');
+  assert.equal(activityStateAfterEndingContinuousSession('speaking'), 'speaking');
 });
 
 test('persisted legacy runtime labels are displayed with standardized agent names', () => {
