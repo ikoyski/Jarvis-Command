@@ -9,6 +9,7 @@ import {
   parsePresentWebUiArgs,
   prepareWebUiPresentation,
   recordWebInspection,
+  shouldExposePlaywrightTools,
   type WebInspectionIndex,
 } from '../server/agentOrchestrator.ts';
 import { AppAuthGate } from '../server/authGate.ts';
@@ -29,6 +30,20 @@ test('AI and TTS provider priorities are normalized and completed with registere
     'ollama-local', 'openrouter-claude', 'claude-code-cli', 'ollama-cloud', 'anthropic-api', 'gemini-mcp',
   ]);
   assert.deepEqual(normalizeTtsProviderOrder(['gemini', 'gemini', 'unknown']), ['gemini', 'elevenlabs']);
+});
+
+test('Playwright tools are exposed only for website-interaction tasks', () => {
+  assert.equal(shouldExposePlaywrightTools('open Spotify'), false);
+  assert.equal(shouldExposePlaywrightTools('summarize the latest OpenAI news'), false);
+  assert.equal(shouldExposePlaywrightTools('open Investagrams and find the SPY ticker'), true);
+  assert.equal(shouldExposePlaywrightTools('check my Render dashboard'), true);
+  assert.equal(shouldExposePlaywrightTools('click the Sign in button'), true);
+  assert.equal(
+    shouldExposePlaywrightTools('click the second result', [
+      { role: 'user', text: 'Open Investagrams and find the SPY ticker' },
+    ]),
+    true
+  );
 });
 
 test('direct browser commands cover visibility, common apps, Maps search, and directions', () => {
