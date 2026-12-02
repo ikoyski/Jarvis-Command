@@ -201,6 +201,7 @@ export type EngineMode =
 export interface AgentEngineStatus {
   preferredMode: EngineMode;
   effectiveEngine: string;
+  autoProviderCandidate: string;
   claudeCliAvailable: boolean;
   claudeCliVersion: string | null;
   ollamaLocalConfigured: boolean;
