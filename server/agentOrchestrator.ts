@@ -123,31 +123,31 @@ export function resolveAutoProviderCandidate(
     switch (provider) {
       case 'claude-code-cli':
         if (readiness.claudeCliAvailable) {
-          return 'Claude Code CLI (' + (readiness.claudeCliVersion || 'installed') + ')';
+          return 'Claude Code CLI Agent (' + (readiness.claudeCliVersion || 'installed') + ')';
         }
         break;
       case 'openrouter-claude':
-        if (readiness.openRouterConfigured) return 'OpenRouter (' + readiness.openRouterModel + ')';
+        if (readiness.openRouterConfigured) return 'OpenRouter Agent (' + readiness.openRouterModel + ')';
         break;
       case 'ollama-local':
-        if (readiness.ollamaLocalConfigured) return 'Ollama Local (' + readiness.ollamaLocalModel + ')';
+        if (readiness.ollamaLocalConfigured) return 'Ollama Local Agent (' + readiness.ollamaLocalModel + ')';
         break;
       case 'ollama-cloud':
-        if (readiness.ollamaCloudConfigured) return 'Ollama Cloud (' + readiness.ollamaCloudModel + ')';
+        if (readiness.ollamaCloudConfigured) return 'Ollama Cloud Agent (' + readiness.ollamaCloudModel + ')';
         break;
       case 'anthropic-api':
-        if (readiness.anthropicApiConfigured) return 'Anthropic Claude API + MCP';
+        if (readiness.anthropicApiConfigured) return 'Anthropic API Agent';
         break;
       case 'gemini-mcp':
         return readiness.geminiConfigured
-          ? 'Gemini 4 + MCP Orchestrator'
-          : 'Gemini + MCP fallback (API key not configured)';
+          ? 'Gemini Agent (gemini-4-hydrogen)'
+          : 'Gemini Agent (API key not configured)';
     }
   }
 
   return readiness.geminiConfigured
-    ? 'Gemini 4 + MCP Orchestrator'
-    : 'Gemini + MCP fallback (API key not configured)';
+    ? 'Gemini Agent (gemini-4-hydrogen)'
+    : 'Gemini Agent (API key not configured)';
 }
 
 export async function getEngineStatus(
@@ -176,17 +176,17 @@ export async function getEngineStatus(
     geminiConfigured: geminiReady,
   }, autoProviderOrder);
 
-  let effectiveEngine = 'Gemini 4 + MCP Orchestrator';
+  let effectiveEngine = 'Gemini Agent (gemini-4-hydrogen)';
   if (preferredMode === 'claude-code-cli' && cli.available) {
-    effectiveEngine = 'Claude Code CLI (' + cli.version + ')';
+    effectiveEngine = 'Claude Code CLI Agent (' + cli.version + ')';
   } else if (preferredMode === 'ollama-local' && ollama.localConfigured) {
-    effectiveEngine = 'Ollama Local (' + ollama.localModel + ')';
+    effectiveEngine = 'Ollama Local Agent (' + ollama.localModel + ')';
   } else if (preferredMode === 'ollama-cloud' && ollama.cloudConfigured) {
-    effectiveEngine = 'Ollama Cloud (' + ollama.cloudModel + ')';
+    effectiveEngine = 'Ollama Cloud Agent (' + ollama.cloudModel + ')';
   } else if (preferredMode === 'openrouter-claude' && openRouterConfigured) {
-    effectiveEngine = 'OpenRouter (' + openRouterModel + ')';
+    effectiveEngine = 'OpenRouter Agent (' + openRouterModel + ')';
   } else if (preferredMode === 'anthropic-api' && anthropicConfigured) {
-    effectiveEngine = 'Anthropic Claude API + MCP';
+    effectiveEngine = 'Anthropic API Agent';
   } else if (preferredMode === 'auto') {
     effectiveEngine = autoProviderCandidate;
   }
@@ -950,8 +950,8 @@ async function runGeminiMcpTurn(params: {
     text: finalText || getFallbackCompletionText(toolCalls, webUi),
     engineUsed:
       activeModel === 'gemini-4-hydrogen'
-        ? 'Gemini 4 + MCP Orchestrator'
-        : 'Gemini 3.1 Flash Lite + MCP Orchestrator',
+        ? 'Gemini Agent (gemini-4-hydrogen)'
+        : 'Gemini Agent (gemini-3.1-flash-lite)',
     toolCalls,
     webUi,
     browserActions,
@@ -1069,7 +1069,7 @@ async function runAnthropicApiTurn(params: {
 
   return {
     text: finalText || getFallbackCompletionText(toolCalls, webUi),
-    engineUsed: 'Anthropic Claude API + MCP',
+    engineUsed: 'Anthropic API Agent',
     toolCalls,
     webUi,
     browserActions,
@@ -1143,7 +1143,7 @@ async function runClaudeCodeCliTurn(params: {
 
     return {
       text: parsedText,
-      engineUsed: 'Claude Code CLI',
+      engineUsed: 'Claude Code CLI Agent',
       toolCalls: [],
     };
   } finally {
@@ -1371,7 +1371,7 @@ async function runOllamaTurn(
       'Content-Type': 'application/json',
       ...(isCloud ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
     },
-    engineUsed: isCloud ? `Ollama Cloud (${model})` : `Ollama Local (${model})`,
+    engineUsed: isCloud ? `Ollama Cloud Agent (${model})` : `Ollama Local Agent (${model})`,
     bodyBase: {
       model,
       stream: false,
@@ -1404,7 +1404,7 @@ async function runOpenRouterClaudeTurn(params: {
       'Content-Type': 'application/json',
       'X-Title': 'Jarvis Command',
     },
-    engineUsed: `OpenRouter (${model})`,
+    engineUsed: `OpenRouter Agent (${model})`,
     bodyBase: { model },
     timeoutMs: UPSTREAM_LLM_TIMEOUT_MS,
     prompt: params.prompt,

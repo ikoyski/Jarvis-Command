@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Check, Copy, Cpu, Terminal } from 'lucide-react';
-import type { AiProviderId } from '../types/providers.ts';
+import { normalizeAgentRuntimeLabel, type AiProviderId } from '../types/providers.ts';
 import { useState } from 'react';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
@@ -27,37 +27,37 @@ const ENGINE_OPTIONS: Array<{
   },
   {
     mode: 'claude-code-cli',
-    title: 'Local Claude Code CLI',
-    subtitle: 'Headless `claude -p --output-format json --mcp-config`',
+    title: 'Claude Code CLI Agent',
+    subtitle: 'Headless `claude -p` · generated MCP configuration',
     detail:
-      'Spawns the `claude` binary directly on the host machine with generated MCP server configuration.',
+      'Runs the local `claude` executable in headless mode and passes connected MCP servers through a generated configuration. Claude Code manages its own MCP tool loop; it does not use Jarvis’s server-side tool loop or Dynamic WebUI tools.',
   },
   {
     mode: 'ollama-local',
-    title: 'Ollama',
-    subtitle: 'Local models or direct Ollama Cloud',
-    detail: 'Uses Ollama native chat API with MCP tool calling. Choose your LAN server or Ollama Cloud below.',
+    title: 'Ollama Agent',
+    subtitle: 'Native Ollama Chat API · Local or Cloud',
+    detail: 'Uses the selected Ollama model with Jarvis-managed MCP tool execution and Dynamic WebUI presentation. Choose the local server or direct Ollama Cloud endpoint below. The selected model must support tool calling.',
   },
   {
     mode: 'openrouter-claude',
-    title: 'OpenRouter (Claude Models)',
-    subtitle: 'OPENROUTER_API_KEY + OPENROUTER_MODEL',
+    title: 'OpenRouter Agent',
+    subtitle: 'OpenAI-compatible Chat Completions API · `OPENROUTER_MODEL`',
     detail:
-      'Calls Claude Sonnet/Opus through OpenRouter with full MCP tool calling and dynamic WebUI rendering, without needing an Anthropic API key.',
+      'Uses the configured model through OpenRouter with Jarvis-managed MCP tool execution and Dynamic WebUI presentation. The model is selected with `OPENROUTER_MODEL`.',
   },
   {
     mode: 'anthropic-api',
-    title: 'Anthropic Claude API',
-    subtitle: 'Direct `/v1/messages` + Server MCP Tool Loop',
+    title: 'Anthropic API Agent',
+    subtitle: 'Direct Anthropic Messages API',
     detail:
-      'Connects directly to Anthropic Messages API using server-side ANTHROPIC_API_KEY.',
+      'Calls the Anthropic Messages API and executes connected MCP tools through Jarvis’s server-side orchestrator, including Dynamic WebUI presentation.',
   },
   {
     mode: 'gemini-mcp',
-    title: 'Gemini 4 + MCP Orchestrator',
-    subtitle: 'Built-in `gemini-4-hydrogen` + MCP SDK',
+    title: 'Gemini Agent',
+    subtitle: 'Built-in model · `gemini-4-hydrogen`',
     detail:
-      'Zero-config server-side tool loop wired to every connected MCP server and dynamic WebUI canvas.',
+      'Uses Gemini function calling with Jarvis-managed MCP tool execution across connected servers and Dynamic WebUI presentation.',
   },
 ];
 
@@ -109,7 +109,7 @@ export function EngineConfigView({
             )}
             <div>
               Last Runtime:{' '}
-              <span className="ui-text-primary font-medium">{lastRuntime || 'No request yet'}</span>
+              <span className="ui-text-primary font-medium">{lastRuntime ? normalizeAgentRuntimeLabel(lastRuntime) : 'No request yet'}</span>
             </div>
           </div>
         )}
@@ -119,7 +119,7 @@ export function EngineConfigView({
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries providers when Agent Engine is set to Auto.</p></div>
           <span className={preferredMode === 'auto' ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{preferredMode === 'auto' ? 'Automatic routing active' : 'Manual provider selected'}</span></div>
         <div className="space-y-2">{autoProviderOrder.map((provider, index) => {
-          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI', 'openrouter-claude': 'OpenRouter', 'ollama-local': 'Ollama Local', 'ollama-cloud': 'Ollama Cloud', 'anthropic-api': 'Anthropic API', 'gemini-mcp': 'Gemini + MCP' };
+          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI Agent', 'openrouter-claude': 'OpenRouter Agent', 'ollama-local': 'Ollama Local Agent', 'ollama-cloud': 'Ollama Cloud Agent', 'anthropic-api': 'Anthropic API Agent', 'gemini-mcp': 'Gemini Agent' };
           const configured = provider === 'claude-code-cli' ? Boolean(status?.claudeCliAvailable) : provider === 'openrouter-claude' ? Boolean(status?.openRouterConfigured) : provider === 'ollama-local' ? Boolean(status?.ollamaLocalConfigured) : provider === 'ollama-cloud' ? Boolean(status?.ollamaCloudConfigured) : provider === 'anthropic-api' ? Boolean(status?.anthropicApiConfigured) : Boolean(status?.geminiConfigured);
           const move = (direction: -1 | 1) => { const next = [...autoProviderOrder]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; onChangeAutoProviderOrder(next); };
           return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 text-sm ui-text-primary">{labels[provider]}</span>
@@ -211,7 +211,7 @@ export function EngineConfigView({
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
-              <span className="ui-text-muted">OpenRouter Claude</span>
+              <span className="ui-text-muted">OpenRouter Agent</span>
               <span className={status?.openRouterConfigured ? 'ui-status-ok' : 'ui-text-secondary'}>
                 {status?.openRouterConfigured
                   ? `Ready (${status.openRouterModel})`

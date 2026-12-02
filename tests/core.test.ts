@@ -16,7 +16,7 @@ import {
 } from '../server/agentOrchestrator.ts';
 import { AppAuthGate } from '../server/authGate.ts';
 import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
-import { normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
+import { normalizeAgentRuntimeLabel, normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
 import {
@@ -61,6 +61,16 @@ test('agent fallback reports failed MCP tools instead of claiming completion', (
   assert.doesNotMatch(incomplete, /^Completed requested operations/i);
 });
 
+test('persisted legacy runtime labels are displayed with standardized agent names', () => {
+  assert.equal(normalizeAgentRuntimeLabel('Gemini 4 + MCP Orchestrator'), 'Gemini Agent (gemini-4-hydrogen)');
+  assert.equal(normalizeAgentRuntimeLabel('Gemini 3.1 Flash Lite + MCP Orchestrator'), 'Gemini Agent (gemini-3.1-flash-lite)');
+  assert.equal(normalizeAgentRuntimeLabel('Anthropic Claude API + MCP'), 'Anthropic API Agent');
+  assert.equal(normalizeAgentRuntimeLabel('OpenRouter (openrouter/free)'), 'OpenRouter Agent (openrouter/free)');
+  assert.equal(normalizeAgentRuntimeLabel('Ollama Local (qwen3.5:0.8b)'), 'Ollama Local Agent (qwen3.5:0.8b)');
+  assert.equal(normalizeAgentRuntimeLabel('Claude Code CLI'), 'Claude Code CLI Agent');
+  assert.equal(normalizeAgentRuntimeLabel('Browser Control'), 'Browser Control');
+});
+
 test('AI and TTS provider priorities are normalized and completed with registered providers', () => {
   assert.deepEqual(normalizeAiProviderOrder(['ollama-local', 'openrouter-claude', 'ollama-local', 'unknown']), [
     'ollama-local', 'openrouter-claude', 'claude-code-cli', 'ollama-cloud', 'anthropic-api', 'gemini-mcp',
@@ -84,15 +94,15 @@ test('auto runtime candidate follows saved provider priority and skips unavailab
 
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['gemini-mcp', 'openrouter-claude']),
-    'Gemini 4 + MCP Orchestrator'
+    'Gemini Agent (gemini-4-hydrogen)'
   );
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['claude-code-cli', 'openrouter-claude', 'gemini-mcp']),
-    'OpenRouter (openrouter/free)'
+    'OpenRouter Agent (openrouter/free)'
   );
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['ollama-local', 'openrouter-claude']),
-    'Ollama Local (qwen3.5:0.8b)'
+    'Ollama Local Agent (qwen3.5:0.8b)'
   );
 });
 
