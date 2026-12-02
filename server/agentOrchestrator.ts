@@ -190,6 +190,7 @@ function getMcpToolsForTurn(
   if (shouldExposePlaywrightTools(prompt, history)) return tools;
   return tools.filter((tool) => tool.serverId !== 'playwright-browser');
 }
+
 function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]): string {
   const toolListText = tools.map((t) => `- ${t.name} (${t.serverId}): ${t.description}`).join('\n');
   return [
@@ -1365,9 +1366,15 @@ export async function executeAssistantTurn(params: {
     };
     return { text, engineUsed: 'Browser Control', toolCalls: [toolCall], browserActions: [action] };
   }
+  const needsPlaywright = shouldExposePlaywrightTools(params.prompt, params.history);
   const status = await getEngineStatus(params.preferredMode);
 
   if (params.preferredMode === 'claude-code-cli') {
+    if (needsPlaywright) {
+      throw new Error(
+        'Website automation with the built-in Playwright integration is not available in Claude Code CLI mode yet. Switch to Auto or another MCP tool-calling engine for this task.'
+      );
+    }
     if (!status.claudeCliAvailable) {
       throw new Error(
         'Claude Code CLI (`claude`) was not found on this host PATH. Switch Agent Engine to Ollama, OpenRouter, or Auto.'
@@ -1389,7 +1396,9 @@ export async function executeAssistantTurn(params: {
     for (const provider of normalizeAiProviderOrder(params.autoProviderOrder)) {
       try {
         switch (provider) {
-          case 'claude-code-cli': if (status.claudeCliAvailable) return await runClaudeCodeCliTurn(params); break;
+          case 'claude-code-cli':
+            if (status.claudeCliAvailable && !needsPlaywright) return await runClaudeCodeCliTurn(params);
+            break;
           case 'openrouter-claude': if (status.openRouterConfigured) return await runOpenRouterClaudeTurn(params); break;
           case 'ollama-local': if (status.ollamaLocalConfigured) return await runOllamaTurn(params, 'local'); break;
           case 'ollama-cloud': if (status.ollamaCloudConfigured) return await runOllamaTurn(params, 'cloud'); break;
