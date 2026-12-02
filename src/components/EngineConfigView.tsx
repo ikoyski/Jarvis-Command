@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Check, Copy, Cpu, Terminal } from 'lucide-react';
-import type { AiProviderId } from '../types/providers.ts';
+import { normalizeAgentRuntimeLabel, type AiProviderId } from '../types/providers.ts';
 import { useState } from 'react';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
@@ -109,7 +109,7 @@ export function EngineConfigView({
             )}
             <div>
               Last Runtime:{' '}
-              <span className="ui-text-primary font-medium">{lastRuntime || 'No request yet'}</span>
+              <span className="ui-text-primary font-medium">{lastRuntime ? normalizeAgentRuntimeLabel(lastRuntime) : 'No request yet'}</span>
             </div>
           </div>
         )}
