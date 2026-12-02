@@ -6,7 +6,7 @@ Jarvis keeps provider selection separate for each capability. This allows the ag
 
 | Capability | Current implementation | Configuration / selection |
 | --- | --- | --- |
-| AI agent | Claude Code CLI, OpenRouter, Ollama Local, Ollama Cloud, Anthropic API, Gemini + MCP | Agent Engine tab; Auto priority or manual engine mode |
+| AI agent | Claude Code CLI Agent, OpenRouter Agent, Ollama Local Agent, Ollama Cloud Agent, Anthropic API Agent, Gemini Agent | Agent Engine tab; Auto priority or manual engine mode |
 | Text-to-speech | ElevenLabs, Gemini TTS | Voice Studio; Auto priority or manual provider |
 | Speech-to-text | Gemini transcription models | `GEMINI_API_KEY`; model fallback is server-managed |
 | Web Search | Tavily Search MCP tool | `TAVILY_API_KEY`; query can choose depth, topic and time range |
@@ -21,27 +21,29 @@ The Agent Engine supports Auto mode and manual selection.
 
 Default Auto priority:
 
-1. Claude Code CLI
-2. OpenRouter
-3. Ollama Local
-4. Ollama Cloud
-5. Anthropic API
-6. Gemini + MCP
+1. Claude Code CLI Agent
+2. OpenRouter Agent
+3. Ollama Local Agent
+4. Ollama Cloud Agent
+5. Anthropic API Agent
+6. Gemini Agent
 
 The Agent Engine UI lets the user reorder the priority. The order is stored in browser local storage under `jarvis-ai-provider-order`; the selected engine mode is stored under `jarvis-engine-mode`. Invalid/duplicate provider IDs are filtered and missing registered providers are appended so the list remains complete.
 
-Auto mode skips providers that are not configured or not available and continues after provider execution errors. Gemini + MCP is the built-in final fallback. Manual selection bypasses Auto priority and invokes only the chosen engine.
+Auto mode skips providers that are not configured or not available and continues after provider execution errors. Gemini Agent is the built-in final fallback. Manual selection bypasses Auto priority and invokes only the chosen engine.
 
 The Agent Engine status panel distinguishes the **Auto Router First Choice** from **Last Runtime**. The first choice is calculated from the saved provider order and configuration/readiness reported by the server; it is not a guarantee that the provider will complete a request. Task-specific constraints and provider execution errors can move a request to a later fallback. Last Runtime is taken from the `engineUsed` value returned by the most recent completed assistant request and is retained in browser storage.
 
 | Provider | Server configuration | Notes |
 | --- | --- | --- |
-| Claude Code CLI | `CLAUDE_CODE_PATH` (default `claude`) | Executable must be installed and available to the Jarvis server process. The stock Docker image does not install it. |
-| OpenRouter | `OPENROUTER_API_KEY`, optional `OPENROUTER_MODEL` | Default model is `anthropic/claude-sonnet-4`; OpenAI-compatible tool loop. |
-| Ollama Local | `OLLAMA_BASE_URL`, `OLLAMA_LOCAL_MODEL` | Opt-in. Set the server root, not `/api/chat`; no hard-coded LAN fallback. |
-| Ollama Cloud | `OLLAMA_API_KEY`, `OLLAMA_CLOUD_MODEL` | Direct Bearer-authenticated request to `https://ollama.com/api/chat`. |
-| Anthropic API | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Direct Messages API with MCP tool loop. |
-| Gemini + MCP | `GEMINI_API_KEY` | Built-in Gemini function-calling loop; also used by STT. |
+| Claude Code CLI Agent | `CLAUDE_CODE_PATH` (default `claude`) | Runs the local CLI with a generated MCP configuration; Claude Code manages its own MCP tool loop. The stock Docker image does not install it. |
+| OpenRouter Agent | `OPENROUTER_API_KEY`, optional `OPENROUTER_MODEL` | Default model is `anthropic/claude-sonnet-4`; Jarvis adapts connected MCP tools to the OpenAI-compatible tool loop. |
+| Ollama Local Agent | `OLLAMA_BASE_URL`, `OLLAMA_LOCAL_MODEL` | Uses the Jarvis-managed MCP tool loop; the selected model must support tool calling. Opt-in, with no hard-coded LAN fallback. |
+| Ollama Cloud Agent | `OLLAMA_API_KEY`, `OLLAMA_CLOUD_MODEL` | Direct Bearer-authenticated request to `https://ollama.com/api/chat`, using the Jarvis-managed MCP tool loop; the selected model must support tool calling. |
+| Anthropic API Agent | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Direct Messages API with Jarvis-managed MCP tool execution. |
+| Gemini Agent | `GEMINI_API_KEY` | Built-in Gemini function-calling loop with Jarvis-managed MCP tool execution; also used by STT. |
+
+MCP is a shared agent capability, not a Gemini-specific feature. OpenRouter, Ollama Local/Cloud, Anthropic API, and Gemini receive the connected MCP tool catalog through Jarvis’s server-side orchestration, which adapts tool definitions to each provider’s calling format and executes the calls. Claude Code CLI is the exception: Jarvis passes it a generated MCP server configuration, and Claude Code performs its own MCP orchestration. Dynamic WebUI presentation tools are part of Jarvis’s server-side agent loop and are available to the API-based engines.
 
 Additional Ollama settings:
 
