@@ -1,0 +1,149 @@
+# HTTP API Reference
+
+The API is implemented in `server.ts`. This page records the current routes and their purpose; it is not an OpenAPI specification.
+
+## Authentication and request protection
+
+When `JARVIS_APP_PASSWORD_HASH` is configured, the application requires a signed `jarvis.sid` cookie for the SPA and protected APIs. The sign-in, authentication-status, OAuth callback, and public client-metadata routes are exceptions. Successful sign-in rotates the session.
+
+Mutating `/api/*` requests are checked against the request Origin when an Origin header is present. Requests with a mismatched or malformed Origin are rejected. The app password gate is optional in development, but a password hash is required in production.
+
+## Routes
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/login` | Serves the sign-in page when authentication is enabled. |
+| GET | `/api/auth/status` | Returns `enabled` and `authenticated`. |
+| POST | `/api/auth/login` | Checks a password, applies login rate limiting, rotates the session, and sets the signed cookie. |
+| POST | `/api/auth/logout` | Revokes the current session, tears down its MCP manager, and clears the cookie. |
+| GET | `/oauth/client-metadata.json` | Serves the CIMD document when the deployment is configured with a public HTTPS URL. |
+| GET | `/auth/callback` | Completes MCP OAuth authorization and returns a popup/redirect completion page. |
+| GET | `/api/status?mode=auto` | Returns engine readiness, MCP server summaries, recent tool logs, Home Assistant entities, and Claude Code MCP config. |
+| POST | `/api/assistant/chat` | Executes an agent turn and returns the response, tool-call logs, and any visual/browser handoff payloads. |
+| GET | `/api/tts/providers` | Returns configured TTS providers and, when available, the ElevenLabs voice catalog. |
+| POST | `/api/tts` | Synthesizes speech using the selected or automatically routed TTS provider. |
+| POST | `/api/transcribe` | Transcribes a base64-encoded audio recording with Gemini. |
+| GET | `/api/mcp/servers` | Lists MCP servers, recent tool logs, and Claude Code MCP configuration. |
+| POST | `/api/mcp/servers` | Connects a remote MCP server or stores a Stdio config export entry. |
+| POST | `/api/mcp/servers/:id/retry` | Retries a saved OAuth MCP connection or the built-in Playwright worker. |
+| POST | `/api/mcp/servers/:id/reauthorize` | Creates an OAuth authorization URL for a saved OAuth connection. |
+| DELETE | `/api/mcp/servers/:id` | Removes a user-added MCP/OAuth connection; built-in servers cannot be removed. |
+| POST | `/api/mcp/oauth/start` | Starts OAuth discovery/client registration and returns an authorization URL. |
+| GET | `/api/mcp/oauth/status` | Returns the current session's OAuth connections and connection errors. |
+| POST | `/api/mcp/call` | Invokes a connected MCP tool directly from the UI. |
+
+The server attaches the current browser session's MCP manager to `/api/status`, `/api/assistant/*`, and `/api/mcp/*` requests.
+
+## Request payloads
+
+### Sign in
+
+`POST /api/auth/login`
+
+```json
+{ "password": "the application password" }
+```
+
+A successful response is `{ "authenticated": true }`. The server sets the signed, HttpOnly session cookie. Failed attempts are rate-limited.
+
+### Agent turn
+
+`POST /api/assistant/chat`
+
+Common request fields:
+
+```json
+{
+  "prompt": "Summarize the status of my systems",
+  "history": [
+    { "role": "user", "text": "Earlier question" },
+    { "role": "assistant", "text": "Earlier answer" }
+  ],
+  "voiceId": "jarvis-butler",
+  "engineMode": "auto",
+  "autoProviderOrder": [
+    "claude-code-cli",
+    "openrouter-claude",
+    "ollama-local",
+    "ollama-cloud",
+    "anthropic-api",
+    "gemini-mcp"
+  ]
+}
+```
+
+Optional `customPersona` fields can override `stylePrompt`, `prebuiltVoice`, and `systemPersonaHint`. The response includes the orchestrator result and current `homeEntities` and `recentLogs`. A result may also contain a `webUi` payload or `browserActions` for the frontend to handle. Browser actions are reported as queued/accepted by the server; the client is responsible for reporting whether a popup opened or was blocked.
+
+### Speech synthesis
+
+`POST /api/tts`
+
+```json
+{
+  "text": "Systems are ready.",
+  "voiceId": "jarvis-butler",
+  "ttsProvider": "auto",
+  "ttsProviderOrder": ["elevenlabs", "gemini"],
+  "elevenLabsVoiceId": "optional-provider-voice-id"
+}
+```
+
+Optional fields include `prebuiltVoice` and `stylePrompt`. The response contains `base64Wav`, `mimeType`, and `providerUsed`. The actual MIME type is authoritative for playback. Gemini TTS quota errors can return HTTP 429; other provider failures generally return HTTP 502.
+
+### Speech transcription
+
+`POST /api/transcribe`
+
+```json
+{
+  "base64Audio": "base64-encoded-audio",
+  "mimeType": "audio/webm"
+}
+```
+
+Returns `{ "transcript": "recognized words" }`.
+
+### Add an MCP connection
+
+`POST /api/mcp/servers`
+
+For remote HTTP MCP:
+
+```json
+{
+  "name": "Example MCP",
+  "transport": "streamable-http",
+  "url": "https://mcp.example.com/mcp",
+  "bearerToken": "optional-token",
+  "clientId": "optional-client-id",
+  "clientSecret": "optional-client-secret",
+  "headerMode": "auto",
+  "customHeaders": {
+    "X-Example-Header": "optional-value"
+  }
+}
+```
+
+Supported transport values are `streamable-http`, `stateless-http`, `sse`, and `stdio-config`. For a `stdio-config` entry, send `name`, `transport: "stdio-config"`, `command`, and optional `args`/ `description`. This creates an exportable Claude Code config entry; Jarvis does not launch that process itself.
+
+OAuth is started separately through `POST /api/mcp/oauth/start`, with `name`, `url`, `transport`, and optional `issuer`, `scope`, and `clientId`. The response contains an `authorizationUrl`; open it in the browser to complete PKCE authorization.
+
+### Run an MCP tool
+
+`POST /api/mcp/call`
+
+```json
+{
+  "toolName": "geo_open_meteo_weather",
+  "args": { "latitude": 14.6, "longitude": 121.0 }
+}
+```
+
+The response includes the execution log, parsed result, current Home Assistant entity snapshot, and recent logs. Tool names must be present on a currently connected server. Built-in Playwright tools can also be invoked from Direct Tool Runner when connected.
+
+## Operational notes
+
+- API keys and OAuth secrets are stored server-side and are not returned in MCP server summaries.
+- `/api/status` includes provider readiness, not a guarantee that every upstream provider is currently reachable.
+- The MCP Hub keeps a bounded recent execution log; it is diagnostic UI state, not an immutable audit/compliance log.
+- Express JSON request bodies are limited to 15 MB.

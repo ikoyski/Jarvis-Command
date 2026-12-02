@@ -1,27 +1,86 @@
 ---
 name: voice-persona-studio
-description: Configure, debug, or add accent/character voice personas, Gemini TTS (v1beta speechMetadata/speechConfig), Web Audio DSP filters, Open Convo VAD capture, and browser AudioContext fallback in Jarvis Command.
+description: Configure or debug Jarvis voice personas, ElevenLabs/Gemini TTS routing, Gemini transcription, Web Audio DSP, Open Convo VAD, and browser speech playback fallback.
 ---
 
 # Voice Persona Studio Skill
 
-Use this skill when adding new accent personas, adjusting voice delivery prompts, tuning Web Audio DSP chains, or debugging microphone transcription and Open Convo pause detection.
+Use this skill when adding personas, changing accent/style prompts, modifying speech-provider routing, tuning DSP, or debugging microphone transcription and Open Convo pause detection.
 
-## Key Files
-- `src/config/voices.ts` — `VOICE_PERSONAS` array (`jarvis-butler`, `terran-adjutant`, `terran-commander`, `british-female`, `west-african`, `east-african`, `chinese-accent`, `russian-accent`, `french-accent`, `indian-male`, `middle-eastern-accent`).
-- `server/geminiClient.ts` — `synthesizePersonaSpeech()` and `transcribeAudioClip()` using `getGeminiBetaClient()` (`apiVersion: 'v1beta'`).
-- `src/components/VoiceStudioView.tsx` — Persona gallery, preview playback, and Custom Voice Designer.
-- `src/hooks/useVoiceEngine.ts` — `ensureRunningAudioContext()`, `playTtsAudio()`, `applyVoiceDspChain()` (Terran Adjutant 68 Hz ring mod + dual metallic comb filters + chirp; Battlecruiser Comms radio chain), `speakWithWebSpeechFallback()`, and Open Convo adaptive RMS VAD loop.
-- `src/components/AcousticCore.tsx` — Interactive ring visualizer with idle/listening/thinking/speaking states and Open Convo badges.
+Read [Provider Routing](../../../docs/provider-routing.md) and [System Architecture](../../../docs/architecture.md) before changing provider behavior.
 
-## Model & API Version Requirements
-- **TTS**: Use `getGeminiBetaClient()` (`apiVersion: 'v1beta'`) with `gemini-3.8-flash-tts` and automatic fallback to `gemini-3.8-flash-lite-tts`. Standard `v1` rejects `speechMetadata` and `speechConfig` with HTTP 400.
-- **Prebuilt Voices**: Valid `prebuiltVoice` values are `Charon`, `Kore`, `Fenrir`, `Zephyr`, `Puck`. Pair with a descriptive `stylePrompt` for accent, cadence, and timbre.
-- **STT Transcription**: Use `getGeminiBetaClient()` (`apiVersion: 'v1beta'`) with `gemini-3.5-transcribe`, falling back to `gemini-3.1-flash-lite` then `gemini-4-hydrogen`.
-- **Provider separation**: Agent Engine selection does not change the TTS provider. Voice synthesis remains Gemini-backed for every agent engine; browser `speechSynthesis` is the playback fallback when Gemini TTS is unavailable.
-- **Indian English preset**: `indian-male` is presented as Arjun (`Charon` + `en-IN` style prompt; browser fallback tries `en-IN` male voices before secondary locales).
+## Key files
 
-## Browser Audio & VAD Invariants
-- Call `ensureRunningAudioContext()` synchronously inside user-initiated event handlers (`onClick`/`onSubmit`).
-- Play Gemini WAV responses via `AudioContext.decodeAudioData()` + `AudioBufferSourceNode` when `AudioContext.state === 'running'`, falling back to direct `HTMLAudioElement` playback otherwise so suspended contexts never mute speech.
-- Release microphone tracks immediately after single push-to-talk turns; keep tracks alive only during an active Open Convo session and always stop tracks + cancel RAF/timers on unmount.
+- `src/config/voices.ts` — `VOICE_PERSONAS`, the 11 built-in voice personas.
+- `src/components/VoiceStudioView.tsx` — Persona gallery, Custom Voice Designer, TTS provider mode/priority controls, ElevenLabs voice selector/catalog.
+- `src/types/providers.ts` — TTS provider IDs, routing mode, defaults, provider catalog types.
+- `server/ttsRouter.ts` — ElevenLabs/Gemini provider catalog and Auto/manual synthesis selection.
+- `server/geminiClient.ts` — Gemini TTS and transcription clients, backoff and model fallbacks.
+- `src/hooks/useVoiceEngine.ts` — AudioContext setup, microphone recording, Open Convo VAD, playback, DSP and Web Speech fallback.
+- `src/components/AcousticCore.tsx` — Voice activity visualization.
+
+## Personas and customization
+
+There are 11 built-in personas:
+
+- Jarvis (Iron Man Inspired)
+- Terran Adjutant (StarCraft Inspired)
+- Terran Battlecruiser Commander
+- Eleanor (British Female)
+- Amara (West African Accent)
+- Zuri (East African Accent)
+- Wei (Chinese Accent)
+- Viktor (Russian Accent)
+- Camille (French Accent)
+- Arjun (Indian Male Accent)
+- Tariq (Middle Eastern Accent)
+
+The Custom Voice Designer selects a prebuilt Gemini voice and accepts a free-form style prompt. Persona style is independent from the AI provider that generated the answer.
+
+## Text-to-speech provider routing
+
+TTS is its own capability router. Do not couple it to AI Agent provider routing.
+
+- Modes: `auto`, `elevenlabs`, `gemini`.
+- Default priority: ElevenLabs, then Gemini.
+- User mode, priority, and ElevenLabs voice ID are stored in browser local storage as `jarvis-tts-router`.
+- Auto skips unconfigured providers and continues after synthesis errors.
+- Manual mode attempts only the selected provider.
+- The frontend uses browser `speechSynthesis` as the playback fallback when server-generated audio cannot be produced or played.
+
+### ElevenLabs
+
+- `ELEVENLABS_API_KEY` is required.
+- `ELEVENLABS_VOICE_ID` can provide a server default; Voice Studio can select a voice from the provider catalog.
+- `ELEVENLABS_MODEL_ID` defaults to `eleven_multilingual_v2`.
+- `GET /api/tts/providers` queries the voice catalog when a key is present and reports provider state.
+
+### Gemini TTS
+
+- `GEMINI_TTS_API_KEY` is required and is intentionally separate from `GEMINI_API_KEY`.
+- Do not silently fall back to `GEMINI_API_KEY` when the dedicated TTS key is missing.
+- Use `getGeminiTtsClient()` with API version `v1beta`.
+- Primary model: `gemini-3.8-flash-tts`.
+- Fallback model: `gemini-3.8-flash-lite-tts` for supported transient/model availability or quota conditions.
+
+## Speech recognition
+
+STT currently uses `GEMINI_API_KEY` via `getGeminiBetaClient()` with `apiVersion: 'v1beta'`.
+
+Fallback model order:
+
+1. `gemini-3.5-transcribe`
+2. `gemini-3.1-flash-lite`
+3. `gemini-4-hydrogen`
+
+`POST /api/transcribe` accepts `base64Audio` and `mimeType`, returning a plain-text transcript.
+
+## Browser audio and VAD invariants
+
+- Call `ensureRunningAudioContext()` synchronously from a user gesture (`onClick`/`onSubmit`).
+- Keep Gemini/ElevenLabs generated audio MIME type authoritative; do not assume every provider returns WAV.
+- Use the AudioContext playback path when it is running, and preserve the HTMLAudio/Web Speech fallback behavior.
+- Release microphone tracks immediately after single Push-to-Talk turns.
+- Keep tracks active only during Open Convo; stop tracks and cancel animation frames/timers when the session ends or the hook unmounts.
+- Preserve adaptive RMS noise-floor tracking and end-of-turn pause detection when adjusting Open Convo behavior.
+- Preserve persona-specific DSP only where configured; Terran Adjutant and Battlecruiser Comms have distinct effects.

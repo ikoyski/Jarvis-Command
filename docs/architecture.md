@@ -1,0 +1,207 @@
+# System Architecture
+
+This document describes the implementation in the repository. The source files remain authoritative when behavior changes.
+
+## System at a glance
+
+Jarvis Command is a browser-based React application backed by an Express/TypeScript server. The browser owns the console UI, microphone capture, audio playback, visual presentation, and non-secret preferences. The server owns agent execution, provider credentials, MCP connections, OAuth flows, URL validation, tool execution, and TTS/STT API calls.
+
+```text
+Browser
+  ├─ React application (Console / Voice Studio / MCP Hub / Agent Engine)
+  ├─ Microphone capture + voice activity detection
+  ├─ Browser speech playback fallback
+  └─ Dynamic WebUI stage
+          │ same-origin HTTP
+          ▼
+Express server
+  ├─ Application password gate + signed browser session
+  ├─ Agent orchestrator
+  │    ├─ Claude Code CLI
+  │    ├─ OpenRouter
+  │    ├─ Ollama Local / Cloud
+  │    ├─ Anthropic API
+  │    └─ Gemini + MCP tool loop
+  ├─ MCP session manager
+  │    ├─ Built-in MCP services
+  │    ├─ Playwright MCP client
+  │    └─ User-configured remote MCP clients
+  ├─ OAuth manager + encrypted registry
+  └─ Gemini / ElevenLabs speech services
+          │
+          ├─ External AI, search, OAuth and TTS providers
+          ├─ Home Assistant (optional LAN integration)
+          └─ Playwright MCP sidecar (Docker Compose)
+```
+
+## Frontend composition
+
+- `src/App.tsx` is the root state coordinator. It switches between Console, Voice Studio, MCP Hub, and Agent Engine.
+- `src/components/ConsoleWorkspace.tsx` renders the chat/tool timeline, toolbar, prompt composer, and collapsible WebUI stage.
+- `src/components/AcousticCore.tsx` renders the audio activity visualizer and voice-session indicators.
+- `src/components/VoiceStudioView.tsx` manages preset/custom personas and TTS provider selection.
+- `src/components/McpHubView.tsx` manages server connections, tool discovery, direct tool execution, OAuth actions, retry controls, and recent tool logs.
+- `src/components/EngineConfigView.tsx` selects the agent engine and reorders the Auto AI provider priority.
+- `src/components/DynamicWebUiStage.tsx` renders structured WebUI payloads.
+- `src/components/ThemeBackdrop.tsx`, `src/components/LcarsChrome.tsx`, `src/config/themes.ts`, and `src/index.css` provide the visual theme system.
+
+The WebUI stage is collapsed initially. It opens when a new visual payload is presented or when the user toggles it. The application stores non-secret preferences in browser local storage, including the selected theme, engine mode, AI provider order, voice/TTS settings, and selected persona.
+
+## Agent orchestration
+
+`server/agentOrchestrator.ts` normalizes requests and runs the selected engine. The supported engine modes are:
+
+| Engine mode | Implementation |
+| --- | --- |
+| `auto` | Tries configured providers in the browser-selected order, then uses Gemini + MCP as the final built-in fallback. |
+| `claude-code-cli` | Runs the local `claude` executable with a generated temporary MCP configuration. |
+| `openrouter-claude` | OpenAI-compatible tool loop against OpenRouter. |
+| `ollama-local` | Native Ollama chat API against an explicitly configured server. |
+| `ollama-cloud` | Native Ollama chat API against `https://ollama.com` using a Bearer key. |
+| `anthropic-api` | Anthropic Messages API with the server's MCP tool loop. |
+| `gemini-mcp` | Gemini function-calling loop connected to MCP tools. |
+
+Auto AI priority defaults to Claude Code CLI, OpenRouter, Ollama Local, Ollama Cloud, Anthropic API, then Gemini + MCP. The user can reorder the list. Unconfigured providers are skipped; runtime failures allow Auto mode to continue. Local Ollama is opt-in and has no baked-in LAN address.
+
+### Capability-specific routing
+
+The AI Agent router does not own every capability:
+
+- **AI Agent routing** selects the model/engine that interprets the user's request and calls tools.
+- **TTS routing** selects ElevenLabs or Gemini speech synthesis independently of the agent engine.
+- **STT** currently uses Gemini transcription.
+- **Web Search** is provided by the Tavily MCP tools.
+- **Web Research** is an orchestrated workflow: the agent breaks a question into sub-questions, searches, extracts selected sources, compares evidence, and synthesizes a response.
+- **Browser Control** handles direct open/show/hide/toggle actions in the user's desktop browser/UI.
+- **Playwright** is for interacting with website elements in a separate managed browser.
+- **Dynamic WebUI** displays structured content in the application; it is not the browser automation engine.
+
+Do not merge these provider registries or collapse these responsibilities when extending the system.
+
+## Browser capabilities and boundaries
+
+| Capability | What it does | What it does not do |
+| --- | --- | --- |
+| Browser Control | Opens common sites or HTTP/HTTPS URLs in the user's desktop browser; shows, hides, or toggles the WebUI. | Does not click, type, inspect, or otherwise automate page elements. |
+| Playwright Browser Automation | Uses the managed headless Chromium browser to navigate and interact with web pages through MCP tools. | Does not operate the user's desktop Chrome. It is not a search/research provider or a security boundary. |
+| Web Search | Uses Tavily to discover current information and relevant pages. | Does not operate a website UI. |
+| Web Research | Coordinates queries, extraction, comparison, and synthesis. | Does not replace the independent search provider. |
+| Dynamic WebUI | Renders supported structured dashboards, maps, code, briefings, YouTube videos, and verified webpage embeds. | Does not provide general-purpose remote desktop control. |
+
+### Playwright integration
+
+The Playwright MCP worker is a separate Docker Compose service. The Jarvis container connects to `PLAYWRIGHT_MCP_URL`, which Compose sets to the private service endpoint. The worker's HTTP port is exposed to the Compose network but is not published on the host.
+
+Jarvis creates an MCP client for the active Jarvis MCP session and exposes the tools using the `playwright_browser_*` prefix. Tools are added to an agent turn only when the current prompt or recent user context indicates website interaction. A plain request such as opening Spotify remains a Browser Control action; a request to navigate to a site and find/click/fill something can receive Playwright tools.
+
+The current allowlist maps these upstream tools:
+
+- `browser_navigate`
+- `browser_navigate_back`
+- `browser_snapshot`
+- `browser_find`
+- `browser_click`
+- `browser_hover`
+- `browser_drag`
+- `browser_select_option`
+- `browser_type`
+- `browser_fill_form`
+- `browser_press_key`
+- `browser_wait_for`
+- `browser_tabs`
+- `browser_console_messages`
+
+Arbitrary JavaScript evaluation, unsafe code execution, upload/drop operations, network-request tools, screenshots, and browser-wide close are not exposed. Screenshots are excluded because the current Jarvis tool-result pipeline is text-oriented and does not pass image content back to the model.
+
+Direct `browser_navigate` destinations are checked with Jarvis URL/DNS validation. That check does not inspect every page-initiated link, redirect, or subresource. Prompt instructions ask the agent to treat page content as untrusted and obtain confirmation before consequential actions, but that confirmation is not a deterministic server-side approval workflow. Deploy egress controls appropriate to the sites and accounts the browser may access.
+
+The built-in Playwright integration is not currently available through the separate Claude Code CLI MCP bridge. Auto mode skips Claude Code CLI for tasks classified as requiring Playwright; explicitly selecting Claude Code CLI returns an unsupported-mode error for those tasks.
+
+## MCP architecture
+
+`server/mcpManager.ts` implements `McpHubManager`. Each authenticated browser session receives its own manager through `AsyncLocalStorage`; requests under `/api/status`, `/api/assistant`, and `/api/mcp` are associated with that manager.
+
+### Built-in MCP services
+
+| Server ID | Display name | Tools |
+| --- | --- | --- |
+| `home-assistant` | Home Assistant MCP | `ha_list_entities`, `ha_control_device`, `ha_activate_scene` |
+| `workspace-ops` | Workspace & Host MCP | `workspace_list_files`, `workspace_read_file`, `system_runtime_metrics` |
+| `spatial-geo` | Spatial & Weather MCP | `geo_open_meteo_weather`, `geo_compute_route` |
+| `web-media` | Web & YouTube MCP | `web_search_youtube`, `web_search_tavily`, `web_extract_tavily`, `web_inspect_url` |
+| `playwright-browser` | Playwright Browser Automation | Allowlisted upstream browser tools, namespaced as `playwright_browser_*` |
+
+Home Assistant uses the configured live REST API when both `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` are present; otherwise the built-in stateful local bridge is used. Workspace tools are confined to the application project workspace and omit selected sensitive/system paths from listings. Spatial routing and weather are separate tool capabilities within the same built-in server. Web media combines YouTube lookup with Tavily search/extraction and webpage preflight inspection.
+
+Built-in servers are not removable from MCP Hub. Playwright has a Retry action when its worker connection is in an error state. MCP tool lists are collapsed by default and can be expanded per server. Direct Tool Runner allows an authenticated MCP Hub user to invoke an exposed tool without asking the agent to call it; agent prompt routing does not restrict this UI path.
+
+### Remote MCP transports
+
+User-configured remote MCP servers support:
+
+- Streamable HTTP (the default).
+- Stateless HTTP via JSON-RPC POST.
+- Server-Sent Events (SSE).
+- Stdio configuration export for Claude Code; the server stores and exports the command/arguments but does not spawn that process as a Jarvis-managed MCP connection.
+
+For remote connections, Jarvis validates the URL and resolves DNS to block disallowed local/private/metadata targets. Streamable HTTP can fall back to stateless HTTP and then SSE on eligible non-auth failures; HTTP 401/403 failures do not trigger an authentication bypass fallback. Connections can use a Bearer token, client identifier/secret headers, Cloudflare Access headers, or custom headers. Secrets are not included in server summaries.
+
+## OAuth lifecycle and persistence
+
+Remote MCP OAuth uses Authorization Code with PKCE S256. Jarvis discovers Protected Resource Metadata, then RFC 8414 or OpenID Connect Authorization Server metadata. It includes the canonical resource identifier in authorization and token requests, validates callback state and issuer, and supports:
+
+1. A pre-registered Client ID.
+2. Client ID Metadata Documents (CIMD) when the Jarvis public URL uses HTTPS and the issuer advertises support.
+3. Dynamic Client Registration (DCR) when available.
+4. A user-provided Client ID when automatic registration is not available.
+
+The browser-session's pending state and PKCE verifier remain in memory. Established MCP connection metadata and access/refresh tokens are persisted in `JARVIS_DATA_DIR/mcp-registry.enc` using AES-256-GCM and `JARVIS_TOKEN_ENCRYPTION_KEY`. DCR client registration metadata is stored separately in `oauth-clients.json`. Jarvis refuses to overwrite an encrypted registry it cannot decrypt.
+
+## Dynamic WebUI
+
+The `present_webui` tool accepts a discriminated payload defined by `WebUiPayload` in `src/types/assistant.ts`. The supported kinds are:
+
+- `home_dashboard`
+- `tactical_map`
+- `analytics_dashboard`
+- `code_workspace`
+- `briefing_page`
+- `web_embed` (YouTube or external webpage)
+
+External webpage embeds require a same-turn `web_inspect_url` call for the exact URL. The server checks the HTTP result and relevant framing headers. A page that blocks framing can queue a desktop-browser fallback; Jarvis does not claim that the browser actually opened until the client reports the result. YouTube embeds use a real video ID returned by `web_search_youtube`.
+
+## Voice pipeline
+
+- `src/hooks/useVoiceEngine.ts` handles browser microphone capture, recording, audio context startup, playback, and Open Convo voice activity detection.
+- Push-to-Talk records a single user turn. Open Convo keeps the microphone active for the active conversation session, uses adaptive RMS noise-floor tracking, and automatically ends a turn after the configured pause.
+- `/api/transcribe` sends recorded audio to Gemini transcription using the v1beta client. The model fallback order is `gemini-3.5-transcribe`, `gemini-3.1-flash-lite`, then `gemini-4-hydrogen`.
+- `/api/tts` uses the independent TTS router. Voice Studio can select ElevenLabs or Gemini, or Auto with configurable provider priority. Browser `speechSynthesis` is the client-side playback fallback when server-generated audio cannot be used.
+- Persona/style prompts and the selected prebuilt Gemini voice are independent of which AI agent provider handled the request.
+
+## Persistence model
+
+| Data | Location | Notes |
+| --- | --- | --- |
+| Theme, persona, engine mode, AI priority, TTS settings | Browser local storage | Non-secret, browser-specific preferences. |
+| App password hash, provider API keys, public URL, session secret | Deployment environment | Keep private; do not commit secrets. |
+| MCP OAuth tokens and connection metadata | `JARVIS_DATA_DIR/mcp-registry.enc` | AES-256-GCM encrypted at rest. |
+| DCR client registrations | `JARVIS_DATA_DIR/oauth-clients.json` | File permissions are restricted by the server. |
+| Active app/OAuth sessions, pending OAuth state, MCP client managers | Server memory | Session state is not a distributed/shared session store. |
+| Playwright browser context | Playwright worker memory | Isolated mode; not a durable user profile. |
+
+## Main implementation map
+
+| Area | Files |
+| --- | --- |
+| HTTP server, authentication middleware, API routes | `server.ts`, `server/authGate.ts` |
+| Agent engine routing and tool loops | `server/agentOrchestrator.ts`, `src/types/providers.ts` |
+| MCP, built-ins, transports, SSRF validation | `server/mcpManager.ts` |
+| OAuth discovery, PKCE, tokens, persistence | `server/oauthManager.ts` |
+| Desktop Browser Control | `server/browserControl.ts` |
+| Gemini models, TTS and STT clients | `server/geminiClient.ts` |
+| Independent TTS router | `server/ttsRouter.ts`, `src/types/providers.ts` |
+| UI/root state | `src/App.tsx` |
+| Theme and voice catalogs | `src/config/themes.ts`, `src/config/voices.ts` |
+| Shared data contracts | `src/types/assistant.ts`, `src/types/providers.ts` |
+| Automated tests | `tests/core.test.ts` |
+| Build and CI | `package.json`, `vite.config.ts`, `.github/workflows/ci.yml`, `Dockerfile`, `docker-compose.yml` |

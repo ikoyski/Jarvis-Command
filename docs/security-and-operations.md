@@ -1,0 +1,100 @@
+# Security and Operations
+
+Jarvis is intended to be deployed behind an appropriately protected network boundary. The application password and URL validation are defense-in-depth controls; they do not replace TLS, host security, network segmentation, or provider-side account security.
+
+## Application authentication
+
+Configure these values for production:
+
+- `JARVIS_APP_PASSWORD_HASH`: 64-character hexadecimal SHA-256 hash of the shared application password.
+- `JARVIS_SESSION_SECRET`: at least 32 characters; signs the session cookie.
+- `JARVIS_PUBLIC_URL`: exact externally visible scheme, hostname, and port. This also determines the OAuth callback URL.
+- `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted OAuth registry.
+- `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).
+
+The server compares password hashes using a timing-safe comparison. Failed sign-in attempts are rate-limited. The `jarvis.sid` cookie is HttpOnly, signed, and valid for 12 hours. HTTPS deployments use Secure and Partitioned cookie attributes with SameSite=None; HTTP LAN deployments use SameSite=Lax. Keep `JARVIS_SESSION_SECRET` stable across restarts, but note that the in-memory authenticated-session registry is not a distributed session store.
+
+State-changing API requests are checked against Origin when the header is present. A request with no Origin header is not rejected by this check, so this is not a substitute for an authenticated API boundary.
+
+## OAuth secrets and persistence
+
+- Use Authorization Code with PKCE S256.
+- Jarvis validates protected-resource and authorization-server metadata and validates the callback state and issuer.
+- MCP access/refresh tokens and connection metadata are stored in `mcp-registry.enc` using AES-256-GCM.
+- DCR client metadata is stored separately in `oauth-clients.json`.
+- Back up `JARVIS_TOKEN_ENCRYPTION_KEY` separately from the `jarvis_data` volume. A lost or changed key makes the encrypted registry unreadable.
+- Jarvis intentionally fails initialization rather than overwriting an encrypted registry it cannot decrypt.
+- The authorization session, pending state, and PKCE verifier are in memory and expire with the browser session lifecycle.
+
+Never commit API keys, the real application password, password hashes, OAuth tokens, or private custom headers.
+
+## URL and SSRF protections
+
+Jarvis validates remote MCP URLs, Tavily extraction URLs, webpage inspection targets, and direct Playwright navigation destinations. The validator blocks loopback, private IPv4/IPv6, carrier-grade NAT ranges, local/internal hostnames, and metadata endpoints. DNS validation is applied to relevant outbound destinations to reduce DNS-rebinding/SSRF exposure.
+
+The controls are not identical for every browser network request:
+
+- Direct Playwright navigation validates the URL passed to `browser_navigate`.
+- It does not inspect every page-initiated link, browser redirect, iframe, or subresource.
+- The Playwright worker is not a security boundary.
+- Webpage preflight inspection validates each HTTP redirect target it follows, but browser navigation is a separate request path.
+
+Use deployment-level egress restrictions and do not make private LAN or infrastructure endpoints reachable from the Playwright worker unless an explicit access policy is designed and reviewed.
+
+## Playwright safety limits
+
+The current Jarvis allowlist excludes arbitrary JavaScript evaluation, unsafe code execution, upload/drop operations, network-request tools, screenshots, and browser-wide close. Screenshot content is not yet supported by the current text-oriented MCP tool-result pipeline.
+
+The agent system instruction treats website content as untrusted and asks for confirmation before consequential actions such as submitting sensitive forms, sending messages, purchases, payments, deleting data, or changing sensitive account settings. This is prompt-level guidance, not a deterministic server-side approval gate. The authenticated Direct Tool Runner can invoke connected tools without that agent instruction being involved. Only connect automation to accounts and sites whose access is appropriate for this trust model.
+
+## Docker Compose operations
+
+The Compose deployment contains:
+
+- `jarvis-command`: Express/React application, published as host port 8087 to container port 3000.
+- `jarvis-playwright`: separate Microsoft Playwright MCP worker. Port 8931 is exposed only on the Compose network and is not published to the host.
+- `jarvis_data`: persistent volume mounted at `/data` for OAuth-related files.
+
+Start or update both services:
+
+```bash
+docker compose up -d --build jarvis-command jarvis-playwright
+```
+
+Inspect status and logs:
+
+```bash
+docker compose ps
+docker compose logs --since 15m jarvis-command
+docker compose logs --since 15m jarvis-playwright
+```
+
+The Compose dependency uses `service_started`, which does not guarantee that the Playwright MCP endpoint is ready. Jarvis retries the initial handshake and exposes a Retry action in MCP Hub if the connection remains unavailable.
+
+The current Compose file uses `mcr.microsoft.com/playwright/mcp:latest`. For controlled production rollouts, evaluate pinning the worker image to a tested version rather than automatically following `latest`.
+
+## Resource considerations
+
+Playwright runs headless Chromium in a separate container and can add material CPU and memory load. The worker is configured with a 1 GB shared-memory allocation, dropped Linux capabilities, no-new-privileges, and a temporary filesystem. These settings reduce exposure but do not impose a documented per-user concurrency or total resource budget. Monitor the host when running browser tasks, especially on CPU-only or memory-constrained systems.
+
+## CI and local verification
+
+The GitHub Actions workflow uses Bun and the committed lockfile to run:
+
+```bash
+bun install --frozen-lockfile
+bun run lint
+bun run test
+bun run build
+```
+
+For local development, equivalent npm scripts are available:
+
+```bash
+npm install
+npm run lint
+npm test
+npm run build
+```
+
+The tests currently cover provider-order normalization, Playwright tool-context selection, direct Browser Control parsing, URL blocking, Ollama opt-in behavior, WebUI preflight, application authentication, OAuth registry safety, and theme catalog behavior. The test suite does not currently constitute end-to-end validation of a real Playwright browser session or every remote MCP/OAuth provider.
