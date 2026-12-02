@@ -689,6 +689,17 @@ async function startServer() {
       const sessionId = ensureSessionId(req, res);
       const manager = await getSessionMcpManager(sessionId);
       const requestedId = String(req.params.id || '');
+      if (requestedId === 'playwright-browser') {
+        const server = await manager.retryBuiltinServer(requestedId);
+        if (server.status !== 'connected') {
+          return res.status(502).json({
+            error: server.error || 'The Playwright browser worker is unavailable.',
+            server,
+          });
+        }
+        return res.json({ server });
+      }
+
       const existing = manager.listServers().find((server) => server.id === requestedId);
       const connection = oauthManager.getConnections(sessionId).find(
         (item) =>
