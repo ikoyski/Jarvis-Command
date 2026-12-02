@@ -6,7 +6,7 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 
 - **Voice console** — Push-to-Talk and Open Convo hands-free interaction, adaptive voice-activity detection, 11 voice personas, and a Custom Voice Designer.
 - **Independent speech routing** — Voice Studio supports Auto or manual ElevenLabs/Gemini TTS selection with configurable priority and fallback. Speech recognition currently uses Gemini; browser speech synthesis is the playback fallback.
-- **AI Agent Engine** — Auto or manual selection across Claude Code CLI, OpenRouter, Ollama Local, Ollama Cloud, Anthropic API, and Gemini + MCP. Auto priority is configurable independently of TTS.
+- **AI Agent Engine** — Auto or manual selection across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent. Auto priority is configurable independently of TTS.
 - **MCP Hub** — Five built-in MCP services plus user-configured remote MCP connections, OAuth 2.1 + PKCE, direct tool execution, per-server tool discovery, retry controls, and recent tool logs.
 - **Playwright Browser Automation** — Operates websites in a separate managed headless Chromium browser. It is distinct from desktop Browser Control, Web Search, and Web Research.
 - **Browser Control** — Opens supported destinations in the user's desktop browser and controls WebUI visibility; it does not interact with page elements.
@@ -26,7 +26,7 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 | Playwright | Navigates and interacts with pages in a separate managed browser. |
 | Dynamic WebUI | Renders supported structured content inside Jarvis. |
 
-These are separate capability paths. Do not use Playwright as a replacement for Search/Research, or Browser Control as a replacement for website automation.
+These are separate capability paths. Connected MCP tools are shared across the API-based agent engines through Jarvis’s provider-specific tool-calling adapters; Claude Code CLI instead receives a generated MCP configuration and manages its own MCP tool loop. Do not use Playwright as a replacement for Search/Research, or Browser Control as a replacement for website automation.
 
 ## Quick start — local development
 
