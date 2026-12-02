@@ -175,7 +175,7 @@ External webpage embeds require a same-turn `web_inspect_url` call for the exact
 ## Voice pipeline
 
 - `src/hooks/useVoiceEngine.ts` handles browser microphone capture, recording, audio context startup, playback, and Open Convo voice activity detection.
-- Push-to-Talk records a single user turn. Open Convo keeps the microphone active for the active conversation session, uses adaptive RMS noise-floor tracking, and automatically ends a turn after the configured pause.
+- Push-to-Talk records a single user turn. Open Convo keeps the microphone active for the active conversation session, uses adaptive RMS noise-floor tracking, and automatically ends a turn after the configured pause. Ending Open Convo immediately stops microphone capture and prevents another automatic turn, but it does not cancel a transcript/assistant request already in progress or interrupt that reply's audio playback; the session remains stopped after the reply completes.
 - `/api/transcribe` sends recorded audio to Gemini transcription using the v1beta client. The model fallback order is `gemini-3.5-transcribe`, `gemini-3.1-flash-lite`, then `gemini-4-hydrogen`.
 - `/api/tts` uses the independent TTS router. Voice Studio can select ElevenLabs or Gemini, or Auto with configurable provider priority. Browser `speechSynthesis` is the client-side playback fallback when server-generated audio cannot be used.
 - Persona/style prompts and the selected prebuilt Gemini voice are independent of which AI agent provider handled the request.

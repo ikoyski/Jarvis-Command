@@ -3,6 +3,7 @@ import type { AssistantActivityState } from '../components/AcousticCore.tsx';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
 import type { TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
+import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from './continuousSessionState.ts';
 
 interface UseVoiceEngineOptions {
   ttsSettings: TtsRouterSettings;
@@ -76,6 +77,7 @@ export function useVoiceEngine({
   const dspCleanupRef = useRef<(() => void) | null>(null);
   const continuousVoiceRef = useRef(continuousVoice);
   const continuousSessionActiveRef = useRef(false);
+  const continuousSessionGenerationRef = useRef(0);
   const suppressNextTranscribeRef = useRef(false);
   const startContinuousTurnRef = useRef<() => void>(() => {});
   const onTranscriptReadyRef = useRef(onTranscriptReady);
@@ -662,29 +664,55 @@ export function useVoiceEngine({
 
   const endContinuousSession = useCallback(() => {
     continuousSessionActiveRef.current = false;
+    continuousSessionGenerationRef.current += 1;
     setIsContinuousSession(false);
     suppressNextTranscribeRef.current = true;
-    stopSpeaking();
     releaseMicStream();
-    setActivityState('idle');
-  }, [releaseMicStream, setActivityState, stopSpeaking]);
+
+    // Ending Open Convo stops capture and future turns, not the response already
+    // being processed or spoken. Its normal completion path will return to idle.
+    setActivityState((current) => activityStateAfterEndingContinuousSession(current));
+  }, [releaseMicStream, setActivityState]);
 
   const beginRecordingTurn = useCallback(async () => {
+    const continuousSessionGeneration = continuousSessionActiveRef.current
+      ? continuousSessionGenerationRef.current
+      : null;
+    const isStaleContinuousStart = () =>
+      !isContinuousSessionStartCurrent(
+        continuousSessionGeneration,
+        continuousSessionActiveRef.current,
+        continuousSessionGenerationRef.current
+      );
+
     try {
       let stream = micStreamRef.current;
       const hasLiveTrack = stream?.getAudioTracks().some((t) => t.readyState === 'live');
       if (!stream || !hasLiveTrack) {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquiredStream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: true,
           },
         });
+        if (isStaleContinuousStart()) {
+          acquiredStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = acquiredStream;
         micStreamRef.current = stream;
       }
 
       const runningCtx = await ensureRunningAudioContext();
+      if (isStaleContinuousStart()) {
+        if (micStreamRef.current === stream) {
+          releaseMicStream();
+        } else {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        return;
+      }
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -692,6 +720,14 @@ export function useVoiceEngine({
       audioCtxRef.current = ctx;
       if (ctx.state === 'suspended') {
         await ctx.resume();
+      }
+      if (isStaleContinuousStart()) {
+        if (micStreamRef.current === stream) {
+          releaseMicStream();
+        } else {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        return;
       }
 
       if (!micSourceRef.current || !micAnalyserRef.current) {
@@ -896,6 +932,7 @@ export function useVoiceEngine({
     stopSpeaking();
 
     if (continuousVoiceRef.current) {
+      continuousSessionGenerationRef.current += 1;
       continuousSessionActiveRef.current = true;
       setIsContinuousSession(true);
     }
@@ -916,6 +953,7 @@ export function useVoiceEngine({
     if (!next && continuousSessionActiveRef.current) {
       endContinuousSession();
     } else if (next && activityState === 'listening' && !continuousSessionActiveRef.current) {
+      continuousSessionGenerationRef.current += 1;
       continuousSessionActiveRef.current = true;
       setIsContinuousSession(true);
     }
