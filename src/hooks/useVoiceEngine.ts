@@ -3,7 +3,7 @@ import type { AssistantActivityState } from '../components/AcousticCore.tsx';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
 import type { TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
-import { activityStateAfterEndingContinuousSession } from './continuousSessionState.ts';
+import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from './continuousSessionState.ts';
 
 interface UseVoiceEngineOptions {
   ttsSettings: TtsRouterSettings;
@@ -679,9 +679,11 @@ export function useVoiceEngine({
       ? continuousSessionGenerationRef.current
       : null;
     const isStaleContinuousStart = () =>
-      continuousSessionGeneration !== null &&
-      (!continuousSessionActiveRef.current ||
-        continuousSessionGenerationRef.current !== continuousSessionGeneration);
+      !isContinuousSessionStartCurrent(
+        continuousSessionGeneration,
+        continuousSessionActiveRef.current,
+        continuousSessionGenerationRef.current
+      );
 
     try {
       let stream = micStreamRef.current;
