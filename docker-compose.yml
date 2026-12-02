@@ -57,6 +57,8 @@ services:
       - "8931"
       - --host
       - 0.0.0.0
+      - --allowed-hosts
+      - jarvis-playwright:8931
       - --isolated
       - --no-webmcp
 
