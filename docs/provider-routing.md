@@ -32,6 +32,8 @@ The Agent Engine UI lets the user reorder the priority. The order is stored in b
 
 Auto mode skips providers that are not configured or not available and continues after provider execution errors. Gemini + MCP is the built-in final fallback. Manual selection bypasses Auto priority and invokes only the chosen engine.
 
+The Agent Engine status panel distinguishes the **Auto Router First Choice** from **Last Runtime**. The first choice is calculated from the saved provider order and configuration/readiness reported by the server; it is not a guarantee that the provider will complete a request. Task-specific constraints and provider execution errors can move a request to a later fallback. Last Runtime is taken from the `engineUsed` value returned by the most recent completed assistant request and is retained in browser storage.
+
 | Provider | Server configuration | Notes |
 | --- | --- | --- |
 | Claude Code CLI | `CLAUDE_CODE_PATH` (default `claude`) | Executable must be installed and available to the Jarvis server process. The stock Docker image does not install it. |
