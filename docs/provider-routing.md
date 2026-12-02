@@ -1,39 +1,109 @@
-# Provider Routing Architecture
+# Provider Routing
 
-Jarvis uses separate provider registries and routing policies for distinct capabilities. Provider credentials remain server-side; browser preferences contain provider IDs, priority, and non-secret voice selections.
+Jarvis keeps provider selection separate for each capability. This allows the agent model, speech synthesis, speech recognition, search, and research workflow to evolve independently.
 
-## Capability boundaries
+## Capability registry
 
-| Capability | Current implementation | Extension point |
+| Capability | Current implementation | Configuration / selection |
 | --- | --- | --- |
-| AI agent | Claude Code CLI, OpenRouter, Ollama Local/Cloud, Anthropic API, Gemini MCP | Add an AI adapter, availability check, execution mapping, and provider metadata |
-| Web search | Tavily MCP tools | Add a search adapter/tool set independently of AI routing |
-| Web research | Jarvis-managed query, extraction, comparison, and synthesis workflow | Add a research executor independently of the search provider |
-| Text-to-speech | ElevenLabs and Gemini TTS | Add a TTS adapter returning encoded audio plus a MIME type |
+| AI agent | Claude Code CLI, OpenRouter, Ollama Local, Ollama Cloud, Anthropic API, Gemini + MCP | Agent Engine tab; Auto priority or manual engine mode |
+| Text-to-speech | ElevenLabs, Gemini TTS | Voice Studio; Auto priority or manual provider |
+| Speech-to-text | Gemini transcription models | `GEMINI_API_KEY`; model fallback is server-managed |
+| Web Search | Tavily Search MCP tool | `TAVILY_API_KEY`; query can choose depth, topic and time range |
+| Web Research | Jarvis-managed search, extract, compare and synthesis | Uses the search tools; no separate research-provider registry |
+| Browser Control | Jarvis desktop-browser handoff | Built into the orchestration layer |
+| Browser automation | Microsoft Playwright MCP worker | Built-in MCP service; task-sensitive tool exposure |
+| Dynamic WebUI | Jarvis presentation tool and renderers | Built into agent orchestration and frontend |
 
-## AI Auto Router
+## AI Agent Auto Router
 
-Agent Engine Auto mode uses the provider order saved in browser local storage. The server validates IDs against the registered list, skips unconfigured providers, and tries the next provider after an execution failure. Manual selection bypasses Auto routing. Gemini MCP remains the final fallback.
+The Agent Engine supports Auto mode and manual selection.
 
-Default priority: Claude Code CLI, OpenRouter, Ollama Local, Ollama Cloud, Anthropic API, Gemini MCP.
+Default Auto priority:
+
+1. Claude Code CLI
+2. OpenRouter
+3. Ollama Local
+4. Ollama Cloud
+5. Anthropic API
+6. Gemini + MCP
+
+The Agent Engine UI lets the user reorder the priority. The order is stored in browser local storage under `jarvis-ai-provider-order`; the selected engine mode is stored under `jarvis-engine-mode`. Invalid/duplicate provider IDs are filtered and missing registered providers are appended so the list remains complete.
+
+Auto mode skips providers that are not configured or not available and continues after provider execution errors. Gemini + MCP is the built-in final fallback. Manual selection bypasses Auto priority and invokes only the chosen engine.
+
+| Provider | Server configuration | Notes |
+| --- | --- | --- |
+| Claude Code CLI | `CLAUDE_CODE_PATH` (default `claude`) | Executable must be installed and available to the Jarvis server process. The stock Docker image does not install it. |
+| OpenRouter | `OPENROUTER_API_KEY`, optional `OPENROUTER_MODEL` | Default model is `anthropic/claude-sonnet-4`; OpenAI-compatible tool loop. |
+| Ollama Local | `OLLAMA_BASE_URL`, `OLLAMA_LOCAL_MODEL` | Opt-in. Set the server root, not `/api/chat`; no hard-coded LAN fallback. |
+| Ollama Cloud | `OLLAMA_API_KEY`, `OLLAMA_CLOUD_MODEL` | Direct Bearer-authenticated request to `https://ollama.com/api/chat`. |
+| Anthropic API | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Direct Messages API with MCP tool loop. |
+| Gemini + MCP | `GEMINI_API_KEY` | Built-in Gemini function-calling loop; also used by STT. |
+
+Additional Ollama settings:
+
+- `OLLAMA_TIMEOUT_MS` controls local/cloud request timeouts (default 120000 ms; implementation allows up to 600000 ms).
+- `OLLAMA_KEEP_ALIVE` controls local model retention (default `30m`).
+- `OLLAMA_LOCAL_MODEL` defaults to `qwen3.5:0.8b` in the sample Compose configuration.
+- `OLLAMA_CLOUD_MODEL` defaults to `gemma4:31b`.
+
+### Playwright and engine selection
+
+Playwright tools are inserted into native MCP tool-calling engine contexts only when the current prompt or recent user context indicates website interaction. Plain desktop-open requests and research-only requests do not load Playwright tools.
+
+The separate Claude Code CLI path generates its own MCP configuration and does not consume the built-in Playwright client. Auto mode therefore skips Claude Code CLI for a task requiring Playwright. Manually selecting Claude Code CLI for such a task produces an explicit unsupported-mode error.
 
 ## TTS Auto Router
 
-Voice Studio stores a routing mode (`auto`, `elevenlabs`, or `gemini`) and provider priority. Auto mode skips providers without credentials and falls back when synthesis fails. Manual mode uses only the selected provider. Browser speech remains the client-side final fallback.
+TTS is independent of the selected AI agent. Voice Studio offers:
 
-Server environment variables:
+- **Auto** — attempts configured providers in the saved priority order and falls back when a provider fails.
+- **Manual — ElevenLabs** — invokes only ElevenLabs.
+- **Manual — Gemini** — invokes only Gemini TTS.
 
-- `GEMINI_TTS_API_KEY` — Gemini speech synthesis; intentionally separate from `GEMINI_API_KEY`.
-- `ELEVENLABS_API_KEY` — ElevenLabs API credential.
-- `ELEVENLABS_VOICE_ID` — optional default ElevenLabs voice ID.
-- `ELEVENLABS_MODEL_ID` — optional model override; defaults to `eleven_multilingual_v2`.
+Default priority is ElevenLabs, then Gemini. The mode, priority and selected ElevenLabs voice ID are stored in browser local storage under `jarvis-tts-router`.
 
-The API key is never returned to the browser. `/api/tts/providers` reports configuration state and, when the ElevenLabs key is valid, available voice IDs and names.
+| Provider | Environment | Behavior |
+| --- | --- | --- |
+| ElevenLabs | `ELEVENLABS_API_KEY`, optional `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL_ID` | Voice catalog is queried by `/api/tts/providers`; default model is `eleven_multilingual_v2`. A voice must be selected or configured. |
+| Gemini TTS | `GEMINI_TTS_API_KEY` | Dedicated key, intentionally separate from `GEMINI_API_KEY`; no implicit fallback to the agent key. Uses Gemini v1beta TTS. |
 
-## Search and research independence
+Gemini TTS tries `gemini-3.8-flash-tts` and can fall back to `gemini-3.8-flash-lite-tts` for transient/model availability or quota handling. When server-side audio cannot be synthesized or played, the client can use browser `speechSynthesis` as the playback fallback.
 
-Tavily is the current Web Search provider. Jarvis-managed research is the current research executor. They are separate configuration dimensions: additional search providers can be added without replacing the research workflow, and additional research executors can use any registered search provider.
+## Speech recognition
 
-## Persistence and health semantics
+Audio transcription is currently Gemini-backed and uses `GEMINI_API_KEY` through the v1beta client. Model fallback order:
 
-AI provider priority, TTS routing mode, TTS priority, and selected ElevenLabs voice ID are saved in browser local storage. Secrets stay in the deployment environment. A key being present means Configured; it does not prove reachability. ElevenLabs catalog retrieval validates its key; Gemini is tested when speech is generated.
+1. `gemini-3.5-transcribe`
+2. `gemini-3.1-flash-lite`
+3. `gemini-4-hydrogen`
+
+The client manages microphone capture and sends the recorded base64 audio and MIME type to `POST /api/transcribe`.
+
+## Web Search and Web Research
+
+Tavily is the current Web Search provider. Configure `TAVILY_API_KEY` on the server. The `web_search_tavily` MCP tool accepts:
+
+- `searchDepth`: `basic` or `advanced`
+- `topic`: `general`, `news`, or `finance`
+- `timeRange`: `day`, `week`, `month`, or `year`
+- `limit`: up to 10 results
+
+`web_extract_tavily` extracts up to five pages from URLs supplied to it after URL validation. Web Research is a Jarvis-managed execution pattern over these tools: formulate sub-questions, search, extract relevant sources, compare findings, and synthesize. It is not a model provider and it is not the same feature as Playwright.
+
+## Browser and presentation capabilities
+
+Browser Control, Playwright, and Dynamic WebUI are not provider fallbacks:
+
+- Browser Control opens sites in the user's desktop browser and toggles the WebUI.
+- Playwright controls a separate managed browser when the task calls for website interaction.
+- Dynamic WebUI displays supported structured content in the console stage.
+
+The detailed contracts and security limits are in [System Architecture](architecture.md).
+
+## Configuration semantics
+
+A credential being present means the provider is configured; it does not prove that the provider is reachable or that a request will succeed. ElevenLabs voice catalog retrieval performs an upstream check. Gemini TTS is exercised when audio is generated. AI provider readiness is reported by `/api/status` and actual availability can still change between checks.
+
+Secrets remain in the server environment. Provider IDs, priorities, persona selection, and other non-secret preferences are browser-local.
