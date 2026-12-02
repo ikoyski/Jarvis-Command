@@ -41,7 +41,7 @@ Home Assistant uses its live REST API only when both `HOME_ASSISTANT_URL` and `H
 
 ## Playwright MCP
 
-The worker is a separate Microsoft Playwright MCP service. Compose configures `PLAYWRIGHT_MCP_URL=http://jarvis-playwright:8931/mcp`; the port is not published to the host.
+The worker is a separate Microsoft Playwright MCP service. Compose configures `PLAYWRIGHT_MCP_URL=http://jarvis-playwright:8931/mcp`; the port is not published to the host. The worker separately validates the HTTP `Host` header, so Compose passes `--allowed-hosts jarvis-playwright:8931`. Do not treat `--host 0.0.0.0` as an allowlist and do not replace the explicit hostname with `*`.
 
 Jarvis connects with Streamable HTTP, discovers upstream tools, filters against the allowlist, and namespaces names to avoid collisions. Current allowlist:
 
