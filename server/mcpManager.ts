@@ -1542,6 +1542,7 @@ export class McpHubManager {
       return { log: errLog, parsedJson: errLog.result };
     }
 
+    let browserTransportAttempted = false;
     try {
       const upstreamToolName = targetServer.upstreamToolNames?.[toolName] || toolName;
       let callArgs = args;
@@ -1552,6 +1553,7 @@ export class McpHubManager {
         callArgs = { ...args, url: validatedUrl.toString() };
       }
 
+      browserTransportAttempted = targetServer.id === 'playwright-browser';
       const response =
         targetServer.transport === 'stateless-http' && targetServer.url
           ? ((await this.sendStatelessJsonRpc(
@@ -1592,6 +1594,13 @@ export class McpHubManager {
       return { log, parsedJson: parsed };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Tool invocation failed';
+      if (targetServer.id === 'playwright-browser' && browserTransportAttempted) {
+        targetServer.status = 'error';
+        targetServer.error = `Playwright worker connection failed: ${msg}`;
+        targetServer.tools = [];
+        await targetServer.client?.close().catch(() => undefined);
+        targetServer.client = null;
+      }
       const errLog: ToolExecutionLog = {
         id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         serverId: targetServer.id,
