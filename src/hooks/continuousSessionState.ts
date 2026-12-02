@@ -10,3 +10,16 @@ export function activityStateAfterEndingContinuousSession(
 ): AssistantActivityState {
   return current === 'thinking' || current === 'speaking' ? current : 'idle';
 }
+
+/**
+ * A pending microphone request may resolve after the user ends the session.
+ * Only the session that initiated it may proceed to create a recorder.
+ */
+export function isContinuousSessionStartCurrent(
+  expectedGeneration: number | null,
+  sessionActive: boolean,
+  currentGeneration: number
+): boolean {
+  return expectedGeneration === null ||
+    (sessionActive && expectedGeneration === currentGeneration);
+}
