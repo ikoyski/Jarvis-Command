@@ -11,7 +11,8 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - **Open Convo Mode**: Optional hands-free continuous voice loop using adaptive RMS noise-floor tracking and automatic pause detection (`1.15s` tail silence) so Jarvis automatically transcribes, replies, speaks aloud, and resumes listening.
   - Neural TTS uses a dedicated `GEMINI_TTS_API_KEY` (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback on `v1beta`) with persona-specific style prompts, automatically falling back to accent-matched browser `speechSynthesis` voices if unavailable. Set it equal to `GEMINI_API_KEY` to share usage, or use a different key to isolate TTS usage.
   - Voice input transcription uses Gemini (`gemini-3.5-transcribe`, with `gemini-3.1-flash-lite` and `gemini-4-hydrogen` fallbacks).
-  - **Browser Control**: Opens common web apps and arbitrary HTTP/HTTPS URLs in a new tab; the agent can show, hide, or toggle the WebUI. Visibility transitions are animated and honor reduced-motion preferences. A click-to-open fallback appears if a browser blocks an automatic new tab.
+  - **Browser Control**: Opens common web apps and arbitrary HTTP/HTTPS URLs in the user's desktop browser; the agent can show, hide, or toggle the WebUI. It does not automate page interactions. A click-to-open fallback appears if a browser blocks an automatic new tab.
+  - **Built-in Playwright Browser Automation**: Operates websites in a separate managed, headless Chromium browser for navigation, page inspection, clicks, typing, selection, and forms. Playwright tools are added to the agent context only for website-interaction tasks; simple desktop tab opening remains Browser Control. The MCP Hub exposes a Built-in status and retryable tool list. Unsafe arbitrary-code execution and file upload tools are not exposed.
   - **Web Search & Research**: Tavily Search and Extract tools support MCP-capable agent engines. Jarvis orchestrates multi-query research, source extraction, comparison, and citations itself.
   - **Google Maps handoff**: Opens Maps searches and directions in the user's browser; interactive navigation uses Google Maps and browser location permissions.
   - **Multiline chat composer**: Auto-grows up to a bounded height, sends on **Enter**, inserts line breaks with **Shift+Enter**.
@@ -33,6 +34,7 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
   - **Workspace & Host MCP**: `workspace_list_files`, `workspace_read_file`, `system_runtime_metrics`.
   - **Spatial & Weather MCP**: `geo_compute_route` and `geo_open_meteo_weather` (live Open-Meteo forecasts).
   - **Web & YouTube MCP**: `web_search_youtube`, `web_inspect_url`, `web_search_tavily`, and `web_extract_tavily` (source-backed Tavily search and webpage extraction).
+  - **Playwright Browser Automation**: The `jarvis-playwright` Compose sidecar provides an isolated managed Chromium session over the private Compose network. Approved browser tools are exposed with the `playwright_browser_*` prefix and loaded only for website-operation requests. Tool lists remain collapsed by default. Playwright runs separately from the user's desktop browser; it does not open or control desktop Chrome.
   - **Remote MCP Support**: Connect external endpoints via **Streamable HTTP** (auto-fallback), **Stateless HTTP (`POST` JSON-RPC)**, **SSE**, or export **Stdio Config** entries for Claude Code. Supports Bearer tokens, custom headers, or **OAuth 2.1 Authorization Code + PKCE** via popup flow.
 
 ---
@@ -47,7 +49,7 @@ A voice-first AI command console inspired by J.A.R.V.I.S. and StarCraft tactical
 │   ├── agentOrchestrator.ts        # Multi-engine agent loops, MCP/browser dispatch, WebUI presentation & preflight enforcement
 │   ├── browserControl.ts           # Direct natural-language browser command resolver
 │   ├── geminiClient.ts             # Gemini v1/v1beta clients, TTS synthesis, STT transcription, retry/backoff
-│   ├── mcpManager.ts               # Built-in MCP servers, remote HTTP/SSE JSON-RPC clients, SSRF DNS/IP validation
+│   ├── mcpManager.ts               # Built-in MCP servers, Playwright worker client, remote MCP clients, SSRF DNS/IP validation
 │   └── oauthManager.ts             # Provider-neutral OAuth 2.1 discovery, CIMD, DCR, PKCE, AES-256-GCM registry
 ├── src/
 │   ├── App.tsx                     # Root state coordinator and navigation tabs
@@ -184,13 +186,13 @@ OAuth is configured per remote MCP connection in **MCP Hub** (`OAuth 2.1 Authori
 
 ## Docker Compose Deployment
 
-The repository `Dockerfile` and `docker-compose.yml` build a Node 22 Alpine container mapping host port `8087` → container port `3000` with persistent `jarvis_data` storage:
+The repository `Dockerfile` and `docker-compose.yml` build the Jarvis Node 22 Alpine app (host port `8087` → container port `3000`) and start a separate Microsoft Playwright MCP sidecar for headless Chromium. The Playwright MCP port is exposed only to the Compose network, not published on the host. Browser sessions are isolated and in-memory; closing a browser session clears its session storage.
 
 ```bash
-docker compose up -d --build jarvis-command
+docker compose up -d --build jarvis-command jarvis-playwright
 ```
 
-Check logs with `docker compose logs --since 15m jarvis-command`. Because `OLLAMA_BASE_URL` is blank by default, Auto mode immediately skips local Ollama unless you explicitly point it to your Ollama server root (e.g., `http://192.168.0.22:11434`).
+The Compose file sets `PLAYWRIGHT_MCP_URL` to the private sidecar endpoint automatically. Check logs with `docker compose logs --since 15m jarvis-command` and `docker compose logs --since 15m jarvis-playwright`. If the sidecar starts after Jarvis's initial connection attempt, use **Retry** on the Playwright entry in MCP Hub. The browser worker is a separate container, not a security boundary; retain appropriate container/network egress controls and do not use it to access private services unless a deliberate access policy is added. Because `OLLAMA_BASE_URL` is blank by default, Auto mode immediately skips local Ollama unless you explicitly point it to your Ollama server root (e.g., `http://192.168.0.22:11434`).
 
 ---
 
@@ -209,7 +211,7 @@ Check logs with `docker compose logs --since 15m jarvis-command`. Because `OLLAM
 | `POST` | `/api/transcribe` | Transcribes recorded `base64Audio` clips via `gemini-3.5-transcribe` with fallbacks. |
 | `GET` | `/api/mcp/servers` | Lists active MCP servers (credentials redacted), logs, and `.mcp.json`. |
 | `POST` | `/api/mcp/servers` | Connects a remote HTTP/SSE MCP server or exports a `stdio-config` entry. |
-| `POST` | `/api/mcp/servers/:id/retry` | Retries connecting an OAuth-authorized remote MCP server in the active session. |
+| `POST` | `/api/mcp/servers/:id/retry` | Retries an OAuth-authorized remote MCP server or the built-in Playwright worker in the active session. |
 | `POST` | `/api/mcp/servers/:id/reauthorize` | Starts OAuth PKCE reauthorization for an existing remote MCP server. |
 | `DELETE` | `/api/mcp/servers/:id` | Disconnects and removes a user-added MCP or OAuth connection. |
 | `GET` | `/api/mcp/oauth/status` | Returns OAuth connection readiness and connection errors for the active session. |
