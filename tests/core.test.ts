@@ -84,15 +84,15 @@ test('auto runtime candidate follows saved provider priority and skips unavailab
 
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['gemini-mcp', 'openrouter-claude']),
-    'Gemini 4 + MCP Orchestrator'
+    'Gemini Agent (gemini-4-hydrogen)'
   );
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['claude-code-cli', 'openrouter-claude', 'gemini-mcp']),
-    'OpenRouter (openrouter/free)'
+    'OpenRouter Agent (openrouter/free)'
   );
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['ollama-local', 'openrouter-claude']),
-    'Ollama Local (qwen3.5:0.8b)'
+    'Ollama Local Agent (qwen3.5:0.8b)'
   );
 });
 
