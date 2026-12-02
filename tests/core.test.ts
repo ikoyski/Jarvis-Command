@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   getEngineStatus,
+  getFallbackCompletionText,
   parsePresentWebUiArgs,
   prepareWebUiPresentation,
   recordWebInspection,
@@ -24,6 +25,40 @@ import {
   isAnimatedTheme,
   isDarkTheme,
 } from '../src/config/themes.ts';
+
+
+test('agent fallback reports failed MCP tools instead of claiming completion', () => {
+  const failed = getFallbackCompletionText([
+    {
+      id: 'failed-snapshot',
+      serverId: 'playwright-browser',
+      toolName: 'playwright_browser_snapshot',
+      args: {},
+      result: { error: 'Snapshot unavailable' },
+      durationMs: 8,
+      status: 'error',
+      timestamp: new Date(0).toISOString(),
+    },
+  ] as Parameters<typeof getFallbackCompletionText>[0]);
+  assert.match(failed, /couldn't complete the request/i);
+  assert.match(failed, /playwright_browser_snapshot: Snapshot unavailable/);
+  assert.match(failed, /did not verify the requested result/i);
+
+  const incomplete = getFallbackCompletionText([
+    {
+      id: 'successful-navigation',
+      serverId: 'playwright-browser',
+      toolName: 'playwright_browser_navigate',
+      args: { url: 'https://example.com' },
+      result: { title: 'Example Domain' },
+      durationMs: 100,
+      status: 'ok',
+      timestamp: new Date(0).toISOString(),
+    },
+  ] as Parameters<typeof getFallbackCompletionText>[0]);
+  assert.match(incomplete, /couldn't produce a complete answer/i);
+  assert.doesNotMatch(incomplete, /^Completed requested operations/i);
+});
 
 test('AI and TTS provider priorities are normalized and completed with registered providers', () => {
   assert.deepEqual(normalizeAiProviderOrder(['ollama-local', 'openrouter-claude', 'ollama-local', 'unknown']), [
