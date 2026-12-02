@@ -39,7 +39,7 @@ test('Playwright tools are exposed only for website-interaction tasks', () => {
   assert.equal(shouldExposePlaywrightTools('check my Render dashboard'), true);
   assert.equal(shouldExposePlaywrightTools('click the Sign in button'), true);
   assert.equal(
-    shouldExposePlaywrightTools('click the second result', [
+    shouldExposePlaywrightTools('continue with the next result', [
       { role: 'user', text: 'Open Investagrams and find the SPY ticker' },
     ]),
     true
