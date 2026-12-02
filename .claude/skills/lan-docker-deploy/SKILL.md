@@ -55,7 +55,7 @@ docker compose logs --since 15m jarvis-command
 docker compose logs --since 15m jarvis-playwright
 ```
 
-The app's Compose dependency waits for the worker container to start, not for the MCP HTTP endpoint to become healthy. Jarvis retries the initial handshake; when the Playwright entry remains in an error state, use **Retry** in MCP Hub.
+The app's Compose dependency waits for the worker container to start, not for the MCP HTTP endpoint to become healthy. Jarvis retries the initial handshake; when the Playwright entry remains in an error state, use **Retry** in MCP Hub. The worker's CLI also receives `--allowed-hosts jarvis-playwright:8931`, because the HTTP Host header is checked independently of `--host 0.0.0.0`. Keep this narrow service-host allowlist; do not disable it with `*`.
 
 The current Compose file uses `mcr.microsoft.com/playwright/mcp:latest`. For controlled rollouts, evaluate pinning to a tested image version rather than automatically tracking latest.
 
