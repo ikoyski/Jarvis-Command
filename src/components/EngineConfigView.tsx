@@ -10,6 +10,7 @@ interface EngineConfigViewProps {
   onChangeMode: (mode: EngineMode) => void;
   autoProviderOrder: AiProviderId[];
   onChangeAutoProviderOrder: (order: AiProviderId[]) => void;
+  lastRuntime: string | null;
 }
 
 const ENGINE_OPTIONS: Array<{
@@ -67,6 +68,7 @@ export function EngineConfigView({
   onChangeMode,
   autoProviderOrder,
   onChangeAutoProviderOrder,
+  lastRuntime,
 }: EngineConfigViewProps) {
   const [copied, setCopied] = useState(false);
   const configText = JSON.stringify(claudeMcpConfig, null, 2);
@@ -93,9 +95,22 @@ export function EngineConfigView({
           </p>
         </div>
         {status && (
-          <div className="text-xs ui-text-secondary">
-            Effective Runtime:{' '}
-            <span className="ui-accent-text font-medium">{status.effectiveEngine}</span>
+          <div className="text-xs ui-text-secondary text-right space-y-1">
+            {preferredMode === 'auto' ? (
+              <div>
+                Auto Router First Choice:{' '}
+                <span className="ui-accent-text font-medium">{status.autoProviderCandidate}</span>
+              </div>
+            ) : (
+              <div>
+                Effective Runtime:{' '}
+                <span className="ui-accent-text font-medium">{status.effectiveEngine}</span>
+              </div>
+            )}
+            <div>
+              Last Runtime:{' '}
+              <span className="ui-text-primary font-medium">{lastRuntime || 'No request yet'}</span>
+            </div>
           </div>
         )}
       </div>
@@ -111,7 +126,7 @@ export function EngineConfigView({
             <span className={configured ? 'text-[10px] ui-status-ok' : 'text-[10px] ui-text-muted'}>{configured ? 'Configured' : 'Unavailable'}</span>
             <button type="button" aria-label={'Move ' + labels[provider] + ' up'} disabled={index === 0} onClick={() => move(-1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowUp className="w-3.5 h-3.5" /></button>
             <button type="button" aria-label={'Move ' + labels[provider] + ' down'} disabled={index === autoProviderOrder.length - 1} onClick={() => move(1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowDown className="w-3.5 h-3.5" /></button></div>;
-        })}</div><p className="text-[11px] ui-text-muted">Auto mode skips unconfigured providers and continues after provider errors. Gemini + MCP is the final built-in fallback. Priority is saved in this browser.</p>
+        })}</div><p className="text-[11px] ui-text-muted">The first choice follows your saved order and configured provider readiness. Task-specific constraints or provider errors can move execution to a later fallback. Last Runtime records the engine that handled the most recent completed request. Priority is saved in this browser.</p>
       </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
