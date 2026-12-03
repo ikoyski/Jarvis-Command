@@ -554,7 +554,7 @@ export function AcousticCore({
         ctx.fillStyle = `rgba(${psionicRgb}, ${(0.08 + energy * 0.1).toFixed(3)})`;
         ctx.fill();
         ctx.restore();
-      }      } else {
+      } else {
         // Lightweight Dark/Light + elevated Dark v2 / Light v2
         const isV2 = activeTheme === 'dark-v2' || activeTheme === 'light-v2';
 
