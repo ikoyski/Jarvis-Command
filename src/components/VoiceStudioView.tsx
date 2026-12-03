@@ -247,12 +247,15 @@ export function VoiceStudioView({
               type="button"
               disabled={auditioningId === 'custom-draft'}
               onClick={() =>
-                handleAudition('custom-draft', draftSample, draftPrebuilt, draftStyle)
+                handleAudition('custom-draft', draftSample, draftPrebuilt, draftStyle, 'gemini')
               }
               className="px-4 py-2.5 text-xs font-medium rounded-lg border ui-control disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               {auditioningId === 'custom-draft' ? 'Synthesizing...' : 'Test Custom Voice'}
             </button>
+            <span className="self-center text-[10px] ui-text-muted">
+              Gemini TTS only · avoids ElevenLabs credit usage
+            </span>
             <button
               type="button"
               onClick={() => onApplyCustomVoice(draftPrebuilt, draftStyle)}
