@@ -177,7 +177,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
               const testResult = results[service.id];
               const resultClass = errors[service.id]
                 ? 'ui-status-error-box'
-                : 'ui-status-ok-box';
+                : 'ui-subsurface';
               return (
                 <div key={service.id} className="rounded-lg border ui-border p-3 sm:p-4 space-y-3 min-w-0">
                   <div className="flex items-start justify-between gap-3">
