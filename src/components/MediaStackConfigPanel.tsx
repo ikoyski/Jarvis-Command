@@ -12,7 +12,7 @@ interface ServiceConfig {
   hasPassword: boolean;
 }
 interface ConfigResponse { persistent: boolean; services: ServiceConfig[]; }
-interface ServiceDraft { baseUrl: string; apiKey: string; username: string; password: string; }
+interface ServiceDraft { baseUrl: string; apiKey: string; username: string; password: string; authMode: 'credentials' | 'api-key'; }
 interface TestResult { service: string; connected: boolean; detail: string; }
 interface MediaStackConfigPanelProps { onRefresh: () => Promise<void>; }
 
@@ -25,7 +25,7 @@ const SERVICES: Array<{
   { id: 'prowlarr', name: 'Prowlarr', description: 'Inspect configured indexers and their enabled state.', placeholder: 'http://media-pve:9696' },
   { id: 'qbittorrent', name: 'qBittorrent', description: 'Inspect torrent names, states, progress, speeds, and estimated time remaining.', placeholder: 'http://media-pve:8080' },
 ];
-function emptyDraft(): ServiceDraft { return { baseUrl: '', apiKey: '', username: '', password: '' }; }
+function emptyDraft(): ServiceDraft { return { baseUrl: '', apiKey: '', username: '', password: '', authMode: 'credentials' }; }
 
 export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps) {
   const [config, setConfig] = useState<ConfigResponse | null>(null);
@@ -49,7 +49,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
       setConfig(data);
       setDrafts((current) => {
         const next = { ...current };
-        for (const service of data.services) next[service.id] = { ...next[service.id], baseUrl: service.baseUrl };
+        for (const service of data.services) next[service.id] = { ...next[service.id], baseUrl: service.baseUrl, ...(service.id === 'qbittorrent' ? { authMode: service.hasApiKey ? 'api-key' as const : 'credentials' as const } : {}) };
         return next;
       });
     } catch (error) {
@@ -72,8 +72,13 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
       const draft = drafts[id];
       const payload: Record<string, unknown> = { baseUrl: draft.baseUrl };
       if (id === 'qbittorrent') {
-        if (draft.username) payload.username = draft.username;
-        if (draft.password) payload.password = draft.password;
+        payload.authMode = draft.authMode;
+        if (draft.authMode === 'api-key') {
+          if (draft.apiKey) payload.apiKey = draft.apiKey;
+        } else {
+          if (draft.username) payload.username = draft.username;
+          if (draft.password) payload.password = draft.password;
+        }
       } else if (draft.apiKey) payload.apiKey = draft.apiKey;
       const response = await fetch('/api/mcp/media-stack/config/' + id, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
@@ -203,23 +208,46 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
                   </div>
 
                   {service.id === 'qbittorrent' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-2">
                       <div>
-                        <label className="block text-[11px] font-medium ui-text-secondary mb-1">Web UI username</label>
-                        <input value={draft.username}
-                          onChange={(event) => updateDraft(service.id, 'username', event.target.value)}
-                          placeholder={saved?.hasUsername ? 'Saved — leave blank to keep' : 'Username'}
-                          autoComplete="username"
-                          className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border ui-control" />
+                        <label className="block text-[11px] font-medium ui-text-secondary mb-1">Authentication method</label>
+                        <select value={draft.authMode}
+                          onChange={(event) => updateDraft(service.id, 'authMode', event.target.value as 'credentials' | 'api-key')}
+                          className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border ui-control">
+                          <option value="credentials">Web UI username and password</option>
+                          <option value="api-key">API key (qBittorrent 5.2.0+)</option>
+                        </select>
                       </div>
-                      <div>
-                        <label className="block text-[11px] font-medium ui-text-secondary mb-1">Web UI password</label>
-                        <input type="password" value={draft.password}
-                          onChange={(event) => updateDraft(service.id, 'password', event.target.value)}
-                          placeholder={saved?.hasPassword ? 'Saved — leave blank to keep' : 'Password'}
-                          autoComplete="new-password"
-                          className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border ui-control" />
-                      </div>
+                      {draft.authMode === 'api-key' ? (
+                        <div>
+                          <label className="block text-[11px] font-medium ui-text-secondary mb-1">qBittorrent API key</label>
+                          <input type="password" value={draft.apiKey}
+                            onChange={(event) => updateDraft(service.id, 'apiKey', event.target.value)}
+                            placeholder={saved?.hasApiKey ? 'Saved — leave blank to keep' : 'Paste qbt_ API key'}
+                            autoComplete="new-password"
+                            className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border ui-control" />
+                          <p className="text-[10px] ui-text-muted mt-1">Generate it in qBittorrent Preferences → Web UI → API Key.</p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-medium ui-text-secondary mb-1">Web UI username</label>
+                            <input value={draft.username}
+                              onChange={(event) => updateDraft(service.id, 'username', event.target.value)}
+                              placeholder={saved?.hasUsername ? 'Saved — leave blank to keep' : 'Username'}
+                              autoComplete="username"
+                              className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border ui-control" />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium ui-text-secondary mb-1">Web UI password</label>
+                            <input type="password" value={draft.password}
+                              onChange={(event) => updateDraft(service.id, 'password', event.target.value)}
+                              placeholder={saved?.hasPassword ? 'Saved — leave blank to keep' : 'Password'}
+                              autoComplete="new-password"
+                              className="w-full min-w-0 px-3 py-2 text-xs rounded-lg border ui-control" />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div>
