@@ -1,6 +1,6 @@
 import { ChevronDown, KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
 import { MediaStackConfigPanel } from './MediaStackConfigPanel.tsx';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 
 interface McpHubViewProps {
@@ -261,7 +261,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
             const previousIsBuiltin = index > 0 && orderedServers[index - 1].transport === 'builtin';
             const showGroupHeading = index === 0 || isBuiltin !== previousIsBuiltin;
             return (
-              <React.Fragment key={srv.id}>
+              <Fragment key={srv.id}>
                 {showGroupHeading && (
                   <div className={index === 0 ? 'pb-1' : 'pt-3 pb-1'}>
                     <h2 className="text-sm font-semibold ui-text-primary">{isBuiltin ? 'Built-in MCPs' : 'Custom MCPs'}</h2>
@@ -397,7 +397,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                 </div>
               )}
                 </div>
-              </React.Fragment>
+              </Fragment>
             );
           })}
           {orderedServers.length === 0 && (
