@@ -8,6 +8,7 @@ import { LcarsFrame } from './components/LcarsChrome.tsx';
 import { StarkHudFrame } from './components/StarkHudChrome.tsx';
 import { StandardTelemetryFrame } from './components/StandardTelemetryChrome.tsx';
 import { AnimatedTelemetryFrame } from './components/AnimatedTelemetryChrome.tsx';
+import { StarcraftFactionFrame } from './components/StarcraftFactionChrome.tsx';
 import { McpHubView } from './components/McpHubView.tsx';
 import { ThemeBackdrop } from './components/ThemeBackdrop.tsx';
 import { VoiceStudioView } from './components/VoiceStudioView.tsx';
@@ -692,6 +693,12 @@ export default function App() {
           <AnimatedTelemetryFrame telemetry={systemTelemetry} variant={theme}>
             {workspaceBody}
           </AnimatedTelemetryFrame>
+        </main>
+      ) : theme === 'terran' || theme === 'zerg' || theme === 'protoss' ? (
+        <main className="relative z-10 flex-1 min-h-0 flex flex-col">
+          <StarcraftFactionFrame faction={theme} telemetry={systemTelemetry}>
+            {workspaceBody}
+          </StarcraftFactionFrame>
         </main>
       ) : (
         <main
