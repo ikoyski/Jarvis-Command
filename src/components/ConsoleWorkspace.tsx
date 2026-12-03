@@ -115,7 +115,8 @@ export function ConsoleWorkspace({
   onActivateScene,
 }: ConsoleWorkspaceProps) {
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatHistoryRef = useRef<HTMLDivElement | null>(null);
+  const shouldAutoScrollRef = useRef(true);
 
   useEffect(() => {
     const textarea = chatInputRef.current;
@@ -125,7 +126,9 @@ export function ConsoleWorkspace({
   }, [inputText]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const chatHistory = chatHistoryRef.current;
+    if (!chatHistory || !shouldAutoScrollRef.current) return;
+    chatHistory.scrollTo({ top: chatHistory.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -251,7 +254,14 @@ export function ConsoleWorkspace({
           />
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+        <div
+          ref={chatHistoryRef}
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+          }}
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-4"
+        >
           {messages.length === 0 ? (
             <div className="text-xs ui-text-muted space-y-2 py-4 max-w-2xl">
               <p className="ui-text-secondary font-medium">Ready for voice or text directives.</p>
@@ -361,7 +371,6 @@ export function ConsoleWorkspace({
               </div>
             ))
           )}
-          <div ref={chatEndRef} />
         </div>
 
         <form
