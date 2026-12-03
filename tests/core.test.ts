@@ -23,6 +23,7 @@ import { DEFAULT_TTS_ROUTER_SETTINGS } from '../src/types/providers.ts';
 import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from '../src/hooks/continuousSessionState.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
+import { MediaStackConfigStore, normalizeMediaServiceBaseUrl } from '../server/mediaStack.ts';
 import {
   ANIMATED_THEMES,
   LIGHTWEIGHT_THEMES,
@@ -612,4 +613,102 @@ test('system telemetry keeps missing status unknown and separates manually selec
   assert.equal(manual.engine.routingMode, 'MANUAL');
   assert.equal(manual.engine.firstChoice, null);
   assert.equal(manual.engine.selectedRuntime, 'Anthropic API Agent');
+});
+
+
+test('Media Stack service URLs permit private LAN targets and reject unsafe destinations', () => {
+  assert.equal(normalizeMediaServiceBaseUrl('http://192.168.0.25:8096'), 'http://192.168.0.25:8096/');
+  assert.equal(normalizeMediaServiceBaseUrl('http://media-pve:8989/sonarr'), 'http://media-pve:8989/sonarr/');
+  assert.equal(normalizeMediaServiceBaseUrl('https://media.example.com:8096'), 'https://media.example.com:8096/');
+  assert.throws(() => normalizeMediaServiceBaseUrl('http://127.0.0.1:8096'), /blocked/i);
+  assert.throws(() => normalizeMediaServiceBaseUrl('http://169.254.169.254/latest/meta-data'), /blocked/i);
+  assert.throws(() => normalizeMediaServiceBaseUrl('http://example.com:8096'), /HTTPS/i);
+  assert.throws(() => normalizeMediaServiceBaseUrl('file:///etc/passwd'), /HTTP or HTTPS/i);
+  assert.throws(() => normalizeMediaServiceBaseUrl('http://user:password@192.168.0.25:8096'), /credentials/i);
+});
+
+test('Media Stack credentials are AES-GCM encrypted, redacted, and survive restart', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-'));
+  const key = crypto.randomBytes(32);
+  try {
+    const store = new MediaStackConfigStore({ dataDir: dir, encryptionKey: key });
+    await store.initialize();
+    const view = await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'media-stack-secret-token',
+    });
+    const jellyfin = view.services.find((service) => service.id === 'jellyfin');
+    assert.equal(jellyfin?.configured, true);
+    assert.equal(jellyfin?.hasApiKey, true);
+    assert.equal(view.persistent, true);
+
+    const encrypted = await fs.readFile(path.join(dir, 'media-stack.enc'), 'utf8');
+    assert.doesNotMatch(encrypted, /media-stack-secret-token/);
+
+    const restored = new MediaStackConfigStore({ dataDir: dir, encryptionKey: key });
+    await restored.initialize();
+    const restoredView = restored.getPublicConfig();
+    const restoredJellyfin = restoredView.services.find((service) => service.id === 'jellyfin');
+    assert.equal(restoredJellyfin?.configured, true);
+    assert.equal(restoredJellyfin?.hasApiKey, true);
+    assert.equal(JSON.stringify(restoredView).includes('media-stack-secret-token'), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack configuration validates qBittorrent credential pairs and clears a service cleanly', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-validation-'));
+  try {
+    const store = new MediaStackConfigStore({ dataDir: dir, encryptionKey: crypto.randomBytes(32) });
+    await store.initialize();
+    await assert.rejects(
+      store.updateService('qbittorrent', { baseUrl: 'http://192.168.0.25:8080', username: 'admin' }),
+      /requires both/i
+    );
+    const saved = await store.updateService('qbittorrent', {
+      baseUrl: 'http://192.168.0.25:8080',
+      username: 'admin',
+      password: 'private-password',
+    });
+    assert.equal(saved.services.find((service) => service.id === 'qbittorrent')?.configured, true);
+    const cleared = await store.updateService('qbittorrent', { clearService: true });
+    const qbit = cleared.services.find((service) => service.id === 'qbittorrent');
+    assert.equal(qbit?.configured, false);
+    assert.equal(qbit?.hasPassword, false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack connection test uses the configured Jellyfin URL and API key without returning credentials', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-fetch-'));
+  const requests: Array<{ url: string; headers: Headers }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      requests.push({ url: String(input), headers: new Headers(init?.headers) });
+      return new Response(JSON.stringify({ Version: '10.9.0' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir,
+      encryptionKey: crypto.randomBytes(32),
+      fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-api-key',
+    });
+    const result = await store.testService('jellyfin');
+    assert.equal(result.connected, true);
+    assert.match(result.detail, /10.9.0/);
+    assert.equal(requests[0].url, 'http://192.168.0.25:8096/System/Info');
+    assert.equal(requests[0].headers.get('X-Emby-Token'), 'test-api-key');
+    assert.equal(JSON.stringify(result).includes('test-api-key'), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
