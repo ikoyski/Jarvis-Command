@@ -171,8 +171,7 @@ async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
     }
   } catch (error) {
     if (error instanceof Error && /blocked IP|Plain HTTP|public HTTPS/.test(error.message)) throw error;
-    if (localName) return;
-    throw new Error('The configured service hostname could not be resolved from the Jarvis server.');
+    throw new Error('The configured service hostname could not be resolved from the Jarvis server. Use a hostname reachable from the Jarvis container or a private LAN IP address.');
   }
 }
 
