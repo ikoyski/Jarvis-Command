@@ -67,7 +67,7 @@ export const THEME_OPTIONS: ThemeOption[] = [
     id: 'stark',
     label: 'Stark HUD',
     tier: 'animated',
-    description: 'Holographic cyan targeting brackets with rotating Arc Reactor core.',
+    description: 'Layered holographic command panels, live system telemetry, and an Arc Reactor acoustic core.',
     isDark: true,
   },
   {
