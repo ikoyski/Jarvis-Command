@@ -734,23 +734,23 @@ test('Media Stack refuses to overwrite an encrypted configuration when the key i
   }
 });
 
-test('Media Stack qBittorrent connection uses a short-lived authenticated cookie without exposing credentials', async () => {
+test('Media Stack qBittorrent supports modern 204 cookie login and sends the matching Referer', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-qbit-'));
-  const calls: Array<{ url: string; method: string; body: string | undefined; cookie: string | null }> = [];
+  const calls: Array<{ url: string; method: string; body: string | undefined; cookie: string | null; referer: string | null }> = [];
   try {
     const fakeFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       const method = init?.method || 'GET';
       const body = typeof init?.body === 'string' ? init.body : undefined;
       const headers = new Headers(init?.headers);
-      calls.push({ url, method, body, cookie: headers.get('Cookie') });
+      calls.push({ url, method, body, cookie: headers.get('Cookie'), referer: headers.get('Referer') });
       if (url.endsWith('/api/v2/auth/login')) {
-        return new Response('Ok.', {
-          status: 200,
+        return new Response(null, {
+          status: 204,
           headers: { 'Set-Cookie': 'SID=test-session; HttpOnly; Path=/' },
         });
       }
-      if (url.endsWith('/api/v2/app/version')) return new Response('v5.0.0', { status: 200 });
+      if (url.endsWith('/api/v2/app/version')) return new Response('v5.2.0', { status: 200 });
       if (url.includes('/api/v2/torrents/info')) {
         return new Response(JSON.stringify([{ name: 'Example torrent', state: 'downloading', progress: 0.5, dlspeed: 1024, upspeed: 0, eta: 60, size: 1000 }]), {
           status: 200, headers: { 'Content-Type': 'application/json' },
@@ -764,19 +764,100 @@ test('Media Stack qBittorrent connection uses a short-lived authenticated cookie
     await store.initialize();
     await store.updateService('qbittorrent', {
       baseUrl: 'http://192.168.0.25:8080',
+      authMode: 'credentials',
       username: 'media-user',
       password: 'media-password',
     });
     const connection = await store.testService('qbittorrent');
     assert.equal(connection.connected, true);
-    assert.match(connection.detail, /v5.0.0/);
+    assert.match(connection.detail, /v5.2.0/);
     assert.match(calls[0].body || '', /username=media-user/);
     assert.match(calls[0].body || '', /password=media-password/);
+    assert.equal(calls[0].referer, 'http://192.168.0.25:8080/');
     assert.equal(calls[1].cookie, 'SID=test-session');
+    assert.equal(calls[1].referer, 'http://192.168.0.25:8080/');
     const queue = await store.getDownloadQueue() as { services: Array<{ service: string; items: Array<{ name: string }> }> };
     const qbit = queue.services.find((entry) => entry.service === 'qbittorrent');
     assert.equal(qbit?.items[0]?.name, 'Example torrent');
     assert.equal(JSON.stringify(connection).includes('media-password'), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack keeps compatibility with legacy qBittorrent HTTP 200 Ok login responses', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-qbit-legacy-'));
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith('/api/v2/auth/login')) {
+        return new Response('Ok.', { status: 200, headers: { 'Set-Cookie': 'SID=legacy-session; Path=/' } });
+      }
+      if (url.endsWith('/api/v2/app/version')) return new Response('v5.0.0', { status: 200 });
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('qbittorrent', {
+      baseUrl: 'http://192.168.0.25:8080', username: 'legacy-user', password: 'legacy-password',
+    });
+    const result = await store.testService('qbittorrent');
+    assert.equal(result.connected, true);
+    assert.match(result.detail, /v5.0.0/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack supports qBittorrent 5.2+ API-key authentication without cookie login', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-qbit-key-'));
+  const calls: Array<{ url: string; authorization: string | null }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      const url = String(input);
+      calls.push({ url, authorization: headers.get('Authorization') });
+      if (url.endsWith('/api/v2/app/version')) return new Response('v5.2.0', { status: 200 });
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    const saved = await store.updateService('qbittorrent', {
+      baseUrl: 'http://192.168.0.25:8080',
+      authMode: 'api-key',
+      apiKey: 'qbt_1234567890123456789012345678',
+      username: 'old-user',
+      password: 'old-password',
+    });
+    const qbit = saved.services.find((service) => service.id === 'qbittorrent');
+    assert.equal(qbit?.configured, true);
+    assert.equal(qbit?.hasApiKey, true);
+    assert.equal(qbit?.hasUsername, false);
+    const result = await store.testService('qbittorrent');
+    assert.equal(result.connected, true);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].authorization, 'Bearer qbt_1234567890123456789012345678');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack gives a clear message for qBittorrent 5.2+ bad credentials', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-qbit-401-'));
+  try {
+    const fakeFetch: typeof fetch = async () => new Response('Unauthorized', { status: 401 });
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('qbittorrent', {
+      baseUrl: 'http://192.168.0.25:8080', username: 'wrong-user', password: 'wrong-password',
+    });
+    await assert.rejects(store.testService('qbittorrent'), /rejected.*HTTP 401/i);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
