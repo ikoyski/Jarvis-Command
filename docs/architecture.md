@@ -57,7 +57,7 @@ The model separates the Auto Router's first eligible candidate from the last eng
 
 Voice persona and TTS routing mode come from the selected frontend configuration, while the acoustic state comes from the voice engine's current activity state. Recent activity is the latest timestamped tool execution log and is explicitly presented as the last event, not as a live operation.
 
-Theme chrome consumes this shared model and may arrange or style the fields differently. Star Trek LCARS and Stark HUD are the first two theme-specific presentations. LCARS uses a modular swept-elbow rail and a compact horizontal summary on smaller screens. Stark HUD uses layered holographic panels, a telemetry rail on wide desktop, an expandable mobile summary, and an Arc Reactor-inspired acoustic core whose active energy response is driven by the actual audio analyser level. Remaining theme adaptations are staged separately.
+Theme chrome consumes this shared model and may arrange or style the fields differently. Star Trek LCARS, Stark HUD, and the standard Dark/Light themes now have dedicated telemetry presentations. LCARS uses a modular swept-elbow rail and a compact horizontal summary on smaller screens. Stark HUD uses layered holographic panels, a telemetry rail on wide desktop, an expandable mobile summary, and an Arc Reactor-inspired acoustic core whose active energy response is driven by the actual audio analyser level. Dark and Light share a restrained, neutral readout rail: wide screens show the full status panels, while smaller screens use an expandable summary. Dark v2, Light v2, Matrix, Terran, Zerg, and Protoss remain for subsequent theme-specific adaptations.
 
 ## Agent orchestration
 
