@@ -204,7 +204,7 @@ export async function synthesizePersonaSpeech(params: {
     } catch (fallbackErr) {
       if (isDailyQuotaError(fallbackErr)) {
         throw new TtsQuotaError(
-          'Gemini TTS free-tier daily quota (10 requests/day) reached. Using browser speech fallback until quota resets or billing is enabled.'
+          'Gemini TTS daily quota reached. Using browser speech fallback until the quota resets or the project quota/billing configuration changes.'
         );
       }
       throw new Error(formatApiErrorMessage(fallbackErr));
