@@ -420,6 +420,17 @@ export default function App() {
   ] as const;
 
   const activeTabLabel = tabItems.find((item) => item.id === activeTab)?.label || 'Console';
+  const systemTelemetry = deriveSystemTelemetry({
+    workspace: activeTabLabel,
+    activityState,
+    engineMode: preferredMode,
+    engineStatus,
+    lastRuntime,
+    servers,
+    recentLogs,
+    voicePersona: activeVoiceLabel,
+    ttsSettings,
+  });
 
   const workspaceBody = (
     <>
@@ -656,12 +667,7 @@ export default function App() {
 
       {theme === 'startrek' ? (
         <main className="relative z-10 flex-1 min-h-0 flex flex-col">
-          <LcarsFrame
-            activeTabLabel={activeTabLabel}
-            activityState={activityState}
-            mcpServerCount={engineStatus?.mcpServerCount ?? servers.filter((s) => s.status === 'connected').length}
-            effectiveEngine={preferredMode === 'auto' ? engineStatus?.autoProviderCandidate : engineStatus?.effectiveEngine}
-          >
+          <LcarsFrame telemetry={systemTelemetry}>
             {workspaceBody}
           </LcarsFrame>
         </main>
