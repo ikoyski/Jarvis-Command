@@ -98,6 +98,7 @@ Do not make every theme look like LCARS. Reuse semantic components and data deri
 - **Compact desktop/tablet:** narrow or collapsible rail; preserve workspace width.
 - **Mobile:** compact expandable status summary rather than a permanently visible sidebar.
 - Dynamic WebUI open state must be considered so the telemetry rail does not crowd the active visual stage.
+- In Stark HUD and the three StarCraft faction frames, non-console workspace content (Voice Studio, MCP Hub, and Agent Engine) receives an inset page gutter inside the framed workspace; Console remains edge-to-edge to preserve its dedicated layout.
 
 The breakpoint and collapse behavior should be consistent across themes even when the visual styling differs.
 
