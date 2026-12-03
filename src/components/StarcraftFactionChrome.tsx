@@ -2,12 +2,10 @@ import {
   Activity,
   AudioWaveform,
   BrainCircuit,
-  Crosshair,
   Gem,
   Network,
   RadioTower,
   Shield,
-  Sparkles,
   TerminalSquare,
   Waves,
 } from 'lucide-react';
