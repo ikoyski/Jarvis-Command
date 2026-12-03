@@ -249,7 +249,11 @@ export function StarkHudFrame({ telemetry, children }: StarkHudFrameProps) {
             <span>LIVE INTERFACE</span>
             <span>{telemetry.workspace.toUpperCase()}</span>
           </div>
-          <div className="stark-workspace-content min-h-0 min-w-0">{children}</div>
+          <div
+            className={`stark-workspace-content min-h-0 min-w-0 ${telemetry.workspace === 'Console' ? '' : 'px-4 py-4 sm:px-6 sm:py-6'}`}
+          >
+            {children}
+          </div>
         </div>
 
         <div className="stark-bottom-strip hidden sm:flex items-center justify-between" aria-hidden="true">
