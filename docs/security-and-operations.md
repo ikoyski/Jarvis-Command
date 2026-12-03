@@ -9,7 +9,7 @@ Configure these values for production:
 - `JARVIS_APP_PASSWORD_HASH`: 64-character hexadecimal SHA-256 hash of the shared application password.
 - `JARVIS_SESSION_SECRET`: at least 32 characters; signs the session cookie.
 - `JARVIS_PUBLIC_URL`: exact externally visible scheme, hostname, and port. This also determines the OAuth callback URL.
-- `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted OAuth registry.
+- `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted OAuth registry. It also encrypts the built-in Media Stack service configuration.
 - `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).
 
 The server compares password hashes using a timing-safe comparison. Failed sign-in attempts are rate-limited. The `jarvis.sid` cookie is HttpOnly, signed, and valid for 12 hours. HTTPS deployments use Secure and Partitioned cookie attributes with SameSite=None; HTTP LAN deployments use SameSite=Lax. Keep `JARVIS_SESSION_SECRET` stable across restarts, but note that the in-memory authenticated-session registry is not a distributed session store.
@@ -21,6 +21,7 @@ State-changing API requests are checked against Origin when the header is presen
 - Use Authorization Code with PKCE S256.
 - Jarvis validates protected-resource and authorization-server metadata and validates the callback state and issuer.
 - MCP access/refresh tokens and connection metadata are stored in `mcp-registry.enc` using AES-256-GCM.
+- Media Stack service URLs and API credentials are stored in `media-stack.enc` using AES-256-GCM, with restrictive file permissions. The Media Stack config API returns only credential-presence flags, never secret values.
 - DCR client metadata is stored separately in `oauth-clients.json`.
 - Back up `JARVIS_TOKEN_ENCRYPTION_KEY` separately from the `jarvis_data` volume. A lost or changed key makes the encrypted registry unreadable.
 - Jarvis intentionally fails initialization rather than overwriting an encrypted registry it cannot decrypt.
@@ -41,6 +42,13 @@ The controls are not identical for every browser network request:
 
 Use deployment-level egress restrictions and do not make private LAN or infrastructure endpoints reachable from the Playwright worker unless an explicit access policy is designed and reviewed.
 
+## Built-in Media Stack network access
+
+The Media Stack MCP is a deliberate, authenticated integration for user-configured Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent endpoints. Unlike arbitrary remote MCP connections, its service URLs may point to private LAN addresses so that the Jarvis container can reach homelab services. This is not a general private-network bypass for remote MCP URLs.
+
+Configured service URLs accept HTTPS for public hosts and HTTP for private LAN addresses/local homelab hostnames. Loopback, link-local, carrier-grade NAT, metadata, multicast, and reserved IP targets are blocked. DNS names are checked when resolvable; public HTTPS names resolving to private addresses are rejected. Requests do not follow redirects, have a 12-second timeout, and limit response bodies to 1 MB. The service configuration itself is privileged: only configure endpoints that the Jarvis application is intended to contact.
+
+Media Stack API keys and qBittorrent credentials are encrypted in `JARVIS_DATA_DIR/media-stack.enc` using `JARVIS_TOKEN_ENCRYPTION_KEY`. Back up that key separately from the data volume. There are no additional Media Stack `.env` variables. The current MCP tools are read-only; they do not add or delete media, alter download jobs, or control playback. Users with access to the authenticated Jarvis application can invoke the exposed read-only tools through either an agent or Direct Tool Runner.
 ## Playwright safety limits
 
 The current Jarvis allowlist excludes arbitrary JavaScript evaluation, unsafe code execution, upload/drop operations, network-request tools, screenshots, and browser-wide close. Screenshot content is not yet supported by the current text-oriented MCP tool-result pipeline.
