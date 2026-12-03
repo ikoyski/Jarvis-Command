@@ -124,7 +124,7 @@ Do not make Playwright a web search provider or use Browser Control for page-ele
 
 - Call `ensureRunningAudioContext()` synchronously inside user gestures.
 - Release single-turn microphone tracks after capture; stop Open Convo tracks and cancel RAF/timers on shutdown/unmount.
-- Keep the WebUI stage collapsed by default. Preserve contained panel scrolling and the viewport-locked desktop layout.
+- Keep the WebUI stage collapsed by default. Preserve contained panel scrolling and the viewport-locked desktop layout. Theme workspace wrappers must not add a second scroll container around `ConsoleWorkspace`; Stark HUD and StarCraft faction wrappers must use hidden overflow for the Console workspace while preserving their existing overflow behavior for other workspaces.
 - Do not change theme/persona catalogs without updating the README and the corresponding skill/reference documentation.
 
 ## Tests and docs
