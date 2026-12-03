@@ -1,6 +1,6 @@
 import { ChevronDown, KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
 import { MediaStackConfigPanel } from './MediaStackConfigPanel.tsx';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 
 interface McpHubViewProps {
@@ -34,6 +34,7 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
   const [expandedToolServers, setExpandedToolServers] = useState<Record<string, boolean>>({});
 
   const allTools = servers.flatMap((s) => s.tools);
+  const orderedServers = [...servers].sort((a, b) => Number(a.transport === 'builtin') - Number(b.transport === 'builtin'));
   const [selectedToolName, setSelectedToolName] = useState<string>(
     allTools[0]?.name || ''
   );
@@ -253,12 +254,21 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
         </div>
       </div>
 
-      <MediaStackConfigPanel onRefresh={onRefresh} />
-
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
-          {servers.map((srv) => (
-            <div key={srv.id} className="p-3 sm:p-5 rounded-xl border ui-surface">
+          {orderedServers.map((srv, index) => {
+            const isBuiltin = srv.transport === 'builtin';
+            const previousIsBuiltin = index > 0 && orderedServers[index - 1].transport === 'builtin';
+            const showGroupHeading = index === 0 || isBuiltin !== previousIsBuiltin;
+            return (
+              <Fragment key={srv.id}>
+                {showGroupHeading && (
+                  <div className={index === 0 ? 'pb-1' : 'pt-3 pb-1'}>
+                    <h2 className="text-sm font-semibold ui-text-primary">{isBuiltin ? 'Built-in MCPs' : 'Custom MCPs'}</h2>
+                    <p className="text-xs ui-text-muted mt-0.5">{isBuiltin ? 'Native Jarvis integrations and their available tools.' : 'Your connected remote MCP servers and saved CLI configurations.'}</p>
+                  </div>
+                )}
+                <div key={srv.id} className="p-3 sm:p-5 rounded-xl border ui-surface">
               <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
@@ -386,8 +396,13 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                   )}
                 </div>
               )}
-            </div>
-          ))}
+                </div>
+              </Fragment>
+            );
+          })}
+          {orderedServers.length === 0 && (
+            <div className="rounded-xl border ui-surface p-5 text-sm ui-text-muted">No MCP servers are connected yet. Add a custom MCP server to get started.</div>
+          )}
         </div>
 
         <div className="space-y-6">
@@ -681,6 +696,8 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
           </div>
         </div>
       </div>
+
+      <MediaStackConfigPanel onRefresh={onRefresh} />
 
       <div className="rounded-xl border ui-surface overflow-hidden">
         <div className="px-5 py-3.5 border-b ui-border flex items-center justify-between">

@@ -38,7 +38,7 @@ Express server
 
 - `src/App.tsx` is the root state coordinator. It switches between Console, Voice Studio, MCP Hub, and Agent Engine, and opens the global About dialog from the header.
 - `src/components/AboutDialog.tsx` presents the application overview and family dedication in a theme-aware, keyboard-accessible dialog.
-- `src/components/ConsoleWorkspace.tsx` renders the chat/tool timeline, toolbar, prompt composer, and collapsible WebUI stage.
+- `src/components/ConsoleWorkspace.tsx` renders the chat/tool timeline, toolbar, prompt composer, and collapsible WebUI stage. When the stage is hidden, its grid track and the inter-column/row gap both collapse so no empty strip remains beside or below the console.
 - `src/components/AcousticCore.tsx` renders the audio activity visualizer and voice-session indicators.
 - `src/components/VoiceStudioView.tsx` manages preset/custom personas and TTS provider selection.
 - `src/components/McpHubView.tsx` manages server connections, tool discovery, direct tool execution, OAuth actions, retry controls, and recent tool logs.
@@ -148,7 +148,7 @@ The built-in Playwright integration is not currently available through the separ
 
 Home Assistant uses the configured live REST API when both `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` are present; otherwise the built-in stateful local bridge is used. Workspace tools are confined to the application project workspace and omit selected sensitive/system paths from listings. Spatial routing and weather are separate tool capabilities within the same built-in server. Web media combines YouTube lookup with Tavily search/extraction and webpage preflight inspection. Media Stack is a native in-process MCP server that adapts the Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent HTTP APIs. The MCP Hub's Built-in Integrations panel stores each service URL and credential independently. The initial tool set is read-only: library/catalog search, playback-session visibility, download queue inspection, indexer status, and aggregate connection checks; no add, delete, pause, resume, or playback-control operation is exposed. qBittorrent supports both the Web UI username/password SID-cookie flow and the stateless API-key flow available in qBittorrent 5.2.0+.
 
-Built-in servers are not removable from MCP Hub. Playwright has a Retry action when its worker connection is in an error state. MCP tool lists are collapsed by default and can be expanded per server. Direct Tool Runner allows an authenticated MCP Hub user to invoke an exposed tool without asking the agent to call it; agent prompt routing does not restrict this UI path.
+Built-in servers are not removable from MCP Hub. The MCP Hub presents custom MCP servers before built-in MCP integrations, followed by the dedicated Media Stack MCP configuration panel and then the MCP Execution Audit Log. The five Media Stack service configuration cards are inside a collapsible section that is collapsed by default. Playwright has a Retry action when its worker connection is in an error state. MCP tool lists are collapsed by default and can be expanded per server. Direct Tool Runner allows an authenticated MCP Hub user to invoke an exposed tool without asking the agent to call it; agent prompt routing does not restrict this UI path.
 
 ### Remote MCP transports
 
