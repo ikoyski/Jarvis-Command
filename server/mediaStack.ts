@@ -71,16 +71,27 @@ function isUnsafeIp(ip: string): boolean {
   if (net.isIPv4(ip)) return isUnsafeIpv4(ip);
   if (net.isIPv6(ip)) {
     const host = ip.toLowerCase();
-    return host === '::' || host === '::1' || host.startsWith('fe80:') ||
-      host.startsWith('ff') || host.startsWith('::ffff:127.') || host.startsWith('::ffff:169.254.');
+    if (host.startsWith('::ffff:')) {
+      const mapped = host.slice('::ffff:'.length);
+      if (net.isIPv4(mapped)) return isUnsafeIpv4(mapped);
+    }
+    return host === '::' || host === '::1' || host.startsWith('fe80:') || host.startsWith('ff');
   }
   return true;
+}
+function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) return isPrivateIpv4(ip);
+  if (net.isIPv6(ip)) {
+    const host = ip.toLowerCase();
+    return host.startsWith('fc') || host.startsWith('fd');
+  }
+  return false;
 }
 function isLocalHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host.endsWith('.localhost') || host === 'metadata' ||
     host === 'metadata.google.internal' || host.endsWith('.local') ||
-    host.endsWith('.internal') || !host.includes('.');
+    host.endsWith('.internal') || host.endsWith('.home.arpa') || host.endsWith('.lan') || !host.includes('.');
 }
 
 export function normalizeMediaServiceBaseUrl(raw: string): string {
@@ -112,15 +123,32 @@ export function normalizeMediaServiceBaseUrl(raw: string): string {
 }
 
 async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
-  const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, '');
-  if (net.isIP(host) || isLocalHostname(host)) return;
+  const parsed = new URL(baseUrl);
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isUnsafeIp(host)) throw new Error('The configured service address is blocked.');
+    if (parsed.protocol === 'http:' && !isPrivateIp(host)) {
+      throw new Error('Plain HTTP is permitted only for private LAN service addresses.');
+    }
+    return;
+  }
+
+  const localName = isLocalHostname(host);
   try {
     const records = await dns.lookup(host, { all: true });
-    if (records.some((record) => isUnsafeIp(record.address))) {
+    if (!records.length || records.some((record) => isUnsafeIp(record.address))) {
       throw new Error('The configured service hostname resolves to a blocked IP address.');
     }
+    const allPrivate = records.every((record) => isPrivateIp(record.address));
+    if (parsed.protocol === 'http:' && !allPrivate) {
+      throw new Error('Plain HTTP service hostnames must resolve only to private LAN addresses.');
+    }
+    if (parsed.protocol === 'https:' && allPrivate && !localName) {
+      throw new Error('A public HTTPS service hostname must not resolve to private LAN addresses.');
+    }
   } catch (error) {
-    if (error instanceof Error && error.message.includes('blocked IP')) throw error;
+    if (error instanceof Error && /blocked IP|Plain HTTP|public HTTPS/.test(error.message)) throw error;
+    if (localName) return;
     throw new Error('The configured service hostname could not be resolved from the Jarvis server.');
   }
 }
