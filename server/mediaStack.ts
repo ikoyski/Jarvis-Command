@@ -61,21 +61,39 @@ function isUnsafeIpv4(ip: string): boolean {
   const [a, b] = p;
   return a === 0 || a === 127 || (a === 169 && b === 254) ||
     (a === 100 && b >= 64 && b <= 127) || a >= 224 ||
-    (a === 192 && b === 0 && (p[2] === 0 || p[2] === 2));
+    (a === 192 && b === 0) || (a === 192 && b === 88 && p[2] === 99) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 168 && b === 63 && p[2] === 129 && p[3] === 16);
 }
 function isPrivateIpv4(ip: string): boolean {
   const [a, b] = ip.split('.').map(Number);
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+function mappedIpv4FromIpv6(host: string): string | undefined {
+  const normalized = host.toLowerCase();
+  if (!normalized.startsWith('::ffff:')) return undefined;
+  const mapped = normalized.slice('::ffff:'.length);
+  if (net.isIPv4(mapped)) return mapped;
+  const groups = mapped.split(':');
+  if (groups.length !== 2 || groups.some((group) => !/^[0-9a-f]{1,4}$/i.test(group))) return undefined;
+  const high = parseInt(groups[0], 16);
+  const low = parseInt(groups[1], 16);
+  return [
+    (high >> 8) & 0xff, high & 0xff, (low >> 8) & 0xff, low & 0xff,
+  ].join('.');
 }
 function isUnsafeIp(ip: string): boolean {
   if (net.isIPv4(ip)) return isUnsafeIpv4(ip);
   if (net.isIPv6(ip)) {
     const host = ip.toLowerCase();
     if (host.startsWith('::ffff:')) {
-      const mapped = host.slice('::ffff:'.length);
-      if (net.isIPv4(mapped)) return isUnsafeIpv4(mapped);
+      const mapped = mappedIpv4FromIpv6(host);
+      return mapped ? isUnsafeIpv4(mapped) : true;
     }
-    return host === '::' || host === '::1' || host.startsWith('fe80:') || host.startsWith('ff');
+    const firstGroup = parseInt(host.split(':')[0] || '0', 16);
+    return host === '::' || host === '::1' ||
+      (firstGroup >= 0xfe00 && firstGroup <= 0xffff) ||
+      (firstGroup === 0x2001 && host.split(':')[1]?.toLowerCase() === 'db8');
   }
   return true;
 }
@@ -83,6 +101,10 @@ function isPrivateIp(ip: string): boolean {
   if (net.isIPv4(ip)) return isPrivateIpv4(ip);
   if (net.isIPv6(ip)) {
     const host = ip.toLowerCase();
+    if (host.startsWith('::ffff:')) {
+      const mapped = mappedIpv4FromIpv6(host);
+      return mapped ? isPrivateIpv4(mapped) : false;
+    }
     return host.startsWith('fc') || host.startsWith('fd');
   }
   return false;
@@ -140,10 +162,11 @@ async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
       throw new Error('The configured service hostname resolves to a blocked IP address.');
     }
     const allPrivate = records.every((record) => isPrivateIp(record.address));
+    const hasPrivate = records.some((record) => isPrivateIp(record.address));
     if (parsed.protocol === 'http:' && !allPrivate) {
       throw new Error('Plain HTTP service hostnames must resolve only to private LAN addresses.');
     }
-    if (parsed.protocol === 'https:' && allPrivate && !localName) {
+    if (parsed.protocol === 'https:' && hasPrivate && !localName) {
       throw new Error('A public HTTPS service hostname must not resolve to private LAN addresses.');
     }
   } catch (error) {
@@ -258,6 +281,9 @@ export class MediaStackConfigStore {
       this.config[id] = { baseUrl: '' };
     } else {
       const next = { ...this.config[id] };
+      if (typeof input.apiKey === 'string' && input.apiKey.length > 4096) throw new Error('API keys must be 4,096 characters or fewer.');
+      if (typeof input.username === 'string' && input.username.length > 512) throw new Error('Usernames must be 512 characters or fewer.');
+      if (typeof input.password === 'string' && input.password.length > 4096) throw new Error('Passwords must be 4,096 characters or fewer.');
       if (input.baseUrl !== undefined) next.baseUrl = input.baseUrl.trim() ? normalizeMediaServiceBaseUrl(input.baseUrl) : '';
       if (input.clearApiKey) delete next.apiKey;
       if (input.clearCredentials) { delete next.username; delete next.password; }
