@@ -199,7 +199,7 @@ export function StarcraftFactionFrame({
   return (
     <div
       data-faction={faction}
-      className={`faction-frame faction-frame-${faction} relative z-10 mx-auto flex w-full max-w-[1600px] flex-1 min-h-0 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4 lg:flex-row lg:gap-4`}
+      className={`faction-frame faction-frame-${faction} relative z-10 mx-auto flex w-full max-w-[1600px] flex-1 min-h-0 flex-col gap-3 px-4 py-3 sm:px-6 sm:py-4 lg:flex-row lg:gap-4`}
     >
       <aside
         aria-label={`${meta.affiliation} system telemetry`}

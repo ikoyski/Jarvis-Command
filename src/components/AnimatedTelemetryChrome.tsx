@@ -160,7 +160,7 @@ export function AnimatedTelemetryFrame({
   return (
     <div
       data-variant={variant}
-      className={`themed-telemetry-frame themed-telemetry-frame-${variant} mx-auto flex w-full max-w-[1560px] flex-1 min-h-0 flex-col gap-3 px-4 py-4 sm:px-6 lg:flex-row lg:gap-4`}
+      className={`themed-telemetry-frame themed-telemetry-frame-${variant} mx-auto flex w-full max-w-[1600px] flex-1 min-h-0 flex-col gap-3 px-4 py-4 sm:px-6 lg:flex-row lg:gap-4`}
     >
       <aside
         aria-label="System telemetry"

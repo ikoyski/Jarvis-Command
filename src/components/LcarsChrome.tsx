@@ -41,7 +41,7 @@ export function LcarsFrame({ telemetry, children }: LcarsFrameProps) {
   const recent = telemetry.recentActivity;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 w-full max-w-[1440px] mx-auto px-3 sm:px-5 py-3">
+    <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3 w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-3">
       {/* Desktop LCARS elbow and live operational telemetry rail */}
       <aside
         aria-label="LCARS system telemetry"
