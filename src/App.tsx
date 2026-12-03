@@ -573,7 +573,7 @@ export default function App() {
     >
       <ThemeBackdrop theme={theme} activityState={activityState} />
       <header className="border-b ui-header backdrop-blur-sm sticky top-0 z-30 shrink-0">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-x-8 sm:py-3.5">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 sm:gap-x-8 sm:py-3.5">
           <a
             href="#console"
             onClick={(e) => {
@@ -704,8 +704,8 @@ export default function App() {
         <main
           className={
             activeTab === 'console'
-              ? 'relative z-10 flex-1 min-h-0 flex flex-col max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-4'
-              : 'relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-6 py-6'
+              ? 'relative z-10 flex-1 min-h-0 flex flex-col max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4'
+              : 'relative z-10 flex-1 max-w-[1600px] w-full mx-auto px-6 py-6'
           }
         >
           {workspaceBody}
