@@ -24,7 +24,7 @@ The root UI coordinator is `src/App.tsx`. It already owns or receives much of th
 - Voice settings: selected persona, custom persona selection, auto-speak and TTS router settings.
 - `isWebUiOpen`: whether the Dynamic WebUI stage is open.
 
-`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. StandardTelemetryChrome.tsx renders the restrained shared readout rail for Dark and Light, with a desktop sidebar and expandable mobile summary. AnimatedTelemetryChrome.tsx renders distinct desktop and compact mobile presentations for Dark v2, Light v2, and Matrix. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
+`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. StandardTelemetryChrome.tsx renders the restrained shared readout rail for Dark and Light, with a desktop sidebar and expandable mobile summary. AnimatedTelemetryChrome.tsx renders distinct desktop and compact mobile presentations for Dark v2, Light v2, and Matrix. StarcraftFactionChrome.tsx renders dedicated Terran, Zerg, and Protoss command frames with faction-specific telemetry styling, responsive summaries, and framed workspaces. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
 
 The existing theme catalog is in `src/config/themes.ts`; visual rendering and theme-specific CSS are in `src/components/ThemeBackdrop.tsx` and `src/index.css`.
 
@@ -134,10 +134,15 @@ Implementation is included in the Stark HUD feature PR:
 - Keep the full sidebar on wide screens and use an expandable summary on smaller screens.
 - Leave each theme's existing animated backdrop intact and avoid fabricated metrics or duplicate polling.
 
-### Phase 3 — Group 3: Terran, Zerg, and Protoss
-- Add distinct tactical, organic, and crystalline telemetry presentations for the remaining three themes.
-- Ensure each theme exposes the same essential telemetry, with optional secondary details based on available space.
-- Avoid adding theme-specific fake metrics or duplicating data-fetch logic.
+### Phase 3 — Group 3: Terran, Zerg, and Protoss (implemented)
+- Add a dedicated StarCraft faction command frame for each theme, using the shared SystemTelemetry model.
+- **Terran:** armored Dominion command deck, gunmetal panels, hazard-marked readouts, tactical radar acoustic core, and angular workspace framing.
+- **Zerg:** organic hive command chamber, irregular membrane panels, bioluminescent synaptic details, neural acoustic core, and organic workspace framing.
+- **Protoss:** Khalai command sanctum, crystalline gold/blue geometry, psionic acoustic array, and faceted workspace framing.
+- Give each faction a full desktop telemetry rail and an expandable small-screen summary.
+- Rebuild the faction acoustic instruments so actual analyser level controls their energy response; respect reduced-motion behavior.
+- Preserve existing faction backdrop artwork and background motion while making the command interface itself cohesive and operational.
+- Reuse existing status and log data only; do not add duplicate polling, endpoints, or synthetic metrics.
 
 ## Acceptance criteria
 
