@@ -124,7 +124,7 @@ Do not make Playwright a web search provider or use Browser Control for page-ele
 
 - Call `ensureRunningAudioContext()` synchronously inside user gestures.
 - Release single-turn microphone tracks after capture; stop Open Convo tracks and cancel RAF/timers on shutdown/unmount.
-- Keep the WebUI stage collapsed by default. Preserve contained panel scrolling and the viewport-locked desktop layout.
+- Keep the WebUI stage collapsed by default. Preserve the viewport-locked desktop layout: the Activity Panel and message composer stay fixed, only chat history scrolls, and Dynamic WebUI content scrolls independently inside its stage. Chat auto-follow must update the chat history container itself (never use `scrollIntoView()` in a way that can move the page) and should not pull the user back down when they are reading older messages. Theme workspace wrappers must not add a second Console scroll container.
 - Do not change theme/persona catalogs without updating the README and the corresponding skill/reference documentation.
 
 ## Tests and docs
