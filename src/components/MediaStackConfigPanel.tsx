@@ -155,12 +155,19 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
           <span className="text-xs ui-text-muted tabular-nums">
             {loading ? 'Loading…' : configuredCount + ' of 5 configured'}
           </span>
-          <ChevronDown className={'h-4 w-4 ui-text-muted transition-transform duration-200 ' + (expanded ? 'rotate-180' : '')} aria-hidden="true" />
+          <ChevronDown className={'h-4 w-4 ui-text-muted transition-transform duration-300 ease-in-out ' + (expanded ? 'rotate-180' : '')} aria-hidden="true" />
         </span>
       </button>
 
-      {expanded && (
-      <div id="media-stack-config-content" className="pt-4 space-y-4">
+      <div
+        id="media-stack-config-content"
+        className="mcp-collapse-panel"
+        data-expanded={expanded}
+        aria-hidden={!expanded}
+        inert={!expanded}
+      >
+        <div className="mcp-collapse-inner">
+          <div className="pt-4 space-y-4">
         <div className="flex flex-wrap items-start gap-2 rounded-lg border ui-border p-3">
           <ShieldCheck className="w-4 h-4 ui-accent-text mt-0.5 shrink-0" />
           <div className="min-w-0">
@@ -310,9 +317,9 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
             className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 ui-control disabled:opacity-50">
             <RefreshCw className="w-3.5 h-3.5" /> Refresh settings
           </button>
+          </div>
         </div>
       </div>
-      )}
     </section>
   );
 }
