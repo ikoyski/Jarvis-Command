@@ -610,6 +610,7 @@ async function startServer() {
         clearApiKey?: boolean;
         clearCredentials?: boolean;
         clearService?: boolean;
+        authMode?: 'credentials' | 'api-key';
       };
       const config = await mediaStackConfigStore.updateService(service as MediaStackServiceId, input || {});
       res.setHeader('Cache-Control', 'no-store');
