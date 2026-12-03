@@ -364,36 +364,41 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                     className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium ui-text-secondary transition-colors hover:ui-accent-text hover:bg-black/5 dark:hover:bg-white/5"
                   >
                     <ChevronDown
-                      className={`h-3.5 w-3.5 transition-transform duration-200 ${expandedToolServers[srv.id] ? 'rotate-180' : ''}`}
+                      className={`h-3.5 w-3.5 transition-transform duration-300 ease-in-out ${expandedToolServers[srv.id] ? 'rotate-180' : ''}`}
                       aria-hidden="true"
                     />
                     <span>{expandedToolServers[srv.id] ? 'Hide tools' : 'Show tools'}</span>
                     <span className="tabular-nums ui-text-muted">({srv.tools.length})</span>
                   </button>
 
-                  {expandedToolServers[srv.id] && (
-                    <div
-                      id={`mcp-tools-${srv.id}`}
-                      className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2"
-                    >
-                      {srv.tools.map((tool) => (
-                        <button
-                          key={tool.name}
-                          type="button"
-                          onClick={() => {
-                            setSelectedToolName(tool.name);
-                            setToolArgsJson('{}');
-                          }}
-                          className="text-left p-2.5 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors"
-                        >
-                          <div className="text-xs font-mono ui-accent-text">{tool.name}</div>
-                          <div className="text-[11px] ui-text-muted mt-0.5 line-clamp-2">
-                            {tool.description}
-                          </div>
-                        </button>
-                      ))}
+                  <div
+                    id={`mcp-tools-${srv.id}`}
+                    className="mcp-collapse-panel"
+                    data-expanded={Boolean(expandedToolServers[srv.id])}
+                    aria-hidden={!expandedToolServers[srv.id]}
+                    inert={!expandedToolServers[srv.id]}
+                  >
+                    <div className="mcp-collapse-inner">
+                      <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {srv.tools.map((tool) => (
+                          <button
+                            key={tool.name}
+                            type="button"
+                            onClick={() => {
+                              setSelectedToolName(tool.name);
+                              setToolArgsJson('{}');
+                            }}
+                            className="text-left p-2.5 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors"
+                          >
+                            <div className="text-xs font-mono ui-accent-text">{tool.name}</div>
+                            <div className="text-[11px] ui-text-muted mt-0.5 line-clamp-2">
+                              {tool.description}
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
               {srv.id === 'media-stack' && (
