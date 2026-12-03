@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, ChevronDown, CircleAlert, Film, RefreshCw, Save, ShieldCheck, Trash2, Wifi } from 'lucide-react';
+import { CheckCircle2, ChevronDown, CircleAlert, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Trash2, Wifi } from 'lucide-react';
 
 type MediaServiceId = 'jellyfin' | 'sonarr' | 'radarr' | 'prowlarr' | 'qbittorrent';
 interface ServiceConfig {
@@ -138,27 +138,18 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
   const configuredCount = config?.services.filter((service) => service.configured).length || 0;
 
   return (
-    <section className="rounded-xl border ui-surface overflow-hidden">
+    <section className="mt-4 border-t ui-border pt-3">
       <button
         type="button"
         aria-expanded={expanded}
         aria-controls="media-stack-config-content"
         onClick={() => setExpanded((current) => !current)}
-        className="flex w-full flex-wrap items-center justify-between gap-3 p-4 sm:p-5 text-left transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.03]"
+        className="flex w-full flex-wrap items-center justify-between gap-3 text-left transition-colors"
       >
-        <span className="flex min-w-0 items-start gap-3">
-          <span className="w-10 h-10 rounded-xl flex items-center justify-center ui-accent-soft shrink-0">
-            <Film className="w-5 h-5 ui-accent-text" />
-          </span>
-          <span className="min-w-0">
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="text-base font-semibold ui-text-primary">Media Stack MCP</span>
-              <span className="text-[10px] uppercase tracking-wider rounded-full border px-2 py-0.5 ui-border ui-text-muted">Built-in integration</span>
-            </span>
-            <span className="block text-xs ui-text-secondary mt-1">
-              Configure Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent.
-            </span>
-          </span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <SlidersHorizontal className="h-4 w-4 shrink-0 ui-accent-text" aria-hidden="true" />
+          <span className="text-sm font-semibold ui-text-primary">Service configuration</span>
+          <span className="text-xs ui-text-muted">Manage URLs and credentials</span>
         </span>
         <span className="flex items-center gap-2 shrink-0">
           <span className="text-xs ui-text-muted tabular-nums">
@@ -169,7 +160,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
       </button>
 
       {expanded && (
-      <div id="media-stack-config-content" className="border-t ui-border p-4 sm:p-5 space-y-4">
+      <div id="media-stack-config-content" className="pt-4 space-y-4">
         <div className="flex flex-wrap items-start gap-2 rounded-lg border ui-border p-3">
           <ShieldCheck className="w-4 h-4 ui-accent-text mt-0.5 shrink-0" />
           <div className="min-w-0">
