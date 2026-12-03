@@ -9,6 +9,7 @@ import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
 import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
+import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
 import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
@@ -215,6 +216,7 @@ if (window.opener && !window.opener.closed) {
 }
 
 async function startServer() {
+  await mediaStackConfigStore.initialize();
   await mcpManager.init();
   await oauthManager.initialize();
 
@@ -581,6 +583,53 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Transcription failed';
       res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/mcp/media-stack/config', async (_req, res) => {
+    try {
+      await mediaStackConfigStore.initialize();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(mediaStackConfigStore.getPublicConfig());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to load Media Stack configuration.' });
+    }
+  });
+
+  app.put('/api/mcp/media-stack/config/:service', async (req, res) => {
+    try {
+      const service = String(req.params.service || '');
+      if (!MEDIA_STACK_SERVICES.includes(service as MediaStackServiceId)) {
+        return res.status(404).json({ error: 'Unknown Media Stack service.' });
+      }
+      const input = req.body as {
+        baseUrl?: string;
+        apiKey?: string;
+        username?: string;
+        password?: string;
+        clearApiKey?: boolean;
+        clearCredentials?: boolean;
+        clearService?: boolean;
+      };
+      const config = await mediaStackConfigStore.updateService(service as MediaStackServiceId, input || {});
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(config);
+    } catch (err) {
+      return res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save Media Stack settings.' });
+    }
+  });
+
+  app.post('/api/mcp/media-stack/test/:service', async (req, res) => {
+    try {
+      const service = String(req.params.service || '');
+      if (!MEDIA_STACK_SERVICES.includes(service as MediaStackServiceId)) {
+        return res.status(404).json({ error: 'Unknown Media Stack service.' });
+      }
+      const result = await mediaStackConfigStore.testService(service as MediaStackServiceId);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(result);
+    } catch (err) {
+      return res.status(502).json({ error: err instanceof Error ? err.message : 'Media Stack connection test failed.' });
     }
   });
 
