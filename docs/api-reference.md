@@ -144,7 +144,7 @@ OAuth is started separately through `POST /api/mcp/oauth/start`, with `name`, `u
 }
 ```
 
-For qBittorrent, send `username` and `password` instead. Blank/omitted credential fields preserve existing secrets; `clearApiKey`, `clearCredentials`, or `clearService` explicitly removes saved values. The endpoint returns only the redacted config view.
+For qBittorrent, send `authMode: "credentials"` with `username` and `password`, or `authMode: "api-key"` with `apiKey` (the API-key method requires qBittorrent 5.2.0 or newer). Blank/omitted credential fields preserve existing secrets; `clearApiKey`, `clearCredentials`, or `clearService` explicitly removes saved values. The endpoint returns only the redacted config view.
 
 `POST /api/mcp/media-stack/test/:service` checks the configured API and returns a sanitized success detail or an error. The built-in tools are read-only and do not add, remove, pause, resume, or control media playback.
 ### Run an MCP tool
