@@ -31,6 +31,9 @@ Mutating `/api/*` requests are checked against the request Origin when an Origin
 | POST | `/api/mcp/oauth/start` | Starts OAuth discovery/client registration and returns an authorization URL. |
 | GET | `/api/mcp/oauth/status` | Returns the current session's OAuth connections and connection errors. |
 | POST | `/api/mcp/call` | Invokes a connected MCP tool directly from the UI. |
+| GET | `/api/mcp/media-stack/config` | Returns Media Stack service URLs and credential-presence flags; never returns saved secrets. |
+| PUT | `/api/mcp/media-stack/config/:service` | Saves or clears one Media Stack service configuration. |
+| POST | `/api/mcp/media-stack/test/:service` | Tests connectivity and authentication for one configured Media Stack service. |
 
 The server attaches the current browser session's MCP manager to `/api/status`, `/api/assistant/*`, and `/api/mcp/*` requests.
 
@@ -128,6 +131,22 @@ Supported transport values are `streamable-http`, `stateless-http`, `sse`, and `
 
 OAuth is started separately through `POST /api/mcp/oauth/start`, with `name`, `url`, `transport`, and optional `issuer`, `scope`, and `clientId`. The response contains an `authorizationUrl`; open it in the browser to complete PKCE authorization.
 
+### Configure the built-in Media Stack
+
+`GET /api/mcp/media-stack/config` returns `persistent` and a `services` array. Each service entry contains its ID, display name, base URL, configured state, and boolean flags indicating whether credentials are saved. Secret values are never returned.
+
+`PUT /api/mcp/media-stack/config/:service` accepts one of `jellyfin`, `sonarr`, `radarr`, `prowlarr`, or `qbittorrent`. Example API-key service request:
+
+```json
+{
+  "baseUrl": "http://media-pve:8096",
+  "apiKey": "provided-only-when-setting-or-rotating-the-key"
+}
+```
+
+For qBittorrent, send `username` and `password` instead. Blank/omitted credential fields preserve existing secrets; `clearApiKey`, `clearCredentials`, or `clearService` explicitly removes saved values. The endpoint returns only the redacted config view.
+
+`POST /api/mcp/media-stack/test/:service` checks the configured API and returns a sanitized success detail or an error. The built-in tools are read-only and do not add, remove, pause, resume, or control media playback.
 ### Run an MCP tool
 
 `POST /api/mcp/call`

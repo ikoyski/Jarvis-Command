@@ -10,6 +10,7 @@ import net from 'net';
 import os from 'os';
 import path from 'path';
 import { z } from 'zod';
+import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
 import type {
   HomeEntity,
   MapMarker,
@@ -299,6 +300,7 @@ export class McpHubManager {
     await this.registerWorkspaceOpsMcp();
     await this.registerSpatialGeoMcp();
     await this.registerWebMediaMcp();
+    await this.registerMediaStackMcp();
     await this.registerPlaywrightMcp();
   }
 
@@ -1068,6 +1070,17 @@ export class McpHubManager {
     );
   }
 
+  private async registerMediaStackMcp(): Promise<void> {
+    const server = new McpServer({ name: 'jarvis-media-stack-mcp', version: '1.0.0' });
+    registerMediaStackTools(server, mediaStackConfigStore);
+    await this.connectInMemoryMcp(
+      'media-stack',
+      'Media Stack MCP',
+      'Read-only access to Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent through the configured service APIs.',
+      server
+    );
+  }
+
   private async sendStatelessJsonRpc(
     url: string,
     headers: Record<string, string>,
@@ -1429,20 +1442,17 @@ export class McpHubManager {
   }
 
   async retryBuiltinServer(id: string): Promise<McpServerSummary> {
-    if (id !== 'playwright-browser') {
+    if (id !== 'playwright-browser' && id !== 'media-stack') {
       throw new Error('This built-in MCP integration does not support manual retry.');
     }
 
     const existing = this.servers.get(id);
-    if (existing?.client) {
-      await existing.client.close().catch(() => undefined);
-    }
+    if (existing?.client) await existing.client.close().catch(() => undefined);
     this.servers.delete(id);
-    await this.registerPlaywrightMcp();
+    if (id === 'playwright-browser') await this.registerPlaywrightMcp();
+    else await this.registerMediaStackMcp();
     const refreshed = this.servers.get(id);
-    if (!refreshed) {
-      throw new Error('Playwright MCP registration did not return a server status.');
-    }
+    if (!refreshed) throw new Error('Built-in MCP registration did not return a server status.');
     return this.toSummary(refreshed);
   }
 

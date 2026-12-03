@@ -144,8 +144,9 @@ The built-in Playwright integration is not currently available through the separ
 | `spatial-geo` | Spatial & Weather MCP | `geo_open_meteo_weather`, `geo_compute_route` |
 | `web-media` | Web & YouTube MCP | `web_search_youtube`, `web_search_tavily`, `web_extract_tavily`, `web_inspect_url` |
 | `playwright-browser` | Playwright Browser Automation | Allowlisted upstream browser tools, namespaced as `playwright_browser_*` |
+| `media-stack` | Media Stack MCP | `media_stack_status`, `media_search_library`, `media_get_playback_sessions`, `media_get_download_queue`, `media_search_movies`, `media_search_series`, `media_get_indexer_status` |
 
-Home Assistant uses the configured live REST API when both `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` are present; otherwise the built-in stateful local bridge is used. Workspace tools are confined to the application project workspace and omit selected sensitive/system paths from listings. Spatial routing and weather are separate tool capabilities within the same built-in server. Web media combines YouTube lookup with Tavily search/extraction and webpage preflight inspection.
+Home Assistant uses the configured live REST API when both `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` are present; otherwise the built-in stateful local bridge is used. Workspace tools are confined to the application project workspace and omit selected sensitive/system paths from listings. Spatial routing and weather are separate tool capabilities within the same built-in server. Web media combines YouTube lookup with Tavily search/extraction and webpage preflight inspection. Media Stack is a native in-process MCP server that adapts the Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent HTTP APIs. The MCP Hub's Built-in Integrations panel stores each service URL and credential independently. The initial tool set is read-only: library/catalog search, playback-session visibility, download queue inspection, indexer status, and aggregate connection checks; no add, delete, pause, resume, or playback-control operation is exposed.
 
 Built-in servers are not removable from MCP Hub. Playwright has a Retry action when its worker connection is in an error state. MCP tool lists are collapsed by default and can be expanded per server. Direct Tool Runner allows an authenticated MCP Hub user to invoke an exposed tool without asking the agent to call it; agent prompt routing does not restrict this UI path.
 
@@ -199,6 +200,7 @@ External webpage embeds require a same-turn `web_inspect_url` call for the exact
 | Theme, persona, engine mode, AI priority, TTS settings | Browser local storage | Non-secret, browser-specific preferences. |
 | App password hash, provider API keys, public URL, session secret | Deployment environment | Keep private; do not commit secrets. |
 | MCP OAuth tokens and connection metadata | `JARVIS_DATA_DIR/mcp-registry.enc` | AES-256-GCM encrypted at rest. |
+| Media Stack service URLs and API credentials | `JARVIS_DATA_DIR/media-stack.enc` | AES-256-GCM encrypted at rest with `JARVIS_TOKEN_ENCRYPTION_KEY`; secrets are not returned to the browser. |
 | DCR client registrations | `JARVIS_DATA_DIR/oauth-clients.json` | File permissions are restricted by the server. |
 | Active app/OAuth sessions, pending OAuth state, MCP client managers | Server memory | Session state is not a distributed/shared session store. |
 | Playwright browser context | Playwright worker memory | Isolated mode; not a durable user profile. |
@@ -210,6 +212,7 @@ External webpage embeds require a same-turn `web_inspect_url` call for the exact
 | HTTP server, authentication middleware, API routes | `server.ts`, `server/authGate.ts` |
 | Agent engine routing and tool loops | `server/agentOrchestrator.ts`, `src/types/providers.ts` |
 | MCP, built-ins, transports, SSRF validation | `server/mcpManager.ts` |
+| Media Stack service config, API adapters, and read-only MCP tools | `server/mediaStack.ts`, `src/components/MediaStackConfigPanel.tsx` |
 | OAuth discovery, PKCE, tokens, persistence | `server/oauthManager.ts` |
 | Desktop Browser Control | `server/browserControl.ts` |
 | Gemini models, TTS and STT clients | `server/geminiClient.ts` |

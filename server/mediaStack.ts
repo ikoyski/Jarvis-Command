@@ -1,0 +1,582 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import path from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+
+export const MEDIA_STACK_SERVICES = ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'qbittorrent'] as const;
+export type MediaStackServiceId = (typeof MEDIA_STACK_SERVICES)[number];
+
+interface MediaServiceConfig {
+  baseUrl: string;
+  apiKey?: string;
+  username?: string;
+  password?: string;
+}
+type MediaStackConfig = Record<MediaStackServiceId, MediaServiceConfig>;
+
+export interface MediaStackServiceConfigView {
+  id: MediaStackServiceId;
+  name: string;
+  baseUrl: string;
+  configured: boolean;
+  hasApiKey: boolean;
+  hasUsername: boolean;
+  hasPassword: boolean;
+}
+export interface MediaStackConfigView {
+  services: MediaStackServiceConfigView[];
+  persistent: boolean;
+}
+export interface MediaStackServiceUpdate {
+  baseUrl?: string;
+  apiKey?: string;
+  username?: string;
+  password?: string;
+  clearApiKey?: boolean;
+  clearCredentials?: boolean;
+  clearService?: boolean;
+}
+interface StoreOptions {
+  dataDir?: string;
+  encryptionKey?: Buffer | null;
+  fetchImpl?: typeof fetch;
+}
+
+const SERVICE_NAMES: Record<MediaStackServiceId, string> = {
+  jellyfin: 'Jellyfin', sonarr: 'Sonarr', radarr: 'Radarr', prowlarr: 'Prowlarr', qbittorrent: 'qBittorrent',
+};
+function emptyConfig(): MediaStackConfig {
+  return {
+    jellyfin: { baseUrl: '' }, sonarr: { baseUrl: '' }, radarr: { baseUrl: '' },
+    prowlarr: { baseUrl: '' }, qbittorrent: { baseUrl: '' },
+  };
+}
+
+function isUnsafeIpv4(ip: string): boolean {
+  const p = ip.split('.').map(Number);
+  if (p.length !== 4 || p.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = p;
+  return a === 0 || a === 127 || (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127) || a >= 224 ||
+    (a === 192 && b === 0) || (a === 192 && b === 88 && p[2] === 99) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 168 && b === 63 && p[2] === 129 && p[3] === 16);
+}
+function isPrivateIpv4(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+function mappedIpv4FromIpv6(host: string): string | undefined {
+  const normalized = host.toLowerCase();
+  if (!normalized.startsWith('::ffff:')) return undefined;
+  const mapped = normalized.slice('::ffff:'.length);
+  if (net.isIPv4(mapped)) return mapped;
+  const groups = mapped.split(':');
+  if (groups.length !== 2 || groups.some((group) => !/^[0-9a-f]{1,4}$/i.test(group))) return undefined;
+  const high = parseInt(groups[0], 16);
+  const low = parseInt(groups[1], 16);
+  return [
+    (high >> 8) & 0xff, high & 0xff, (low >> 8) & 0xff, low & 0xff,
+  ].join('.');
+}
+function isUnsafeIp(ip: string): boolean {
+  if (net.isIPv4(ip)) return isUnsafeIpv4(ip);
+  if (net.isIPv6(ip)) {
+    const host = ip.toLowerCase();
+    if (host.startsWith('::ffff:')) {
+      const mapped = mappedIpv4FromIpv6(host);
+      return mapped ? isUnsafeIpv4(mapped) : true;
+    }
+    const firstGroup = parseInt(host.split(':')[0] || '0', 16);
+    return host === '::' || host === '::1' ||
+      (firstGroup >= 0xfe00 && firstGroup <= 0xffff) ||
+      (firstGroup === 0x2001 && host.split(':')[1]?.toLowerCase() === 'db8');
+  }
+  return true;
+}
+function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) return isPrivateIpv4(ip);
+  if (net.isIPv6(ip)) {
+    const host = ip.toLowerCase();
+    if (host.startsWith('::ffff:')) {
+      const mapped = mappedIpv4FromIpv6(host);
+      return mapped ? isPrivateIpv4(mapped) : false;
+    }
+    return host.startsWith('fc') || host.startsWith('fd');
+  }
+  return false;
+}
+function isLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host.endsWith('.localhost') || host === 'metadata' ||
+    host === 'metadata.google.internal' || host.endsWith('.local') ||
+    host.endsWith('.internal') || host.endsWith('.home.arpa') || host.endsWith('.lan') || !host.includes('.');
+}
+
+export function normalizeMediaServiceBaseUrl(raw: string): string {
+  if (typeof raw !== 'string' || !raw.trim() || raw.trim().length > 2048) {
+    throw new Error('Enter a service URL between 1 and 2,048 characters.');
+  }
+  let parsed: URL;
+  try { parsed = new URL(raw.trim()); } catch { throw new Error('Enter a valid absolute service URL.'); }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Media service URLs must use HTTP or HTTPS.');
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error('Service URLs must not contain credentials, query parameters, or fragments.');
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === '169.254.169.254' || host === 'metadata.google.internal' ||
+      (net.isIP(host) && isUnsafeIp(host))) {
+    throw new Error('Loopback, link-local, metadata, multicast, and reserved addresses are blocked.');
+  }
+  if (parsed.protocol === 'http:' && net.isIP(host) && !isPrivateIpv4(host) &&
+      !(net.isIPv6(host) && (host.startsWith('fc') || host.startsWith('fd')))) {
+    throw new Error('Plain HTTP is permitted only for private LAN service addresses. Use HTTPS for public hosts.');
+  }
+  if (parsed.protocol === 'http:' && !net.isIP(host) && !isLocalHostname(host)) {
+    throw new Error('Plain HTTP hostnames must be local homelab names. Use HTTPS for public hostnames.');
+  }
+  parsed.pathname = parsed.pathname.replace(/\/+$/, '') + '/';
+  return parsed.toString();
+}
+
+async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
+  const parsed = new URL(baseUrl);
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isUnsafeIp(host)) throw new Error('The configured service address is blocked.');
+    if (parsed.protocol === 'http:' && !isPrivateIp(host)) {
+      throw new Error('Plain HTTP is permitted only for private LAN service addresses.');
+    }
+    return;
+  }
+
+  const localName = isLocalHostname(host);
+  try {
+    const records = await dns.lookup(host, { all: true });
+    if (!records.length || records.some((record) => isUnsafeIp(record.address))) {
+      throw new Error('The configured service hostname resolves to a blocked IP address.');
+    }
+    const allPrivate = records.every((record) => isPrivateIp(record.address));
+    const hasPrivate = records.some((record) => isPrivateIp(record.address));
+    if (parsed.protocol === 'http:' && !allPrivate) {
+      throw new Error('Plain HTTP service hostnames must resolve only to private LAN addresses.');
+    }
+    if (parsed.protocol === 'https:' && hasPrivate && !localName) {
+      throw new Error('A public HTTPS service hostname must not resolve to private LAN addresses.');
+    }
+  } catch (error) {
+    if (error instanceof Error && /blocked IP|Plain HTTP|public HTTPS/.test(error.message)) throw error;
+    throw new Error('The configured service hostname could not be resolved from the Jarvis server. Use a hostname reachable from the Jarvis container or a private LAN IP address.');
+  }
+}
+
+function serviceUrl(config: MediaServiceConfig, endpoint: string): string {
+  const base = config.baseUrl.endsWith('/') ? config.baseUrl : config.baseUrl + '/';
+  return new URL(endpoint.replace(/^\/+/, ''), base).toString();
+}
+async function boundedResponseText(response: Response): Promise<string> {
+  const text = await response.text();
+  if (text.length > 1024 * 1024) throw new Error('The media service response exceeded the 1 MB safety limit.');
+  return text;
+}
+
+export class MediaStackConfigStore {
+  private config = emptyConfig();
+  private readonly registryFile: string;
+  private readonly encryptionKey: Buffer | null;
+  private readonly fetchImpl: typeof fetch;
+  private initialized = false;
+  private persistenceQueue: Promise<void> = Promise.resolve();
+
+  constructor(options: StoreOptions = {}) {
+    const dir = path.resolve(options.dataDir || process.env.JARVIS_DATA_DIR?.trim() || path.join(process.cwd(), 'data'));
+    this.registryFile = path.join(dir, 'media-stack.enc');
+    this.fetchImpl = options.fetchImpl || fetch;
+    if (options.encryptionKey !== undefined) {
+      this.encryptionKey = options.encryptionKey;
+    } else {
+      const raw = process.env.JARVIS_TOKEN_ENCRYPTION_KEY?.trim() || '';
+      if (!raw) this.encryptionKey = null;
+      else {
+        const key = Buffer.from(raw, 'base64');
+        if (key.length !== 32 || key.toString('base64').replace(/=+$/, '') !== raw.replace(/=+$/, '')) {
+          throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
+        }
+        this.encryptionKey = key;
+      }
+    }
+  }
+
+  async initialize(): Promise<void> {
+    if (this.initialized) return;
+    await fs.mkdir(path.dirname(this.registryFile), { recursive: true, mode: 0o700 });
+    await fs.chmod(path.dirname(this.registryFile), 0o700).catch(() => undefined);
+    try {
+      const envelope = JSON.parse(await fs.readFile(this.registryFile, 'utf8')) as {
+        version?: number; iv?: string; authTag?: string; ciphertext?: string;
+      };
+      if (!this.encryptionKey) throw new Error('JARVIS_TOKEN_ENCRYPTION_KEY is not configured; saved credentials cannot be decrypted.');
+      if (envelope.version !== 1 || !envelope.iv || !envelope.authTag || !envelope.ciphertext) {
+        throw new Error('The saved Media Stack configuration has an unsupported or invalid format.');
+      }
+      const decipher = crypto.createDecipheriv('aes-256-gcm', this.encryptionKey, Buffer.from(envelope.iv, 'base64'));
+      decipher.setAuthTag(Buffer.from(envelope.authTag, 'base64'));
+      const plaintext = Buffer.concat([
+        decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final(),
+      ]).toString('utf8');
+      this.config = this.parseStoredConfig(JSON.parse(plaintext));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new Error('Unable to read the encrypted Media Stack configuration: ' +
+          (error instanceof Error ? error.message : String(error)));
+      }
+    }
+    this.initialized = true;
+  }
+
+  private parseStoredConfig(value: unknown): MediaStackConfig {
+    const result = emptyConfig();
+    if (!value || typeof value !== 'object') return result;
+    const services = (value as { services?: Record<string, unknown> }).services;
+    if (!services || typeof services !== 'object') return result;
+    for (const id of MEDIA_STACK_SERVICES) {
+      const raw = services[id];
+      if (!raw || typeof raw !== 'object') continue;
+      const item = raw as Record<string, unknown>;
+      result[id] = {
+        baseUrl: typeof item.baseUrl === 'string' && item.baseUrl ? normalizeMediaServiceBaseUrl(item.baseUrl) : '',
+        ...(typeof item.apiKey === 'string' && item.apiKey ? { apiKey: item.apiKey } : {}),
+        ...(typeof item.username === 'string' && item.username ? { username: item.username } : {}),
+        ...(typeof item.password === 'string' && item.password ? { password: item.password } : {}),
+      };
+    }
+    return result;
+  }
+
+  getPublicConfig(): MediaStackConfigView {
+    return {
+      persistent: Boolean(this.encryptionKey),
+      services: MEDIA_STACK_SERVICES.map((id) => {
+        const item = this.config[id];
+        const ready = id === 'qbittorrent' ? Boolean(item.username && item.password) : Boolean(item.apiKey);
+        return {
+          id, name: SERVICE_NAMES[id], baseUrl: item.baseUrl,
+          configured: Boolean(item.baseUrl && ready),
+          hasApiKey: Boolean(item.apiKey), hasUsername: Boolean(item.username), hasPassword: Boolean(item.password),
+        };
+      }),
+    };
+  }
+
+  async updateService(id: MediaStackServiceId, input: MediaStackServiceUpdate): Promise<MediaStackConfigView> {
+    await this.initialize();
+    if (!MEDIA_STACK_SERVICES.includes(id)) throw new Error('Unknown Media Stack service.');
+    if (input.clearService) {
+      this.config[id] = { baseUrl: '' };
+    } else {
+      const next = { ...this.config[id] };
+      if (typeof input.apiKey === 'string' && input.apiKey.length > 4096) throw new Error('API keys must be 4,096 characters or fewer.');
+      if (typeof input.username === 'string' && input.username.length > 512) throw new Error('Usernames must be 512 characters or fewer.');
+      if (typeof input.password === 'string' && input.password.length > 4096) throw new Error('Passwords must be 4,096 characters or fewer.');
+      if (input.baseUrl !== undefined) next.baseUrl = input.baseUrl.trim() ? normalizeMediaServiceBaseUrl(input.baseUrl) : '';
+      if (input.clearApiKey) delete next.apiKey;
+      if (input.clearCredentials) { delete next.username; delete next.password; }
+      if (typeof input.apiKey === 'string' && input.apiKey.trim()) next.apiKey = input.apiKey.trim();
+      if (typeof input.username === 'string') {
+        if (input.username.trim()) next.username = input.username.trim();
+        else if (id === 'qbittorrent') delete next.username;
+      }
+      if (typeof input.password === 'string') {
+        if (input.password) next.password = input.password;
+        else if (id === 'qbittorrent') delete next.password;
+      }
+      if (id === 'qbittorrent' && Boolean(next.username) !== Boolean(next.password)) {
+        throw new Error('qBittorrent requires both a username and password.');
+      }
+      this.config[id] = next;
+    }
+    await this.persist();
+    return this.getPublicConfig();
+  }
+
+  private async persist(): Promise<void> {
+    if (!this.encryptionKey) return; // Memory-only in development when encryption is not configured.
+    const plaintext = JSON.stringify({ version: 1, services: this.config });
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey, iv);
+    const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    const envelope = JSON.stringify({
+      version: 1, iv: iv.toString('base64'), authTag: cipher.getAuthTag().toString('base64'),
+      ciphertext: ciphertext.toString('base64'),
+    });
+    const write = async () => {
+      const temp = this.registryFile + '.tmp';
+      await fs.writeFile(temp, envelope, { encoding: 'utf8', mode: 0o600 });
+      await fs.chmod(temp, 0o600).catch(() => undefined);
+      await fs.rename(temp, this.registryFile);
+      await fs.chmod(this.registryFile, 0o600).catch(() => undefined);
+    };
+    this.persistenceQueue = this.persistenceQueue.then(write, write);
+    await this.persistenceQueue;
+  }
+
+  private requireConfigured(id: MediaStackServiceId): MediaServiceConfig {
+    const item = this.config[id];
+    const ready = id === 'qbittorrent'
+      ? Boolean(item.baseUrl && item.username && item.password)
+      : Boolean(item.baseUrl && item.apiKey);
+    if (!ready) throw new Error(SERVICE_NAMES[id] +
+      ' is not configured. Open MCP Hub → Built-in Integrations → Media Stack to add its URL and credentials.');
+    return item;
+  }
+
+  private async request(
+    id: MediaStackServiceId,
+    endpoint: string,
+    options: { method?: string; headers?: Record<string, string>; body?: string } = {}
+  ): Promise<{ response: Response; text: string }> {
+    const config = this.requireConfigured(id);
+    await assertResolvedHostAllowed(config.baseUrl);
+    const response = await this.fetchImpl(serviceUrl(config, endpoint), {
+      method: options.method || 'GET',
+      headers: { Accept: 'application/json', ...(options.headers || {}) },
+      body: options.body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(12_000),
+    });
+    const text = await boundedResponseText(response);
+    if (!response.ok) throw new Error(SERVICE_NAMES[id] +
+      ' returned HTTP ' + response.status + '. Check its URL and credentials.');
+    return { response, text };
+  }
+
+  private async requestJson(id: MediaStackServiceId, endpoint: string, headers: Record<string, string> = {}): Promise<any> {
+    const result = await this.request(id, endpoint, { headers });
+    try { return result.text ? JSON.parse(result.text) : {}; }
+    catch { throw new Error(SERVICE_NAMES[id] + ' returned an invalid JSON response.'); }
+  }
+
+  private apiHeaders(id: Exclude<MediaStackServiceId, 'qbittorrent'>): Record<string, string> {
+    return { 'X-Api-Key': this.requireConfigured(id).apiKey || '' };
+  }
+
+  private async qbitRequest(endpoint: string): Promise<string> {
+    const config = this.requireConfigured('qbittorrent');
+    const body = new URLSearchParams({ username: config.username || '', password: config.password || '' }).toString();
+    const login = await this.request('qbittorrent', 'api/v2/auth/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+    });
+    if (!/^ok\.?$/i.test(login.text.trim())) throw new Error('qBittorrent rejected the configured username and password.');
+    const cookie = login.response.headers.get('set-cookie')?.split(';')[0];
+    if (!cookie) throw new Error('qBittorrent did not return an authenticated session cookie.');
+    return (await this.request('qbittorrent', endpoint, { headers: { Cookie: cookie } })).text;
+  }
+
+  async testService(id: MediaStackServiceId): Promise<{ service: string; connected: boolean; detail: string }> {
+    await this.initialize();
+    if (!MEDIA_STACK_SERVICES.includes(id)) throw new Error('Unknown Media Stack service.');
+    let detail: string;
+    if (id === 'jellyfin') {
+      const data = await this.requestJson(id, 'System/Info', { 'X-Emby-Token': this.requireConfigured(id).apiKey || '' });
+      detail = 'Jellyfin ' + String(data.Version || 'server') + ' is reachable.';
+    } else if (id === 'sonarr' || id === 'radarr') {
+      const data = await this.requestJson(id, 'api/v3/system/status', this.apiHeaders(id));
+      detail = SERVICE_NAMES[id] + ' ' + String(data.version || 'server') + ' is reachable.';
+    } else if (id === 'prowlarr') {
+      const data = await this.requestJson(id, 'api/v1/system/status', this.apiHeaders(id));
+      detail = 'Prowlarr ' + String(data.version || 'server') + ' is reachable.';
+    } else {
+      const version = (await this.qbitRequest('api/v2/app/version')).trim();
+      detail = 'qBittorrent ' + version.slice(0, 80) + ' is reachable.';
+    }
+    return { service: id, connected: true, detail };
+  }
+
+  async getStackStatus(): Promise<unknown> {
+    await this.initialize();
+    const results = await Promise.all(MEDIA_STACK_SERVICES.map(async (id) => {
+      const configured = this.getPublicConfig().services.find((service) => service.id === id)!.configured;
+      if (!configured) return { service: id, configured: false, connected: false };
+      try { const result = await this.testService(id); return { service: id, configured: true, connected: true, detail: result.detail }; }
+      catch (error) {
+        return { service: id, configured: true, connected: false,
+          error: error instanceof Error ? error.message : 'Connection failed.' };
+      }
+    }));
+    return { configuredCount: results.filter((item) => item.configured).length, services: results };
+  }
+
+  async searchLibrary(term: string, itemType: 'All' | 'Movie' | 'Series' | 'Episode' = 'All', limit = 10): Promise<unknown> {
+    await this.initialize();
+    if (!term.trim() || term.trim().length > 160) throw new Error('Search term must contain 1 to 160 characters.');
+    const query = new URLSearchParams({
+      searchTerm: term.trim(), Recursive: 'true',
+      IncludeItemTypes: itemType === 'All' ? 'Movie,Series,Episode' : itemType,
+      Limit: String(Math.max(1, Math.min(20, limit))), Fields: 'Overview,ProductionYear,RunTimeTicks',
+    });
+    const data = await this.requestJson('jellyfin', 'Items?' + query.toString(),
+      { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
+    return (Array.isArray(data.Items) ? data.Items : []).map((item: any) => ({
+      id: item.Id, name: item.Name, type: item.Type, year: item.ProductionYear,
+      overview: typeof item.Overview === 'string' ? item.Overview.slice(0, 500) : undefined,
+      seriesName: item.SeriesName,
+    }));
+  }
+
+  async getPlaybackSessions(): Promise<unknown> {
+    await this.initialize();
+    const data = await this.requestJson('jellyfin', 'Sessions',
+      { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
+    return (Array.isArray(data) ? data : []).map((item: any) => ({
+      user: item.UserName, device: item.DeviceName, client: item.Client,
+      applicationVersion: item.ApplicationVersion, nowPlaying: item.NowPlayingItem?.Name,
+      mediaType: item.NowPlayingItem?.MediaType, paused: item.PlayState?.IsPaused,
+      positionTicks: item.PlayState?.PositionTicks,
+    }));
+  }
+
+  async searchMovies(term: string): Promise<unknown> {
+    await this.initialize();
+    if (!term.trim() || term.trim().length > 160) throw new Error('Search term must contain 1 to 160 characters.');
+    const query = new URLSearchParams({ term: term.trim() });
+    const data = await this.requestJson('radarr', 'api/v3/movie/lookup?' + query.toString(), this.apiHeaders('radarr'));
+    return (Array.isArray(data) ? data : []).slice(0, 15).map((item: any) => ({
+      title: item.title, year: item.year,
+      overview: typeof item.overview === 'string' ? item.overview.slice(0, 500) : undefined,
+      tmdbId: item.tmdbId, imdbId: item.imdbId, monitored: item.monitored, hasFile: item.hasFile,
+    }));
+  }
+
+  async searchSeries(term: string): Promise<unknown> {
+    await this.initialize();
+    if (!term.trim() || term.trim().length > 160) throw new Error('Search term must contain 1 to 160 characters.');
+    const query = new URLSearchParams({ term: term.trim() });
+    const data = await this.requestJson('sonarr', 'api/v3/series/lookup?' + query.toString(), this.apiHeaders('sonarr'));
+    return (Array.isArray(data) ? data : []).slice(0, 15).map((item: any) => ({
+      title: item.title, year: item.year,
+      overview: typeof item.overview === 'string' ? item.overview.slice(0, 500) : undefined,
+      tvdbId: item.tvdbId, imdbId: item.imdbId, monitored: item.monitored,
+      statistics: item.statistics,
+    }));
+  }
+
+  async getDownloadQueue(): Promise<unknown> {
+    await this.initialize();
+    const sources: Array<{ id: MediaStackServiceId; load: () => Promise<unknown> }> = [
+      { id: 'sonarr', load: async () => {
+        const q = new URLSearchParams({ page: '1', pageSize: '20', includeSeries: 'true', includeUnknownSeriesItems: 'true' });
+        const data = await this.requestJson('sonarr', 'api/v3/queue?' + q.toString(), this.apiHeaders('sonarr'));
+        return (data.records || []).map((item: any) => ({
+          title: item.title, series: item.series?.title, status: item.status,
+          trackedDownloadStatus: item.trackedDownloadStatus, size: item.size, sizeleft: item.sizeleft, timeleft: item.timeleft,
+        }));
+      }},
+      { id: 'radarr', load: async () => {
+        const q = new URLSearchParams({ page: '1', pageSize: '20', includeMovie: 'true', includeUnknownMovieItems: 'true' });
+        const data = await this.requestJson('radarr', 'api/v3/queue?' + q.toString(), this.apiHeaders('radarr'));
+        return (data.records || []).map((item: any) => ({
+          title: item.title, movie: item.movie?.title, status: item.status,
+          trackedDownloadStatus: item.trackedDownloadStatus, size: item.size, sizeleft: item.sizeleft, timeleft: item.timeleft,
+        }));
+      }},
+      { id: 'qbittorrent', load: async () => {
+        const items = JSON.parse(await this.qbitRequest('api/v2/torrents/info?filter=all&sort=added_on&reverse=true&limit=20'));
+        return (Array.isArray(items) ? items : []).map((item: any) => ({
+          name: item.name, state: item.state, progress: item.progress, downloadSpeed: item.dlspeed,
+          uploadSpeed: item.upspeed, etaSeconds: item.eta, size: item.size,
+        }));
+      }},
+    ];
+    const results = await Promise.all(sources.map(async (source) => {
+      const configured = this.getPublicConfig().services.find((service) => service.id === source.id)!.configured;
+      if (!configured) return { service: source.id, configured: false, items: [] };
+      try { return { service: source.id, configured: true, items: await source.load() }; }
+      catch (error) {
+        return { service: source.id, configured: true,
+          error: error instanceof Error ? error.message : 'Unable to read queue.', items: [] };
+      }
+    }));
+    return { services: results };
+  }
+
+  async getIndexerStatus(): Promise<unknown> {
+    await this.initialize();
+    const data = await this.requestJson('prowlarr', 'api/v1/indexer', this.apiHeaders('prowlarr'));
+    return (Array.isArray(data) ? data : []).slice(0, 50).map((item: any) => ({
+      name: item.name, implementation: item.implementation,
+      protocol: item.protocol, enabled: item.enable, priority: item.priority,
+    }));
+  }
+}
+
+export const mediaStackConfigStore = new MediaStackConfigStore();
+
+function toolJson(value: unknown) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] };
+}
+function toolError(error: unknown) {
+  return { isError: true, content: [{
+    type: 'text' as const,
+    text: error instanceof Error ? error.message : 'Media Stack operation failed.',
+  }] };
+}
+
+export function registerMediaStackTools(server: McpServer, store: MediaStackConfigStore): void {
+  server.registerTool('media_stack_status', {
+    description: 'Check the configured Media Stack services (Jellyfin, Sonarr, Radarr, Prowlarr, qBittorrent). Read-only.',
+    inputSchema: {},
+  }, async () => {
+    try { return toolJson(await store.getStackStatus()); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_search_library', {
+    description: 'Search the configured Jellyfin library for movies, series, or episodes. Read-only.',
+    inputSchema: {
+      term: z.string().min(1).max(160).describe('Title or keywords to search for'),
+      itemType: z.enum(['All', 'Movie', 'Series', 'Episode']).optional().describe('Optional Jellyfin item type filter'),
+      limit: z.number().int().min(1).max(20).optional().describe('Maximum results, default 10'),
+    },
+  }, async ({ term, itemType, limit }) => {
+    try { return toolJson(await store.searchLibrary(term, itemType || 'All', limit || 10)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_get_playback_sessions', {
+    description: 'List current Jellyfin playback sessions, including user, device, title, and paused state. Read-only.',
+    inputSchema: {},
+  }, async () => {
+    try { return toolJson(await store.getPlaybackSessions()); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_get_download_queue', {
+    description: 'Inspect recent download/import queue entries in Sonarr, Radarr, and qBittorrent. Read-only; does not pause, resume, add, or remove downloads.',
+    inputSchema: {},
+  }, async () => {
+    try { return toolJson(await store.getDownloadQueue()); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_search_movies', {
+    description: 'Search Radarr movie metadata by title. Read-only; does not add or monitor the movie.',
+    inputSchema: { term: z.string().min(1).max(160).describe('Movie title to search for') },
+  }, async ({ term }) => {
+    try { return toolJson(await store.searchMovies(term)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_search_series', {
+    description: 'Search Sonarr series metadata by title. Read-only; does not add or monitor the series.',
+    inputSchema: { term: z.string().min(1).max(160).describe('Series title to search for') },
+  }, async ({ term }) => {
+    try { return toolJson(await store.searchSeries(term)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_get_indexer_status', {
+    description: 'List configured Prowlarr indexers and whether each is enabled. Read-only.',
+    inputSchema: {},
+  }, async () => {
+    try { return toolJson(await store.getIndexerStatus()); } catch (error) { return toolError(error); }
+  });
+}

@@ -1,4 +1,5 @@
 import { ChevronDown, KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
+import { MediaStackConfigPanel } from './MediaStackConfigPanel.tsx';
 import { useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 
@@ -251,6 +252,8 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
           <span>{allTools.length} active tools</span>
         </div>
       </div>
+
+      <MediaStackConfigPanel onRefresh={onRefresh} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">

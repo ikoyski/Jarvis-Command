@@ -12,7 +12,7 @@ Current application capabilities:
 2. AI agent orchestration across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent.
 3. Ten themes: Dark, Light, Dark v2, Light v2, Matrix, Star Trek LCARS, Stark HUD, StarCraft Terran, Zerg, and Protoss.
 4. A collapsible Dynamic WebUI stage for dashboards, maps, analytics, code workspaces, briefings, YouTube, and verified webpage embeds.
-5. MCP Hub with five built-ins, Playwright browser automation, remote MCP transports, provider-neutral OAuth 2.1 + PKCE, Direct Tool Runner, and recent tool logs.
+5. MCP Hub with six built-ins, Playwright browser automation, remote MCP transports, provider-neutral OAuth 2.1 + PKCE, Direct Tool Runner, and recent tool logs.
 
 ## Read these references
 
@@ -44,6 +44,7 @@ Always run `npm run lint`, `npm test`, and `npm run build` after modifying TypeS
 - `server/agentOrchestrator.ts` — AI provider execution, Auto fallback, tool-calling loops, prompt-sensitive Playwright tool exposure, Browser Control, and Dynamic WebUI preflight enforcement.
 - `server/browserControl.ts` — Deterministic resolver for simple desktop browser open and WebUI visibility commands.
 - `server/mcpManager.ts` — Built-in MCP servers, Playwright MCP client, remote MCP transports, tool dispatch/logging, and external URL/DNS validation.
+- `server/mediaStack.ts` — Encrypted Media Stack service configuration, safe service API clients, and read-only Media Stack MCP tools.
 - `server/oauthManager.ts` — Protected Resource Metadata, RFC 8414/OIDC discovery, CIMD, DCR, PKCE S256, issuer/state validation, refresh, and AES-256-GCM registry persistence.
 - `server/geminiClient.ts` — Gemini agent/STT clients and dedicated Gemini TTS client.
 - `server/ttsRouter.ts` — ElevenLabs/Gemini TTS provider catalog, priority/fallback, and synthesis.
@@ -56,6 +57,7 @@ Always run `npm run lint`, `npm test`, and `npm run build` after modifying TypeS
 - `src/components/AcousticCore.tsx` — Voice activity visualization.
 - `src/components/DynamicWebUiStage.tsx` — Renderers for the `WebUiPayload` union.
 - `src/components/McpHubView.tsx` — MCP server UI, direct tool execution, OAuth actions, retry and recent logs.
+- `src/components/MediaStackConfigPanel.tsx` — Built-in Media Stack service configuration, credential rotation, and connection tests.
 - `src/components/EngineConfigView.tsx` — Agent mode and Auto AI provider priority.
 - `src/components/VoiceStudioView.tsx` — Persona designer and TTS provider router UI.
 - `src/hooks/useVoiceEngine.ts` — Microphone capture, VAD, speech synthesis playback, and DSP.
@@ -83,7 +85,7 @@ Do not make Playwright a web search provider or use Browser Control for page-ele
 - Keep remote MCP connections and tool clients attached to the current browser session's `McpHubManager` through `runWithMcpManager()`.
 - MCP managers are created per authenticated Jarvis browser session; do not accidentally perform session operations against the default manager.
 - Never expose OAuth access/refresh tokens, Bearer values, custom headers, client secrets, or provider API keys in summaries, logs, or browser responses.
-- Built-in MCP services are non-removable. User-configured remote connections are removable.
+- Built-in MCP services are non-removable. Media Stack is a native read-only built-in that adapts Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent APIs. Store its credentials in the encrypted `media-stack.enc` registry, not browser storage or new environment variables. User-configured remote connections are removable.
 - Stdio entries are exported as Claude Code configuration; Jarvis does not spawn those processes itself.
 
 ### 3. OAuth protocol and persistence
