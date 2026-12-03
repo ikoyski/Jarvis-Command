@@ -320,6 +320,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
           </div>
         </div>
       </div>
+      </div>
     </section>
   );
 }
