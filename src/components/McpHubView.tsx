@@ -396,6 +396,9 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
                   )}
                 </div>
               )}
+              {srv.id === 'media-stack' && (
+                <MediaStackConfigPanel onRefresh={onRefresh} />
+              )}
                 </div>
               </Fragment>
             );
@@ -696,8 +699,6 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
           </div>
         </div>
       </div>
-
-      <MediaStackConfigPanel onRefresh={onRefresh} />
 
       <div className="rounded-xl border ui-surface overflow-hidden">
         <div className="px-5 py-3.5 border-b ui-border flex items-center justify-between">
