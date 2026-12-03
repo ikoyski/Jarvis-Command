@@ -7,7 +7,7 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 - **Voice console** — Push-to-Talk and Open Convo hands-free interaction, adaptive voice-activity detection, 11 voice personas, and a Custom Voice Designer.
 - **Independent speech routing** — Voice Studio supports Auto or manual ElevenLabs/Gemini TTS selection with configurable priority and fallback. Speech recognition currently uses Gemini; browser speech synthesis is the playback fallback.
 - **AI Agent Engine** — Auto or manual selection across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent. Auto priority is configurable independently of TTS.
-- **MCP Hub** — Five built-in MCP services plus user-configured remote MCP connections, OAuth 2.1 + PKCE, direct tool execution, per-server tool discovery, retry controls, and recent tool logs.
+- **MCP Hub** — Six built-in MCP services, including the read-only Media Stack MCP for Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent plus user-configured remote MCP connections, OAuth 2.1 + PKCE, direct tool execution, per-server tool discovery, retry controls, and recent tool logs.
 - **Playwright Browser Automation** — Operates websites in a separate managed headless Chromium browser. It is distinct from desktop Browser Control, Web Search, and Web Research.
 - **Browser Control** — Opens supported destinations in the user's desktop browser and controls WebUI visibility; it does not interact with page elements.
 - **Web Search and Web Research** — Tavily search/extract tools plus an agent-managed workflow for multi-query research and synthesis.
