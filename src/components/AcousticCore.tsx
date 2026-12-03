@@ -289,133 +289,272 @@ export function AcousticCore({
 
         ctx.restore();
       } else if (activeTheme === 'terran') {
-        // Dominion tactical radar sweep + crosshair rings
-        ctx.strokeStyle = 'rgba(74, 222, 128, 0.25)';
+        // Terran command reactor: armored housing, tactical sweep, mechanical index marks.
+        const terranRgb = currentState === 'thinking'
+          ? '234, 179, 8'
+          : currentState === 'speaking'
+            ? '52, 211, 153'
+            : '74, 222, 128';
+        const energy = Math.min(1, smoothedLevel);
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        const coreGlow = ctx.createRadialGradient(cx, cy, 3, cx, cy, 54);
+        coreGlow.addColorStop(0, `rgba(220, 252, 231, ${(0.16 + energy * 0.24).toFixed(3)})`);
+        coreGlow.addColorStop(0.42, `rgba(${terranRgb}, ${(0.12 + energy * 0.22).toFixed(3)})`);
+        coreGlow.addColorStop(1, 'rgba(74, 222, 128, 0)');
+        ctx.fillStyle = coreGlow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 54, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Reinforced square housing and corner brackets.
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
         ctx.lineWidth = 1;
-        for (const r of [64, 88]) {
+        ctx.strokeRect(cx - 91, cy - 91, 182, 182);
+        ctx.strokeStyle = 'rgba(234, 179, 8, 0.68)';
+        ctx.lineWidth = 2.2;
+        const corner = 17;
+        for (const sx of [-1, 1]) {
+          for (const sy of [-1, 1]) {
+            ctx.beginPath();
+            ctx.moveTo(cx + sx * 91, cy + sy * (91 - corner));
+            ctx.lineTo(cx + sx * 91, cy + sy * 91);
+            ctx.lineTo(cx + sx * (91 - corner), cy + sy * 91);
+            ctx.stroke();
+          }
+        }
+
+        // Radar rings and 72 mechanical index ticks.
+        for (const radius of [62, 78, 96]) {
           ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.strokeStyle = radius === 96
+            ? 'rgba(148, 163, 184, 0.36)'
+            : 'rgba(74, 222, 128, 0.25)';
+          ctx.lineWidth = radius === 96 ? 1.2 : 0.9;
           ctx.stroke();
         }
-        ctx.beginPath();
-        ctx.moveTo(cx - 94, cy);
-        ctx.lineTo(cx + 94, cy);
-        ctx.moveTo(cx, cy - 94);
-        ctx.lineTo(cx, cy + 94);
-        ctx.stroke();
+        for (let tick = 0; tick < 72; tick++) {
+          const angle = (tick / 72) * Math.PI * 2 - Math.PI / 2;
+          const major = tick % 6 === 0;
+          const r1 = major ? 87 : 92;
+          const r2 = 98;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+          ctx.lineTo(cx + Math.cos(angle) * r2, cy + Math.sin(angle) * r2);
+          ctx.strokeStyle = major ? 'rgba(234, 179, 8, 0.82)' : 'rgba(74, 222, 128, 0.32)';
+          ctx.lineWidth = major ? 1.6 : 0.8;
+          ctx.stroke();
+        }
 
-        // Radar sweep wedge
+        // Rotating tactical sweep with a narrow leading edge.
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.rotate(phase * 1.15);
-        const wedge = ctx.createLinearGradient(0, 0, 88, 0);
-        wedge.addColorStop(0, 'rgba(74, 222, 128, 0.34)');
-        wedge.addColorStop(1, 'rgba(74, 222, 128, 0.04)');
-        ctx.fillStyle = wedge;
+        ctx.rotate(reducedMotion ? 0.6 : phase * 1.15);
+        const sweep = ctx.createLinearGradient(0, 0, 88, 0);
+        sweep.addColorStop(0, `rgba(${terranRgb}, ${(0.32 + energy * 0.18).toFixed(3)})`);
+        sweep.addColorStop(1, `rgba(${terranRgb}, 0)`);
+        ctx.fillStyle = sweep;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.arc(0, 0, 88, -0.45, 0.03);
+        ctx.arc(0, 0, 88, -0.42, 0.025);
         ctx.closePath();
         ctx.fill();
+        ctx.strokeStyle = 'rgba(220, 252, 231, 0.78)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(88, 0);
+        ctx.stroke();
         ctx.restore();
 
-        const barCount = 48;
-        const baseRadius = 48;
-        for (let i = 0; i < barCount; i++) {
-          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
-          const wave = Math.sin(angle * 4 + phase * 2.5) * 0.5 + 0.5;
-          const amp =
-            currentState === 'idle'
-              ? 3 + wave * 3.5
-              : currentState === 'thinking'
-                ? 6 + wave * 11
-                : 5 + smoothedLevel * 28 * (0.4 + wave * 0.8);
-
+        // Analyzer-driven perimeter sectors: stronger actual input produces longer sectors.
+        const sectorCount = 48;
+        for (let i = 0; i < sectorCount; i++) {
+          const angle = (i / sectorCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 4 + phase * 2.4) * 0.5 + 0.5;
+          const amplitude = currentState === 'idle'
+            ? 2.5 + wave * 2
+            : currentState === 'thinking'
+              ? 5 + wave * 7
+              : 3 + energy * 22 * (0.35 + wave * 0.75);
           ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
-          ctx.lineTo(
-            cx + Math.cos(angle) * (baseRadius + amp),
-            cy + Math.sin(angle) * (baseRadius + amp)
-          );
-          ctx.strokeStyle = i % 3 === 0 ? '#eab308' : '#4ade80';
-          ctx.lineWidth = 2.2;
+          ctx.moveTo(cx + Math.cos(angle) * 45, cy + Math.sin(angle) * 45);
+          ctx.lineTo(cx + Math.cos(angle) * (45 + amplitude), cy + Math.sin(angle) * (45 + amplitude));
+          ctx.strokeStyle = i % 4 === 0
+            ? 'rgba(254, 243, 199, 0.9)'
+            : `rgba(${terranRgb}, ${currentState === 'idle' ? 0.48 : 0.88})`;
+          ctx.lineWidth = i % 4 === 0 ? 2.1 : 1.35;
           ctx.stroke();
         }
+        ctx.restore();
       } else if (activeTheme === 'zerg') {
-        // Bioluminescent organic hive membrane + pulsing spore satellites
-        for (let ring = 0; ring < 2; ring++) {
+        // Zerg hive core: living membrane, branching synapses, and bioluminescent nodes.
+        const bioRgb = currentState === 'thinking'
+          ? '250, 204, 21'
+          : currentState === 'speaking'
+            ? '163, 230, 53'
+            : '192, 132, 252';
+        const energy = Math.min(1, smoothedLevel);
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        const nucleusGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 60);
+        nucleusGlow.addColorStop(0, `rgba(236, 252, 203, ${(0.12 + energy * 0.25).toFixed(3)})`);
+        nucleusGlow.addColorStop(0.32, `rgba(${bioRgb}, ${(0.2 + energy * 0.22).toFixed(3)})`);
+        nucleusGlow.addColorStop(1, 'rgba(192, 132, 252, 0)');
+        ctx.fillStyle = nucleusGlow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 60, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Three independently pulsing organic membrane contours.
+        const membraneRadii = [58, 74, 91];
+        membraneRadii.forEach((baseRadius, ring) => {
           ctx.beginPath();
-          const steps = 64;
-          const baseR = ring === 0 ? 64 : 80;
+          const steps = 112;
           for (let i = 0; i <= steps; i++) {
             const angle = (i / steps) * Math.PI * 2;
-            const lobe =
-              Math.sin(angle * 5 + phase * (ring === 0 ? 2 : -1.5)) *
-              (ring === 0 ? 4 + smoothedLevel * 18 : 3 + smoothedLevel * 12);
-            const r = baseR + lobe;
-            const x = cx + Math.cos(angle) * r;
-            const y = cy + Math.sin(angle) * r;
+            const pulseA = Math.sin(angle * (5 + ring) + phase * (ring % 2 === 0 ? 1.5 : -1.1));
+            const pulseB = Math.sin(angle * 9 - phase * 0.7 + ring) * 0.35;
+            const radius = baseRadius + (pulseA + pulseB) * (3 + energy * 13);
+            const x = cx + Math.cos(angle) * radius;
+            const y = cy + Math.sin(angle) * radius;
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
           ctx.closePath();
-          ctx.strokeStyle = ring === 0 ? '#a3e635' : 'rgba(192, 132, 252, 0.72)';
-          ctx.lineWidth = ring === 0 ? 2.2 : 1.5;
+          ctx.strokeStyle = ring === 0
+            ? `rgba(${bioRgb}, 0.86)`
+            : ring === 1
+              ? 'rgba(163, 230, 53, 0.62)'
+              : 'rgba(192, 132, 252, 0.58)';
+          ctx.lineWidth = ring === 0 ? 2.3 : 1.4;
+          ctx.stroke();
+        });
+
+        // Synaptic filaments join the nucleus to orbiting hive nodes.
+        for (let n = 0; n < 10; n++) {
+          const angle = (n / 10) * Math.PI * 2 + phase * (reducedMotion ? 0 : 0.24);
+          const nodeRadius = 97 + Math.sin(phase * 1.8 + n) * (2 + energy * 5);
+          const nodeX = cx + Math.cos(angle) * nodeRadius;
+          const nodeY = cy + Math.sin(angle) * nodeRadius;
+          const branchAngle = angle + Math.sin(phase + n) * 0.12;
+          const branchX = cx + Math.cos(branchAngle) * 65;
+          const branchY = cy + Math.sin(branchAngle) * 65;
+
+          ctx.strokeStyle = n % 2 === 0
+            ? 'rgba(163, 230, 53, 0.34)'
+            : 'rgba(192, 132, 252, 0.42)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * 37, cy + Math.sin(angle) * 37);
+          ctx.quadraticCurveTo(branchX, branchY, nodeX, nodeY);
+          ctx.stroke();
+
+          ctx.fillStyle = n % 2 === 0 ? '#a3e635' : '#d8b4fe';
+          ctx.beginPath();
+          ctx.arc(nodeX, nodeY, 2.4 + energy * 1.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = n % 2 === 0
+            ? 'rgba(163, 230, 53, 0.42)'
+            : 'rgba(192, 132, 252, 0.5)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.arc(nodeX, nodeY, 5.5 + energy * 2, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        // Orbiting bioluminescent hive nodes
-        for (let n = 0; n < 6; n++) {
-          const a = (n / 6) * Math.PI * 2 + phase * 0.75;
-          const r = 88 + Math.sin(phase * 2 + n) * 4;
-          ctx.fillStyle = n % 2 === 0 ? '#a3e635' : '#c084fc';
-          ctx.beginPath();
-          ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        // Inner nucleus aperture and pulsing nutrient channels.
+        ctx.beginPath();
+        ctx.arc(cx, cy, 34 + energy * 3, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${bioRgb}, ${(0.58 + energy * 0.3).toFixed(3)})`;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 25, phase * 0.25, phase * 0.25 + Math.PI * 1.6);
+        ctx.strokeStyle = 'rgba(236, 252, 203, 0.72)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
       } else if (activeTheme === 'protoss') {
-        // Khalai golden octagonal filigree + psionic cyan diamond warp reticle
-        const drawPoly = (sides: number, radius: number, rot: number, color: string, lw: number) => {
+        // Protoss psionic array: rotating golden filigree around a focused cyan crystal.
+        const psionicRgb = currentState === 'thinking'
+          ? '250, 204, 21'
+          : currentState === 'speaking'
+            ? '125, 211, 252'
+            : '56, 189, 248';
+        const energy = Math.min(1, smoothedLevel);
+
+        const drawPolygon = (
+          sides: number,
+          radius: number,
+          rotation: number,
+          stroke: string,
+          lineWidth: number,
+        ) => {
           ctx.beginPath();
           for (let i = 0; i <= sides; i++) {
-            const a = (i / sides) * Math.PI * 2 + rot;
-            const x = cx + Math.cos(a) * radius;
-            const y = cy + Math.sin(a) * radius;
+            const angle = (i / sides) * Math.PI * 2 + rotation;
+            const x = cx + Math.cos(angle) * radius;
+            const y = cy + Math.sin(angle) * radius;
             if (i === 0) ctx.moveTo(x, y);
             else ctx.lineTo(x, y);
           }
-          ctx.strokeStyle = color;
-          ctx.lineWidth = lw;
+          ctx.closePath();
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = lineWidth;
           ctx.stroke();
         };
 
-        drawPoly(8, 88, phase * 0.4, 'rgba(250, 204, 21, 0.72)', 1.8);
-        drawPoly(4, 78, -phase * 0.65, 'rgba(56, 189, 248, 0.68)', 1.6);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
 
-        const barCount = 48;
-        const baseRadius = 49;
-        for (let i = 0; i < barCount; i++) {
-          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
-          const wave = Math.sin(angle * 4 + phase * 2.2) * 0.5 + 0.5;
-          const amp =
-            currentState === 'idle'
-              ? 3.5 + wave * 3.5
-              : currentState === 'thinking'
-                ? 6 + wave * 10
-                : 5 + smoothedLevel * 28 * (0.45 + wave * 0.75);
+        const crystalGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 52);
+        crystalGlow.addColorStop(0, `rgba(224, 242, 254, ${(0.2 + energy * 0.28).toFixed(3)})`);
+        crystalGlow.addColorStop(0.34, `rgba(${psionicRgb}, ${(0.16 + energy * 0.2).toFixed(3)})`);
+        crystalGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = crystalGlow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 52, 0, Math.PI * 2);
+        ctx.fill();
 
+        // Golden outer octagon and counter-rotating cyan inner diamond.
+        drawPolygon(8, 96, phase * 0.28, 'rgba(250, 204, 21, 0.68)', 1.7);
+        drawPolygon(8, 84, -phase * 0.34, 'rgba(250, 204, 21, 0.28)', 1);
+        drawPolygon(4, 73, -phase * 0.56 + Math.PI / 4, `rgba(${psionicRgb}, 0.84)`, 1.8);
+        drawPolygon(4, 54, phase * 0.48, 'rgba(186, 230, 253, 0.56)', 1.1);
+
+        // Crystalline radial splinters expand with the actual analyser level.
+        for (let i = 0; i < 32; i++) {
+          const angle = (i / 32) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 4 + phase * 2.1) * 0.5 + 0.5;
+          const extension = currentState === 'idle'
+            ? 3 + wave * 2
+            : currentState === 'thinking'
+              ? 6 + wave * 7
+              : 3 + energy * 22 * (0.35 + wave * 0.75);
           ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
-          ctx.lineTo(
-            cx + Math.cos(angle) * (baseRadius + amp),
-            cy + Math.sin(angle) * (baseRadius + amp)
-          );
-          ctx.strokeStyle = i % 6 === 0 ? '#facc15' : primaryColor;
-          ctx.lineWidth = 2;
-          ctx.lineCap = 'round';
+          ctx.moveTo(cx + Math.cos(angle) * 42, cy + Math.sin(angle) * 42);
+          ctx.lineTo(cx + Math.cos(angle) * (42 + extension), cy + Math.sin(angle) * (42 + extension));
+          ctx.strokeStyle = i % 4 === 0
+            ? 'rgba(250, 204, 21, 0.92)'
+            : `rgba(${psionicRgb}, 0.82)`;
+          ctx.lineWidth = i % 4 === 0 ? 2.1 : 1.25;
           ctx.stroke();
         }
-      } else {
+
+        // Small faceted core aperture.
+        drawPolygon(4, 28 + energy * 3, phase * 0.4 + Math.PI / 4, 'rgba(224, 242, 254, 0.88)', 2);
+        ctx.beginPath();
+        ctx.arc(cx, cy, 18 + energy * 3, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${psionicRgb}, ${(0.08 + energy * 0.1).toFixed(3)})`;
+        ctx.fill();
+        ctx.restore();
+      }      } else {
         // Lightweight Dark/Light + elevated Dark v2 / Light v2
         const isV2 = activeTheme === 'dark-v2' || activeTheme === 'light-v2';
 
