@@ -712,3 +712,72 @@ test('Media Stack connection test uses the configured Jellyfin URL and API key w
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+
+test('Media Stack refuses to overwrite an encrypted configuration when the key is wrong', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-key-'));
+  const key = crypto.randomBytes(32);
+  try {
+    const original = new MediaStackConfigStore({ dataDir: dir, encryptionKey: key });
+    await original.initialize();
+    await original.updateService('radarr', {
+      baseUrl: 'http://192.168.0.25:7878',
+      apiKey: 'radarr-secret',
+    });
+    const filePath = path.join(dir, 'media-stack.enc');
+    const before = await fs.readFile(filePath, 'utf8');
+    const wrongKeyStore = new MediaStackConfigStore({ dataDir: dir, encryptionKey: crypto.randomBytes(32) });
+    await assert.rejects(wrongKeyStore.initialize(), /Unable to read the encrypted Media Stack configuration/i);
+    assert.equal(await fs.readFile(filePath, 'utf8'), before);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack qBittorrent connection uses a short-lived authenticated cookie without exposing credentials', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-qbit-'));
+  const calls: Array<{ url: string; method: string; body: string | undefined; cookie: string | null }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method || 'GET';
+      const body = typeof init?.body === 'string' ? init.body : undefined;
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method, body, cookie: headers.get('Cookie') });
+      if (url.endsWith('/api/v2/auth/login')) {
+        return new Response('Ok.', {
+          status: 200,
+          headers: { 'Set-Cookie': 'SID=test-session; HttpOnly; Path=/' },
+        });
+      }
+      if (url.endsWith('/api/v2/app/version')) return new Response('v5.0.0', { status: 200 });
+      if (url.includes('/api/v2/torrents/info')) {
+        return new Response(JSON.stringify([{ name: 'Example torrent', state: 'downloading', progress: 0.5, dlspeed: 1024, upspeed: 0, eta: 60, size: 1000 }]), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('qbittorrent', {
+      baseUrl: 'http://192.168.0.25:8080',
+      username: 'media-user',
+      password: 'media-password',
+    });
+    const connection = await store.testService('qbittorrent');
+    assert.equal(connection.connected, true);
+    assert.match(connection.detail, /v5.0.0/);
+    assert.match(calls[0].body || '', /username=media-user/);
+    assert.match(calls[0].body || '', /password=media-password/);
+    assert.equal(calls[1].cookie, 'SID=test-session');
+    const queue = await store.getDownloadQueue() as { services: Array<{ service: string; items: Array<{ name: string }> }> };
+    const qbit = queue.services.find((entry) => entry.service === 'qbittorrent');
+    assert.equal(qbit?.items[0]?.name, 'Example torrent');
+    assert.equal(JSON.stringify(connection).includes('media-password'), false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
