@@ -108,6 +108,8 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
   };
 
   const clearService = async (id: MediaServiceId) => {
+    const serviceName = SERVICES.find((service) => service.id === id)?.name || id;
+    if (!window.confirm('Clear the saved URL and credentials for ' + serviceName + '?')) return;
     setClearing(id);
     setErrors((current) => ({ ...current, [id]: undefined }));
     try {
@@ -250,7 +252,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
                         {testing === service.id ? 'Testing…' : 'Test connection'}
                       </button>
                     )}
-                    {saved?.configured && (
+                    {saved && (saved.baseUrl || saved.hasApiKey || saved.hasUsername || saved.hasPassword) && (
                       <button type="button" onClick={() => void clearService(service.id)}
                         disabled={testing !== null || saving !== null || clearing !== null}
                         aria-label={'Clear ' + service.name + ' configuration'}
