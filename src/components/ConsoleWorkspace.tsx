@@ -136,7 +136,7 @@ export function ConsoleWorkspace({
 
   return (
     <div
-      className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--console-main-fr))_minmax(0,var(--webui-stage-fr))] gap-5 items-stretch webui-grid"
+      className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--console-main-fr))_minmax(0,var(--webui-stage-fr))] ${isWebUiOpen ? "gap-5" : "gap-0"} items-stretch webui-grid`}
       style={{
         '--console-main-fr': isWebUiOpen ? '5fr' : '1fr',
         '--webui-stage-fr': isWebUiOpen ? '7fr' : '0fr',
