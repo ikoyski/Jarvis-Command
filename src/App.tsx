@@ -24,6 +24,7 @@ import {
   type AiProviderId,
   type TtsRouterSettings,
 } from './types/providers.ts';
+import { deriveSystemTelemetry } from './types/telemetry.ts';
 import type {
   AgentEngineStatus,
   BrowserAction,
