@@ -116,6 +116,7 @@ Never hardcode a provider issuer, resource URL, audience, scope, or user identit
 - Media Stack service URLs and secrets are stored separately in `JARVIS_DATA_DIR/media-stack.enc`, AES-256-GCM encrypted with the same key. Never return API keys or qBittorrent credentials to the browser or logs.
 - Media Stack is an intentional private-LAN integration. It allows configured private LAN endpoints but blocks loopback, link-local, CGNAT, metadata, multicast, and reserved targets; do not broaden the general remote MCP URL policy.
 - The current Media Stack tools are read-only. Do not add queue mutations, media additions/deletions, or playback controls without a separate authorization/approval design.
+- qBittorrent credentials can use Web UI username/password (send the matching Referer, accept legacy HTTP 200 `Ok.` and qBittorrent 5.2+ HTTP 204 success, reuse the returned SID cookie) or qBittorrent 5.2+ stateless API-key Bearer authentication. Keep both paths covered by tests.
 - DCR client registrations are stored separately in `oauth-clients.json`.
 - Do not overwrite an unreadable registry on key mismatch.
 - Never return tokens, Bearer headers, client secrets, or custom headers in server summaries/API responses.

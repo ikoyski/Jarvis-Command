@@ -38,6 +38,7 @@ export interface MediaStackServiceUpdate {
   clearApiKey?: boolean;
   clearCredentials?: boolean;
   clearService?: boolean;
+  authMode?: 'credentials' | 'api-key';
 }
 interface StoreOptions {
   dataDir?: string;
@@ -263,7 +264,7 @@ export class MediaStackConfigStore {
       persistent: Boolean(this.encryptionKey),
       services: MEDIA_STACK_SERVICES.map((id) => {
         const item = this.config[id];
-        const ready = id === 'qbittorrent' ? Boolean(item.username && item.password) : Boolean(item.apiKey);
+        const ready = id === 'qbittorrent' ? Boolean(item.apiKey || (item.username && item.password)) : Boolean(item.apiKey);
         return {
           id, name: SERVICE_NAMES[id], baseUrl: item.baseUrl,
           configured: Boolean(item.baseUrl && ready),
@@ -286,17 +287,28 @@ export class MediaStackConfigStore {
       if (input.baseUrl !== undefined) next.baseUrl = input.baseUrl.trim() ? normalizeMediaServiceBaseUrl(input.baseUrl) : '';
       if (input.clearApiKey) delete next.apiKey;
       if (input.clearCredentials) { delete next.username; delete next.password; }
-      if (typeof input.apiKey === 'string' && input.apiKey.trim()) next.apiKey = input.apiKey.trim();
-      if (typeof input.username === 'string') {
+      if (id === 'qbittorrent' && input.authMode === 'api-key') {
+        delete next.username;
+        delete next.password;
+      } else if (id === 'qbittorrent' && input.authMode === 'credentials') {
+        delete next.apiKey;
+      }
+      if (typeof input.apiKey === 'string' && input.apiKey.trim() && !(id === 'qbittorrent' && input.authMode === 'credentials')) next.apiKey = input.apiKey.trim();
+      if (typeof input.username === 'string' && !(id === 'qbittorrent' && input.authMode === 'api-key')) {
         if (input.username.trim()) next.username = input.username.trim();
         else if (id === 'qbittorrent') delete next.username;
       }
-      if (typeof input.password === 'string') {
+      if (typeof input.password === 'string' && !(id === 'qbittorrent' && input.authMode === 'api-key')) {
         if (input.password) next.password = input.password;
         else if (id === 'qbittorrent') delete next.password;
       }
-      if (id === 'qbittorrent' && Boolean(next.username) !== Boolean(next.password)) {
-        throw new Error('qBittorrent requires both a username and password.');
+      if (id === 'qbittorrent') {
+        if (input.authMode !== 'api-key' && !next.apiKey && (!next.username || !next.password)) {
+          throw new Error('qBittorrent requires both a username and password.');
+        }
+        if (input.authMode === 'api-key' && !next.apiKey) {
+          throw new Error('Enter a qBittorrent API key. API-key authentication requires qBittorrent 5.2.0 or newer.');
+        }
       }
       this.config[id] = next;
     }
@@ -328,7 +340,7 @@ export class MediaStackConfigStore {
   private requireConfigured(id: MediaStackServiceId): MediaServiceConfig {
     const item = this.config[id];
     const ready = id === 'qbittorrent'
-      ? Boolean(item.baseUrl && item.username && item.password)
+      ? Boolean(item.baseUrl && (item.apiKey || (item.username && item.password)))
       : Boolean(item.baseUrl && item.apiKey);
     if (!ready) throw new Error(SERVICE_NAMES[id] +
       ' is not configured. Open MCP Hub → Built-in Integrations → Media Stack to add its URL and credentials.');
@@ -338,7 +350,7 @@ export class MediaStackConfigStore {
   private async request(
     id: MediaStackServiceId,
     endpoint: string,
-    options: { method?: string; headers?: Record<string, string>; body?: string } = {}
+    options: { method?: string; headers?: Record<string, string>; body?: string; allowHttpErrors?: boolean } = {}
   ): Promise<{ response: Response; text: string }> {
     const config = this.requireConfigured(id);
     await assertResolvedHostAllowed(config.baseUrl);
@@ -350,7 +362,7 @@ export class MediaStackConfigStore {
       signal: AbortSignal.timeout(12_000),
     });
     const text = await boundedResponseText(response);
-    if (!response.ok) throw new Error(SERVICE_NAMES[id] +
+    if (!response.ok && !options.allowHttpErrors) throw new Error(SERVICE_NAMES[id] +
       ' returned HTTP ' + response.status + '. Check its URL and credentials.');
     return { response, text };
   }
@@ -367,14 +379,40 @@ export class MediaStackConfigStore {
 
   private async qbitRequest(endpoint: string): Promise<string> {
     const config = this.requireConfigured('qbittorrent');
+    const referer = new URL(config.baseUrl).origin + '/';
+
+    // qBittorrent 5.2+ supports a stateless API key. Older versions use a SID cookie.
+    if (config.apiKey) {
+      return (await this.request('qbittorrent', endpoint, {
+        headers: { Authorization: 'Bearer ' + config.apiKey, Referer: referer },
+      })).text;
+    }
+
     const body = new URLSearchParams({ username: config.username || '', password: config.password || '' }).toString();
     const login = await this.request('qbittorrent', 'api/v2/auth/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: referer },
+      body,
+      allowHttpErrors: true,
     });
-    if (!/^ok\.?$/i.test(login.text.trim())) throw new Error('qBittorrent rejected the configured username and password.');
+
+    if (login.response.status === 401) {
+      throw new Error('qBittorrent rejected the configured username and password (HTTP 401).');
+    }
+    if (login.response.status === 403) {
+      throw new Error('qBittorrent temporarily blocked login attempts from the Jarvis host (HTTP 403). Check the qBittorrent Web UI log and wait for its ban period to expire.');
+    }
+    const authenticated = login.response.status === 204 ||
+      (login.response.status === 200 && /^ok\.?$/i.test(login.text.trim()));
+    if (!authenticated) {
+      throw new Error('qBittorrent did not accept the configured username and password. Check the Web UI credentials and qBittorrent version.');
+    }
+
     const cookie = login.response.headers.get('set-cookie')?.split(';')[0];
-    if (!cookie) throw new Error('qBittorrent did not return an authenticated session cookie.');
-    return (await this.request('qbittorrent', endpoint, { headers: { Cookie: cookie } })).text;
+    if (!cookie) throw new Error('qBittorrent accepted the login but did not return an authenticated session cookie.');
+    return (await this.request('qbittorrent', endpoint, {
+      headers: { Cookie: cookie, Referer: referer },
+    })).text;
   }
 
   async testService(id: MediaStackServiceId): Promise<{ service: string; connected: boolean; detail: string }> {
