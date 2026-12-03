@@ -543,7 +543,8 @@ export function useVoiceEngine({
             voiceId: targetVoiceId,
             prebuiltVoice: resolvedPrebuilt,
             stylePrompt: resolvedStyle,
-            ttsProvider: opts.ttsProvider || ttsSettings.mode,
+            // Custom style prompts are a Gemini TTS feature; never spend ElevenLabs credits for them.
+            ttsProvider: opts.ttsProvider || (isUsingCustomVoice ? 'gemini' : ttsSettings.mode),
             ttsProviderOrder: ttsSettings.priority,
             elevenLabsVoiceId: ttsSettings.elevenLabsVoiceId || undefined,
           }),
