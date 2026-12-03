@@ -196,68 +196,98 @@ export function AcousticCore({
           ctx.stroke();
         }
       } else if (activeTheme === 'stark') {
-        // Calm avionics radial instrument: 72 hairline ticks + single-hue cyan (amber strictly on thinking)
-        const starkPrimary =
-          currentState === 'thinking'
-            ? '#f59e0b'
-            : currentState === 'speaking'
-              ? okColor
-              : '#22d3ee';
+        // Arc Reactor-inspired acoustic instrument; expansion uses actual analyser level.
+        const reactorRgb = currentState === 'thinking'
+          ? '251, 191, 36'
+          : currentState === 'speaking'
+            ? '52, 211, 153'
+            : '34, 211, 238';
+        const energy = Math.min(1, smoothedLevel);
 
-        ctx.strokeStyle =
-          currentState === 'thinking' ? 'rgba(245, 158, 11, 0.35)' : 'rgba(34, 211, 238, 0.24)';
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        const coreGlow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 48);
+        coreGlow.addColorStop(0, 'rgba(224, 250, 255, ' + (0.24 + energy * 0.3).toFixed(3) + ')');
+        coreGlow.addColorStop(0.38, 'rgba(' + reactorRgb + ', ' + (0.12 + energy * 0.22).toFixed(3) + ')');
+        coreGlow.addColorStop(1, 'rgba(34, 211, 238, 0)');
+        ctx.fillStyle = coreGlow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 48, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Precision-machined outer housing and radial index marks.
+        ctx.strokeStyle = 'rgba(103, 232, 249, 0.28)';
         ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 96, 0, Math.PI * 2);
+        ctx.stroke();
         for (let t = 0; t < 72; t++) {
-          const a = (t / 72) * Math.PI * 2;
-          const r1 = t % 6 === 0 ? 89 : t % 2 === 0 ? 93 : 95;
+          const angle = (t / 72) * Math.PI * 2 - Math.PI / 2;
+          const major = t % 6 === 0;
+          const r1 = major ? 87 : t % 2 === 0 ? 91 : 93;
+          const r2 = major ? 99 : 96;
           ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-          ctx.lineTo(cx + Math.cos(a) * 98, cy + Math.sin(a) * 98);
+          ctx.moveTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+          ctx.lineTo(cx + Math.cos(angle) * r2, cy + Math.sin(angle) * r2);
+          ctx.strokeStyle = major ? 'rgba(165, 243, 252, 0.8)' : 'rgba(103, 232, 249, 0.24)';
+          ctx.lineWidth = major ? 1.5 : 0.8;
           ctx.stroke();
         }
 
-        // Crisp segmented instrument rings
+        // Three concentric segmented rings with independent, restrained motion.
+        const ringSegments = [
+          { radius: 82, start: phase * 0.34, span: Math.PI * 0.58, width: 2.5, alpha: 0.78 },
+          { radius: 72, start: -phase * 0.52 + 1.2, span: Math.PI * 0.82, width: 1.7, alpha: 0.58 },
+          { radius: 61, start: phase * 0.72 + 2.4, span: Math.PI * 0.42, width: 2.2, alpha: 0.9 },
+        ];
+        for (const ring of ringSegments) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, ring.radius, ring.start, ring.start + ring.span);
+          ctx.strokeStyle = 'rgba(' + reactorRgb + ', ' + ring.alpha + ')';
+          ctx.lineWidth = ring.width;
+          ctx.stroke();
+        }
         ctx.beginPath();
-        ctx.arc(cx, cy, 83, phase * 0.75, phase * 0.75 + Math.PI * 0.9);
-        ctx.strokeStyle = starkPrimary;
-        ctx.lineWidth = 1.75;
+        ctx.arc(cx, cy, 54, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(165, 243, 252, 0.2)';
+        ctx.lineWidth = 1;
         ctx.stroke();
 
-        ctx.beginPath();
-        ctx.arc(cx, cy, 83, phase * 0.75 + Math.PI * 1.12, phase * 0.75 + Math.PI * 1.85);
-        ctx.strokeStyle = starkPrimary;
-        ctx.lineWidth = 1.75;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, 74, -phase, -phase + Math.PI * 0.72);
-        ctx.strokeStyle =
-          currentState === 'thinking' ? 'rgba(245, 158, 11, 0.75)' : 'rgba(34, 211, 238, 0.45)';
-        ctx.lineWidth = 1.25;
-        ctx.stroke();
-
-        const barCount = 52;
-        const baseRadius = 49;
-        for (let i = 0; i < barCount; i++) {
-          const angle = (i / barCount) * Math.PI * 2 - Math.PI / 2;
-          const wave = Math.sin(angle * 4 + phase * 2.4) * 0.5 + 0.5;
-          const amp =
-            currentState === 'idle'
-              ? 3 + wave * 3.5
-              : currentState === 'thinking'
-                ? 6 + wave * 11
-                : 5 + smoothedLevel * 27 * (0.45 + wave * 0.75);
-
+        // Radial energy conduits expand with real microphone/playback analyser level.
+        const conduitCount = 48;
+        const baseRadius = 48;
+        for (let i = 0; i < conduitCount; i++) {
+          const angle = (i / conduitCount) * Math.PI * 2 - Math.PI / 2;
+          const wave = Math.sin(angle * 5 + phase * 2.1) * 0.5 + 0.5;
+          const idlePulse = 1.8 + wave * 1.8;
+          const activePulse = currentState === 'thinking'
+            ? 5 + wave * 8
+            : 3.5 + energy * 25 * (0.35 + wave * 0.75);
+          const amp = currentState === 'idle' ? idlePulse : activePulse;
           ctx.beginPath();
           ctx.moveTo(cx + Math.cos(angle) * baseRadius, cy + Math.sin(angle) * baseRadius);
-          ctx.lineTo(
-            cx + Math.cos(angle) * (baseRadius + amp),
-            cy + Math.sin(angle) * (baseRadius + amp)
-          );
-          ctx.strokeStyle = starkPrimary;
-          ctx.lineWidth = 1.75;
+          ctx.lineTo(cx + Math.cos(angle) * (baseRadius + amp), cy + Math.sin(angle) * (baseRadius + amp));
+          ctx.strokeStyle = i % 4 === 0
+            ? 'rgba(224, 250, 255, 0.92)'
+            : 'rgba(' + reactorRgb + ', ' + (currentState === 'idle' ? 0.55 : 0.88) + ')';
+          ctx.lineWidth = i % 4 === 0 ? 2.2 : 1.35;
           ctx.stroke();
         }
+
+        // Inner reactor aperture sits just outside the central voice control.
+        ctx.beginPath();
+        ctx.arc(cx, cy, 43, -Math.PI * 0.8, Math.PI * 0.8);
+        ctx.strokeStyle = 'rgba(' + reactorRgb + ', ' + (0.36 + energy * 0.34).toFixed(3) + ')';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy, 43, Math.PI * 0.2, Math.PI * 0.8);
+        ctx.strokeStyle = 'rgba(224, 250, 255, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.restore();
       } else if (activeTheme === 'terran') {
         // Dominion tactical radar sweep + crosshair rings
         ctx.strokeStyle = 'rgba(74, 222, 128, 0.25)';
@@ -522,7 +552,7 @@ export function AcousticCore({
             : 'Standby';
 
   return (
-    <div className="flex flex-col items-center justify-center py-4">
+    <div className={`flex flex-col items-center justify-center py-4 ${theme === 'stark' ? 'stark-acoustic-chamber' : ''}`}>
       <div className="relative flex items-center justify-center w-[220px] h-[220px]">
         <canvas
           ref={canvasRef}
@@ -545,7 +575,7 @@ export function AcousticCore({
                   ? 'Start open voice conversation'
                   : 'Start voice input'
           }
-          className={`absolute w-20 h-20 rounded-full flex items-center justify-center border transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 ${
+          className={`absolute w-20 h-20 rounded-full flex items-center justify-center border transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 ${theme === 'stark' ? 'stark-reactor-trigger' : ''} ${
             state === 'listening'
               ? 'ui-accent-soft scale-105'
               : state === 'speaking'

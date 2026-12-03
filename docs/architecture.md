@@ -44,7 +44,7 @@ Express server
 - `src/components/McpHubView.tsx` manages server connections, tool discovery, direct tool execution, OAuth actions, retry controls, and recent tool logs.
 - `src/components/EngineConfigView.tsx` selects the agent engine and reorders the Auto AI provider priority.
 - `src/components/DynamicWebUiStage.tsx` renders structured WebUI payloads.
-- `src/components/ThemeBackdrop.tsx`, `src/components/LcarsChrome.tsx`, `src/config/themes.ts`, and `src/index.css` provide the visual theme system.
+- `src/components/ThemeBackdrop.tsx`, `src/components/LcarsChrome.tsx`, `src/components/StarkHudChrome.tsx`, `src/config/themes.ts`, and `src/index.css` provide the visual theme system.
 - `src/types/telemetry.ts` derives a theme-independent system telemetry view-model from the root UI state, provider status, MCP server summaries, and real tool execution logs.
 
 The WebUI stage is collapsed initially. It opens when a new visual payload is presented or when the user toggles it. The application stores non-secret preferences in browser local storage, including the selected theme, engine mode, AI provider order, voice/TTS settings, and selected persona.
@@ -57,7 +57,7 @@ The model separates the Auto Router's first eligible candidate from the last eng
 
 Voice persona and TTS routing mode come from the selected frontend configuration, while the acoustic state comes from the voice engine's current activity state. Recent activity is the latest timestamped tool execution log and is explicitly presented as the last event, not as a live operation.
 
-Theme chrome consumes this shared model and may arrange or style the fields differently. Star Trek LCARS is the first presentation to use the richer rail; other theme adaptations are staged separately. Responsive LCARS uses a compact horizontal summary on smaller screens and the full rail on wide desktop.
+Theme chrome consumes this shared model and may arrange or style the fields differently. Star Trek LCARS and Stark HUD are the first two theme-specific presentations. LCARS uses a modular swept-elbow rail and a compact horizontal summary on smaller screens. Stark HUD uses layered holographic panels, a telemetry rail on wide desktop, an expandable mobile summary, and an Arc Reactor-inspired acoustic core whose active energy response is driven by the actual audio analyser level. Remaining theme adaptations are staged separately.
 
 ## Agent orchestration
 

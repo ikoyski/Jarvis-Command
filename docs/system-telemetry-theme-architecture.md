@@ -24,7 +24,7 @@ The root UI coordinator is `src/App.tsx`. It already owns or receives much of th
 - Voice settings: selected persona, custom persona selection, auto-speak and TTS router settings.
 - `isWebUiOpen`: whether the Dynamic WebUI stage is open.
 
-`src/components/LcarsChrome.tsx` currently renders a desktop-only left rail with viewport, acoustic activity, MCP server count and a shortened engine label. Its two horizontal bars are decorative. Other themes do not currently share this information rail.
+`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
 
 The existing theme catalog is in `src/config/themes.ts`; visual rendering and theme-specific CSS are in `src/components/ThemeBackdrop.tsx` and `src/index.css`.
 
@@ -112,10 +112,13 @@ The breakpoint and collapse behavior should be consistent across themes even whe
 - Add responsive compact behavior.
 
 ### Phase 2 — Stark HUD redesign
-- Rework Stark HUD's application chrome and telemetry rail around the J.A.R.V.I.S. inspiration.
-- Make the acoustic core the visual focal point, with an Arc Reactor-inspired treatment that responds only to actual assistant activity/audio state.
-- Add layered holographic panels and restrained motion; support reduced motion.
-- Keep operational data legible and consistent with the shared telemetry model.
+
+Implementation is included in the Stark HUD feature PR:
+- Add a Stark-specific chrome frame with a wide-desktop telemetry rail and a collapsible mobile telemetry summary.
+- Present system activity, AI routing candidate/selected runtime, last executed engine, connected MCP links/tools, voice persona/TTS mode, and the latest tool event from the shared telemetry model.
+- Replace the generic radial instrument styling with a concentric Arc Reactor-inspired acoustic core. Its audio-reactive conduits use the actual analyser level; activity states use distinct, labeled status cues.
+- Add layered blue/cyan holographic panels, technical grid treatment, restrained status motion, and reduced-motion handling.
+- Preserve the Iron Man-inspired figure as atmospheric background art while keeping operational content readable.
 
 ### Phase 3 — Remaining theme adaptations
 - Add theme-specific presentations for Dark, Light, Dark v2, Light v2, Matrix, Terran, Zerg, and Protoss.
