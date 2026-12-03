@@ -293,12 +293,12 @@ export class MediaStackConfigStore {
       } else if (id === 'qbittorrent' && input.authMode === 'credentials') {
         delete next.apiKey;
       }
-      if (typeof input.apiKey === 'string' && input.apiKey.trim()) next.apiKey = input.apiKey.trim();
-      if (typeof input.username === 'string') {
+      if (typeof input.apiKey === 'string' && input.apiKey.trim() && !(id === 'qbittorrent' && input.authMode === 'credentials')) next.apiKey = input.apiKey.trim();
+      if (typeof input.username === 'string' && !(id === 'qbittorrent' && input.authMode === 'api-key')) {
         if (input.username.trim()) next.username = input.username.trim();
         else if (id === 'qbittorrent') delete next.username;
       }
-      if (typeof input.password === 'string') {
+      if (typeof input.password === 'string' && !(id === 'qbittorrent' && input.authMode === 'api-key')) {
         if (input.password) next.password = input.password;
         else if (id === 'qbittorrent') delete next.password;
       }
