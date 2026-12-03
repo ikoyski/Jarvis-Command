@@ -24,7 +24,7 @@ The root UI coordinator is `src/App.tsx`. It already owns or receives much of th
 - Voice settings: selected persona, custom persona selection, auto-speak and TTS router settings.
 - `isWebUiOpen`: whether the Dynamic WebUI stage is open.
 
-`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
+`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. StandardTelemetryChrome.tsx renders the restrained shared readout rail for Dark and Light, with a desktop sidebar and expandable mobile summary. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
 
 The existing theme catalog is in `src/config/themes.ts`; visual rendering and theme-specific CSS are in `src/components/ThemeBackdrop.tsx` and `src/index.css`.
 
@@ -120,8 +120,14 @@ Implementation is included in the Stark HUD feature PR:
 - Add layered blue/cyan holographic panels, technical grid treatment, restrained status motion, and reduced-motion handling.
 - Preserve the Iron Man-inspired figure as atmospheric background art while keeping operational content readable.
 
-### Phase 3 — Remaining theme adaptations
-- Add theme-specific presentations for Dark, Light, Dark v2, Light v2, Matrix, Terran, Zerg, and Protoss.
+### Phase 3 — Group 1: Dark and Light (implemented)
+- Add a shared neutral telemetry frame for Dark and Light, backed by the existing SystemTelemetry model.
+- Show assistant activity, current workspace, AI routing choice/selected runtime, last executed runtime, MCP connected servers/tools/errors, voice persona/TTS mode, and the latest real tool event.
+- Use a full sidebar on wide screens and an expandable telemetry summary on smaller screens.
+- Keep Dark and Light visually distinct through the existing theme surface/text tokens rather than introducing a new visual language or synthetic metrics.
+
+### Phase 3 — Groups 2 and 3: Remaining theme adaptations
+- Add theme-specific presentations for Dark v2, Light v2, Matrix, Terran, Zerg, and Protoss.
 - Ensure every theme exposes the same essential telemetry, with optional secondary details based on available space.
 - Avoid adding theme-specific fake metrics or duplicating data-fetch logic.
 
