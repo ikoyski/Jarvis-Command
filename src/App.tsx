@@ -1,6 +1,7 @@
-import { LogOut, Mic, MicOff } from 'lucide-react';
+import { Info, LogOut, Mic, MicOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AssistantActivityState } from './components/AcousticCore.tsx';
+import { AboutDialog } from './components/AboutDialog.tsx';
 import { ConsoleWorkspace } from './components/ConsoleWorkspace.tsx';
 import { EngineConfigView } from './components/EngineConfigView.tsx';
 import { LcarsFrame } from './components/LcarsChrome.tsx';
@@ -108,6 +109,7 @@ export default function App() {
   });
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [appAuthEnabled, setAppAuthEnabled] = useState(false);
+  const [isAboutOpen, setIsAboutOpen] = useState(false);
 
   const messagesRef = useRef<ChatMessage[]>(messages);
   const sendPromptRef = useRef<(prompt: string) => Promise<void>>(async () => {});
@@ -408,6 +410,8 @@ export default function App() {
     }
   };
 
+  const closeAbout = useCallback(() => setIsAboutOpen(false), []);
+
   const tabItems = [
     { id: 'console', label: 'Console' },
     { id: 'voices', label: 'Voice Studio' },
@@ -596,6 +600,15 @@ export default function App() {
           <div className="shrink-0 flex items-center gap-2">
             <button
               type="button"
+              onClick={() => setIsAboutOpen(true)}
+              aria-label="About Jarvis Command"
+              title="About Jarvis Command"
+              className="p-2 rounded-lg border ui-control hover:ui-accent-soft transition-colors"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setActiveTab('console');
                 setErrorBanner(null);
@@ -663,6 +676,7 @@ export default function App() {
           {workspaceBody}
         </main>
       )}
+      {isAboutOpen && <AboutDialog onClose={closeAbout} />}
     </div>
   );
 }
