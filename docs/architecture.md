@@ -36,7 +36,8 @@ Express server
 
 ## Frontend composition
 
-- `src/App.tsx` is the root state coordinator. It switches between Console, Voice Studio, MCP Hub, and Agent Engine.
+- `src/App.tsx` is the root state coordinator. It switches between Console, Voice Studio, MCP Hub, and Agent Engine, and opens the global About dialog from the header.
+- `src/components/AboutDialog.tsx` presents the application overview and family dedication in a theme-aware, keyboard-accessible dialog.
 - `src/components/ConsoleWorkspace.tsx` renders the chat/tool timeline, toolbar, prompt composer, and collapsible WebUI stage.
 - `src/components/AcousticCore.tsx` renders the audio activity visualizer and voice-session indicators.
 - `src/components/VoiceStudioView.tsx` manages preset/custom personas and TTS provider selection.
