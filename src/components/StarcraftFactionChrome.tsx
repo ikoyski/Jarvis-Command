@@ -254,7 +254,9 @@ export function StarcraftFactionFrame({
             <span>{meta.signal} // LIVE SYSTEM CHANNEL</span>
             <span>{telemetry.workspace.toUpperCase()}</span>
           </div>
-          <div className="faction-workspace-content min-h-0 min-w-0 flex-1">
+          <div
+            className={`faction-workspace-content min-h-0 min-w-0 flex-1 ${telemetry.workspace === 'Console' ? '' : 'px-4 py-4 sm:px-6 sm:py-6'}`}
+          >
             {children}
           </div>
         </div>
