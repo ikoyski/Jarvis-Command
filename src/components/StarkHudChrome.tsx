@@ -251,7 +251,6 @@ export function StarkHudFrame({ telemetry, children }: StarkHudFrameProps) {
           </div>
           <div
             className={`stark-workspace-content min-h-0 min-w-0 ${telemetry.workspace === 'Console' ? '' : 'px-4 py-4 sm:px-6 sm:py-6'}`}
-            style={telemetry.workspace === 'Console' ? { overflow: 'hidden' } : undefined}
           >
             {children}
           </div>
