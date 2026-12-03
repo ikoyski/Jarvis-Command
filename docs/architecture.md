@@ -45,8 +45,19 @@ Express server
 - `src/components/EngineConfigView.tsx` selects the agent engine and reorders the Auto AI provider priority.
 - `src/components/DynamicWebUiStage.tsx` renders structured WebUI payloads.
 - `src/components/ThemeBackdrop.tsx`, `src/components/LcarsChrome.tsx`, `src/config/themes.ts`, and `src/index.css` provide the visual theme system.
+- `src/types/telemetry.ts` derives a theme-independent system telemetry view-model from the root UI state, provider status, MCP server summaries, and real tool execution logs.
 
 The WebUI stage is collapsed initially. It opens when a new visual payload is presented or when the user toggles it. The application stores non-secret preferences in browser local storage, including the selected theme, engine mode, AI provider order, voice/TTS settings, and selected persona.
+
+## System telemetry
+
+The shared telemetry view-model is derived in the browser by `deriveSystemTelemetry` in `src/types/telemetry.ts`. It is a pure transformation of state already owned by `src/App.tsx`; it does not fetch data, poll independently, or invent infrastructure metrics.
+
+The model separates the Auto Router's first eligible candidate from the last engine that actually executed a request. In manual mode it reports the selected effective runtime instead of an Auto candidate. MCP totals are calculated from returned server summaries: connected servers and tools on connected servers are counted separately from error and disconnected servers. When the initial status response has not loaded, those values remain unknown rather than appearing as zero/healthy.
+
+Voice persona and TTS routing mode come from the selected frontend configuration, while the acoustic state comes from the voice engine's current activity state. Recent activity is the latest timestamped tool execution log and is explicitly presented as the last event, not as a live operation.
+
+Theme chrome consumes this shared model and may arrange or style the fields differently. Star Trek LCARS is the first presentation to use the richer rail; other theme adaptations are staged separately. Responsive LCARS uses a compact horizontal summary on smaller screens and the full rail on wide desktop.
 
 ## Agent orchestration
 
