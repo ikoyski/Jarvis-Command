@@ -39,7 +39,7 @@ Express server
 - `src/App.tsx` is the root state coordinator. It switches between Console, Voice Studio, MCP Hub, and Agent Engine, and opens the global About dialog from the header.
 - `src/components/AboutDialog.tsx` presents the application overview and family dedication in a theme-aware, keyboard-accessible dialog.
 - `src/components/ConsoleWorkspace.tsx` renders the chat/tool timeline, toolbar, prompt composer, and collapsible WebUI stage. When the stage is hidden, its grid track and the inter-column/row gap both collapse so no empty strip remains beside or below the console.
-- Stark HUD and StarCraft faction workspace-content wrappers must not add an extra scroll container around `ConsoleWorkspace`. For the Console workspace, those wrappers use hidden overflow so the chat and Dynamic WebUI retain their own contained scrolling. Preserve the existing wrapper overflow behavior for non-Console workspaces.
+- Stark HUD and StarCraft faction workspace-content wrappers must constrain the Console without adding a second scroll container. In Console mode, each wrapper is a `min-height: 0` flex column with hidden outer overflow, allowing `ConsoleWorkspace` to fill the available height so its chat history scrolls internally while the Activity Panel and composer remain fixed. Preserve the existing wrapper overflow behavior for non-Console workspaces.
 - `src/components/AcousticCore.tsx` renders the audio activity visualizer and voice-session indicators.
 - `src/components/VoiceStudioView.tsx` manages preset/custom personas and TTS provider selection.
 - `src/components/McpHubView.tsx` manages server connections, tool discovery, direct tool execution, OAuth actions, retry controls, and recent tool logs.
