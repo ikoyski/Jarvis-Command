@@ -7,6 +7,7 @@ import { EngineConfigView } from './components/EngineConfigView.tsx';
 import { LcarsFrame } from './components/LcarsChrome.tsx';
 import { StarkHudFrame } from './components/StarkHudChrome.tsx';
 import { StandardTelemetryFrame } from './components/StandardTelemetryChrome.tsx';
+import { AnimatedTelemetryFrame } from './components/AnimatedTelemetryChrome.tsx';
 import { McpHubView } from './components/McpHubView.tsx';
 import { ThemeBackdrop } from './components/ThemeBackdrop.tsx';
 import { VoiceStudioView } from './components/VoiceStudioView.tsx';
@@ -685,6 +686,12 @@ export default function App() {
           <StandardTelemetryFrame telemetry={systemTelemetry} variant={theme}>
             {workspaceBody}
           </StandardTelemetryFrame>
+        </main>
+      ) : theme === 'dark-v2' || theme === 'light-v2' || theme === 'matrix' ? (
+        <main className="relative z-10 flex-1 min-h-0 flex flex-col">
+          <AnimatedTelemetryFrame telemetry={systemTelemetry} variant={theme}>
+            {workspaceBody}
+          </AnimatedTelemetryFrame>
         </main>
       ) : (
         <main
