@@ -185,7 +185,7 @@ function TelemetrySummary({ telemetry }: { telemetry: SystemTelemetry }) {
 
 export function StarkHudFrame({ telemetry, children }: StarkHudFrameProps) {
   return (
-    <div className="stark-hud-frame relative z-10 flex-1 min-h-0 w-full max-w-[1560px] mx-auto px-3 sm:px-5 py-3 flex flex-col lg:flex-row gap-3 lg:gap-4">
+    <div className="stark-hud-frame relative z-10 flex-1 min-h-0 w-full max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row gap-3 lg:gap-4">
       <aside aria-label="J.A.R.V.I.S. system telemetry" className="stark-telemetry-rail hidden lg:flex w-60 xl:w-64 shrink-0 flex-col gap-2">
         <div className="stark-identity-panel">
           <div className="stark-identity-mark" aria-hidden="true">
