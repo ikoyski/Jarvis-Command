@@ -5,6 +5,7 @@ import { AboutDialog } from './components/AboutDialog.tsx';
 import { ConsoleWorkspace } from './components/ConsoleWorkspace.tsx';
 import { EngineConfigView } from './components/EngineConfigView.tsx';
 import { LcarsFrame } from './components/LcarsChrome.tsx';
+import { StarkHudFrame } from './components/StarkHudChrome.tsx';
 import { McpHubView } from './components/McpHubView.tsx';
 import { ThemeBackdrop } from './components/ThemeBackdrop.tsx';
 import { VoiceStudioView } from './components/VoiceStudioView.tsx';
@@ -671,6 +672,12 @@ export default function App() {
           <LcarsFrame telemetry={systemTelemetry}>
             {workspaceBody}
           </LcarsFrame>
+        </main>
+      ) : theme === 'stark' ? (
+        <main className="relative z-10 flex-1 min-h-0 flex flex-col">
+          <StarkHudFrame telemetry={systemTelemetry}>
+            {workspaceBody}
+          </StarkHudFrame>
         </main>
       ) : (
         <main
