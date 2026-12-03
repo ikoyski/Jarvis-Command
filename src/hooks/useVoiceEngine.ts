@@ -378,29 +378,29 @@ export function useVoiceEngine({
 
       const hp = ctx.createBiquadFilter();
       hp.type = 'highpass';
-      hp.frequency.value = effect === 'terran-adjutant' ? 360 : 240;
+      hp.frequency.value = effect === 'terran-adjutant' ? 290 : 240;
       hp.Q.value = 0.8;
 
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.value = effect === 'terran-adjutant' ? 3600 : 3400;
+      lp.frequency.value = effect === 'terran-adjutant' ? 5200 : 3400;
       lp.Q.value = 0.9;
 
       const presence = ctx.createBiquadFilter();
       presence.type = 'peaking';
       presence.frequency.value = effect === 'terran-adjutant' ? 1850 : 1550;
       presence.Q.value = 1.25;
-      presence.gain.value = effect === 'terran-adjutant' ? 5.5 : 4.2;
+      presence.gain.value = effect === 'terran-adjutant' ? 2.8 : 4.2;
 
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = effect === 'terran-adjutant' ? -22 : -20;
+      comp.threshold.value = effect === 'terran-adjutant' ? -20 : -20;
       comp.knee.value = 6;
-      comp.ratio.value = effect === 'terran-adjutant' ? 7 : 5;
+      comp.ratio.value = effect === 'terran-adjutant' ? 4.5 : 5;
       comp.attack.value = 0.002;
       comp.release.value = 0.09;
 
       const makeup = ctx.createGain();
-      makeup.gain.value = effect === 'terran-adjutant' ? 1.3 : 1.18;
+      makeup.gain.value = effect === 'terran-adjutant' ? 1.12 : 1.18;
 
       source.connect(hp);
       hp.connect(lp);
@@ -425,13 +425,14 @@ export function useVoiceEngine({
       }
 
       const dry = ctx.createGain();
-      dry.gain.value = 0.56;
+      // Keep the unprocessed voice dominant; electronic layers should be supporting texture only.
+      dry.gain.value = 0.74;
 
       const carrierOsc = ctx.createOscillator();
       carrierOsc.type = 'sine';
       carrierOsc.frequency.value = 68;
       const carrierDepth = ctx.createGain();
-      carrierDepth.gain.value = 0.34;
+      carrierDepth.gain.value = 0.18;
       const ringModGain = ctx.createGain();
       ringModGain.gain.value = 0.0;
       carrierOsc.connect(carrierDepth);
@@ -440,7 +441,7 @@ export function useVoiceEngine({
 
       presence.connect(ringModGain);
       const ringWet = ctx.createGain();
-      ringWet.gain.value = 0.72;
+      ringWet.gain.value = 0.24;
       ringModGain.connect(ringWet);
 
       const combDelayA = ctx.createDelay(0.05);
@@ -449,9 +450,9 @@ export function useVoiceEngine({
       combToneA.type = 'lowpass';
       combToneA.frequency.value = 2400;
       const combFeedbackA = ctx.createGain();
-      combFeedbackA.gain.value = 0.34;
+      combFeedbackA.gain.value = 0.18;
       const combWetA = ctx.createGain();
-      combWetA.gain.value = 0.42;
+      combWetA.gain.value = 0.14;
 
       presence.connect(combDelayA);
       combDelayA.connect(combToneA);
@@ -460,17 +461,17 @@ export function useVoiceEngine({
       combToneA.connect(combWetA);
 
       const combDelayB = ctx.createDelay(0.05);
-      combDelayB.delayTime.value = 0.0079;
+      combDelayB.delayTime.value = 0.0065;
       const chorusLfo = ctx.createOscillator();
       chorusLfo.type = 'sine';
       chorusLfo.frequency.value = 1.6;
       const chorusDepth = ctx.createGain();
-      chorusDepth.gain.value = 0.00022;
+      chorusDepth.gain.value = 0.00012;
       chorusLfo.connect(chorusDepth);
       chorusDepth.connect(combDelayB.delayTime);
       chorusLfo.start();
       const combWetB = ctx.createGain();
-      combWetB.gain.value = 0.34;
+      combWetB.gain.value = 0.09;
       presence.connect(combDelayB);
       combDelayB.connect(combWetB);
 
@@ -479,7 +480,8 @@ export function useVoiceEngine({
       const curve = new Float32Array(samples);
       for (let i = 0; i < samples; i++) {
         const x = (i * 2) / samples - 1;
-        curve[i] = ((3 + 6) * x * 20 * (Math.PI / 180)) / (Math.PI + 6 * Math.abs(x));
+        // Gentle soft saturation instead of the previous aggressive radio-style clipping.
+        curve[i] = Math.tanh(x * 1.15) / Math.tanh(1.15);
       }
       shaper.curve = curve;
       shaper.oversample = '2x';
@@ -570,7 +572,7 @@ export function useVoiceEngine({
           const decodedBuffer = await runningCtx.decodeAudioData(bytes.buffer.slice(0));
           const source = runningCtx.createBufferSource();
           source.buffer = decodedBuffer;
-          source.playbackRate.value = activeAudioEffect === 'terran-adjutant' ? 1.12 : 1.0;
+          source.playbackRate.value = activeAudioEffect === 'terran-adjutant' ? 1.04 : 1.0;
           bufferSourceRef.current = source;
 
           const analyser = runningCtx.createAnalyser();
