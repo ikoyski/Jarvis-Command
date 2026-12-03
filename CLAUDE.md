@@ -51,6 +51,7 @@ Always run `npm run lint`, `npm test`, and `npm run build` after modifying TypeS
 ### Frontend
 
 - `src/App.tsx` — Root state, navigation, local-storage preferences, API orchestration.
+- `src/components/AboutDialog.tsx` — Theme-aware About dialog and family dedication, opened from the global header.
 - `src/components/ConsoleWorkspace.tsx` — Chat/tool feed, composer, toolbar, collapsible WebUI stage.
 - `src/components/AcousticCore.tsx` — Voice activity visualization.
 - `src/components/DynamicWebUiStage.tsx` — Renderers for the `WebUiPayload` union.
