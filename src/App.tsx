@@ -6,6 +6,7 @@ import { ConsoleWorkspace } from './components/ConsoleWorkspace.tsx';
 import { EngineConfigView } from './components/EngineConfigView.tsx';
 import { LcarsFrame } from './components/LcarsChrome.tsx';
 import { StarkHudFrame } from './components/StarkHudChrome.tsx';
+import { StandardTelemetryFrame } from './components/StandardTelemetryChrome.tsx';
 import { McpHubView } from './components/McpHubView.tsx';
 import { ThemeBackdrop } from './components/ThemeBackdrop.tsx';
 import { VoiceStudioView } from './components/VoiceStudioView.tsx';
@@ -678,6 +679,12 @@ export default function App() {
           <StarkHudFrame telemetry={systemTelemetry}>
             {workspaceBody}
           </StarkHudFrame>
+        </main>
+      ) : theme === 'dark' || theme === 'light' ? (
+        <main className="relative z-10 flex-1 min-h-0 flex flex-col">
+          <StandardTelemetryFrame telemetry={systemTelemetry} variant={theme}>
+            {workspaceBody}
+          </StandardTelemetryFrame>
         </main>
       ) : (
         <main
