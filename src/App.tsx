@@ -705,7 +705,7 @@ export default function App() {
           className={
             activeTab === 'console'
               ? 'relative z-10 flex-1 min-h-0 flex flex-col max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4'
-              : 'relative z-10 flex-1 max-w-[1600px] w-full mx-auto px-6 py-6'
+              : 'relative z-10 flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-6'
           }
         >
           {workspaceBody}
