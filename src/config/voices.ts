@@ -27,17 +27,17 @@ export const VOICE_PERSONAS: VoicePersona[] = [
     originLabel: 'Tactical Synthetic',
     accentRegion: 'Koprulu Comms · Vocoded Soprano-Alto',
     description:
-      'Brisk, crisp, higher-pitched StarCraft-style Terran ship computer with datalink chirp, synthetic carrier resonance, and flat cadence.',
+      'Clear, controlled synthetic Terran operations computer with precise military diction, restrained electronic character, and measured tactical cadence.',
     prebuiltVoice: 'Kore',
     stylePrompt:
-      'Brisk, crisp, slightly higher-pitched robotic female starship computer AI, completely flat emotionless monotone pitch, fast clean tactical telemetry cadence, sharp clipped synthetic diction over a starship intercom',
+      'Feminine synthetic command-computer voice in clear North American English, with a cool, composed mid-to-upper register. Use precise consonants, clean vowels, measured military-operational cadence, and restrained pitch movement. Keep the delivery formal, impersonal, and controlled, with a subtle metallic electronic edge. Avoid cheerfulness, breathiness, dramatic emotion, exaggerated robotic staccato, or heavy radio/static effects.',
     systemPersonaHint:
-      'Speak strictly like the StarCraft Terran Adjutant ship computer—cold, emotionless, formal, clipped tactical readouts (e.g. "Receiving incoming transmission.", "Telemetry online.", "Directive acknowledged."), zero small talk.',
+      'Speak like a Terran command operations computer: formal, concise, coolly composed, precisely articulated, and measured. Keep acknowledgements and status reports short and operational. Avoid conversational small talk or theatrical emotion.',
     samplePhrase:
       'Receiving incoming transmission. Command telemetry online. Additional operational directives required.',
     webSpeechLang: 'en-US',
-    webSpeechPitch: 1.16,
-    webSpeechRate: 1.12,
+    webSpeechPitch: 1.08,
+    webSpeechRate: 1.04,
     webSpeechGender: 'female',
     webSpeechAccentLangs: ['en-US', 'en-GB'],
     audioEffect: 'terran-adjutant',
