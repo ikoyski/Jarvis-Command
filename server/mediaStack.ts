@@ -303,7 +303,7 @@ export class MediaStackConfigStore {
         else if (id === 'qbittorrent') delete next.password;
       }
       if (id === 'qbittorrent') {
-        if (input.authMode !== 'api-key' && !next.apiKey && Boolean(next.username) !== Boolean(next.password)) {
+        if (input.authMode !== 'api-key' && !next.apiKey && (!next.username || !next.password)) {
           throw new Error('qBittorrent requires both a username and password.');
         }
         if (input.authMode === 'api-key' && !next.apiKey) {
