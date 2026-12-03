@@ -17,6 +17,9 @@ import {
 import { AppAuthGate } from '../server/authGate.ts';
 import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
 import { normalizeAgentRuntimeLabel, normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
+import { deriveSystemTelemetry } from '../src/types/telemetry.ts';
+import type { AgentEngineStatus, McpServerSummary, ToolExecutionLog } from '../src/types/assistant.ts';
+import { DEFAULT_TTS_ROUTER_SETTINGS } from '../src/types/providers.ts';
 import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from '../src/hooks/continuousSessionState.ts';
 import { validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
@@ -453,4 +456,160 @@ test('theme catalog cleanly separates Lightweight and Animated tiers and dark-mo
   assert.equal(isDarkTheme('light'), false);
   assert.equal(isDarkTheme('light-v2'), false);
   assert.equal(isDarkTheme('stark'), true);
+});
+
+
+test('system telemetry derives truthful engine, MCP, voice, and recent activity values', () => {
+  const status: AgentEngineStatus = {
+    preferredMode: 'auto',
+    effectiveEngine: 'OpenRouter Agent',
+    autoProviderCandidate: 'Gemini Agent',
+    claudeCliAvailable: false,
+    claudeCliVersion: null,
+    ollamaLocalConfigured: false,
+    ollamaLocalBaseUrl: '',
+    ollamaLocalModel: '',
+    ollamaCloudConfigured: false,
+    ollamaCloudModel: '',
+    openRouterConfigured: true,
+    openRouterModel: '',
+    anthropicApiConfigured: false,
+    geminiConfigured: true,
+    tavilyConfigured: false,
+    homeAssistantUrlConfigured: false,
+    homeAssistantTokenConfigured: false,
+    homeAssistantLiveConfigured: false,
+    mcpServerCount: 99,
+    mcpToolCount: 999,
+  };
+  const servers: McpServerSummary[] = [
+    {
+      id: 'workspace',
+      name: 'Workspace MCP',
+      transport: 'builtin',
+      status: 'connected',
+      description: 'Local workspace tools',
+      tools: [
+        { serverId: 'workspace', name: 'read_file', description: 'Read a file', inputSchema: {} },
+        { serverId: 'workspace', name: 'list_files', description: 'List files', inputSchema: {} },
+      ],
+    },
+    {
+      id: 'remote',
+      name: 'Remote MCP',
+      transport: 'streamable-http',
+      status: 'error',
+      description: 'Remote service',
+      tools: [{ serverId: 'remote', name: 'remote_tool', description: 'Remote tool', inputSchema: {} }],
+    },
+    {
+      id: 'offline',
+      name: 'Offline MCP',
+      transport: 'builtin',
+      status: 'disconnected',
+      description: 'Disconnected service',
+      tools: [],
+    },
+  ];
+  const logs: ToolExecutionLog[] = [
+    {
+      id: 'older',
+      serverId: 'workspace',
+      toolName: 'list_files',
+      args: {},
+      result: {},
+      durationMs: 4,
+      status: 'ok',
+      timestamp: '2026-01-01T10:00:00.000Z',
+    },
+    {
+      id: 'newer',
+      serverId: 'workspace',
+      toolName: 'read_file',
+      args: {},
+      result: {},
+      durationMs: 8,
+      status: 'error',
+      timestamp: '2026-01-01T11:00:00.000Z',
+    },
+  ];
+
+  const telemetry = deriveSystemTelemetry({
+    workspace: 'Console',
+    activityState: 'thinking',
+    engineMode: 'auto',
+    engineStatus: status,
+    lastRuntime: 'Claude Code CLI',
+    servers,
+    recentLogs: logs,
+    voicePersona: 'Jarvis (Iron Man Inspired)',
+    ttsSettings: DEFAULT_TTS_ROUTER_SETTINGS,
+  });
+
+  assert.equal(telemetry.workspace, 'Console');
+  assert.equal(telemetry.activity.label, 'PROCESSING');
+  assert.equal(telemetry.engine.routingMode, 'AUTO ROUTER');
+  assert.equal(telemetry.engine.firstChoice, 'Gemini Agent');
+  assert.equal(telemetry.engine.selectedRuntime, null);
+  assert.equal(telemetry.engine.lastRuntime, 'Claude Code CLI Agent');
+  assert.equal(telemetry.mcp.connectedServers, 1);
+  assert.equal(telemetry.mcp.totalServers, 3);
+  assert.equal(telemetry.mcp.connectedTools, 2);
+  assert.equal(telemetry.mcp.errorServers, 1);
+  assert.equal(telemetry.voice.persona, 'Jarvis (Iron Man Inspired)');
+  assert.equal(telemetry.voice.ttsMode, 'AUTO');
+  assert.equal(telemetry.recentActivity?.toolName, 'read_file');
+  assert.equal(telemetry.recentActivity?.serverName, 'Workspace MCP');
+  assert.equal(telemetry.recentActivity?.status, 'error');
+});
+
+test('system telemetry keeps missing status unknown and separates manually selected runtime', () => {
+  const base = {
+    workspace: 'Agent Engine',
+    activityState: 'idle' as const,
+    engineMode: 'auto' as const,
+    engineStatus: null,
+    lastRuntime: null,
+    servers: [],
+    recentLogs: [],
+    voicePersona: 'Jarvis',
+    ttsSettings: DEFAULT_TTS_ROUTER_SETTINGS,
+  };
+  const loading = deriveSystemTelemetry(base);
+  assert.equal(loading.activity.label, 'STANDBY');
+  assert.equal(loading.engine.firstChoice, null);
+  assert.equal(loading.engine.lastRuntime, 'NO REQUEST YET');
+  assert.equal(loading.mcp.connectedServers, null);
+  assert.equal(loading.mcp.connectedTools, null);
+  assert.equal(loading.recentActivity, null);
+
+  const manual = deriveSystemTelemetry({
+    ...base,
+    engineMode: 'anthropic-api',
+    engineStatus: {
+      preferredMode: 'anthropic-api',
+      effectiveEngine: 'Anthropic API Agent',
+      autoProviderCandidate: 'Gemini Agent',
+      claudeCliAvailable: false,
+      claudeCliVersion: null,
+      ollamaLocalConfigured: false,
+      ollamaLocalBaseUrl: '',
+      ollamaLocalModel: '',
+      ollamaCloudConfigured: false,
+      ollamaCloudModel: '',
+      openRouterConfigured: false,
+      openRouterModel: '',
+      anthropicApiConfigured: true,
+      geminiConfigured: false,
+      tavilyConfigured: false,
+      homeAssistantUrlConfigured: false,
+      homeAssistantTokenConfigured: false,
+      homeAssistantLiveConfigured: false,
+      mcpServerCount: 0,
+      mcpToolCount: 0,
+    },
+  });
+  assert.equal(manual.engine.routingMode, 'MANUAL');
+  assert.equal(manual.engine.firstChoice, null);
+  assert.equal(manual.engine.selectedRuntime, 'Anthropic API Agent');
 });
