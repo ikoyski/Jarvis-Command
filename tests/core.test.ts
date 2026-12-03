@@ -826,12 +826,15 @@ test('Media Stack supports qBittorrent 5.2+ API-key authentication without cooki
       dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
     });
     await store.initialize();
-    const saved = await store.updateService('qbittorrent', {
+    await store.updateService('qbittorrent', {
       baseUrl: 'http://192.168.0.25:8080',
-      authMode: 'api-key',
-      apiKey: 'qbt_1234567890123456789012345678',
+      authMode: 'credentials',
       username: 'old-user',
       password: 'old-password',
+    });
+    const saved = await store.updateService('qbittorrent', {
+      authMode: 'api-key',
+      apiKey: 'qbt_1234567890123456789012345678',
     });
     const qbit = saved.services.find((service) => service.id === 'qbittorrent');
     assert.equal(qbit?.configured, true);
