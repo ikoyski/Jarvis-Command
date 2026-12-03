@@ -1,0 +1,144 @@
+# System Telemetry and Theme Identity Enhancement
+
+## Purpose
+
+Make Jarvis Command feel like an operational, context-aware command system rather than a chat interface with interchangeable color palettes.
+
+This enhancement has two related goals:
+
+1. Expose useful, truthful application state consistently across every theme.
+2. Give each theme a distinctive visual presentation of that shared state, with a substantial redesign of Stark HUD.
+
+Star Trek LCARS is the reference for information density and placement, not a visual template to copy into every theme.
+
+## Current implementation
+
+The root UI coordinator is `src/App.tsx`. It already owns or receives much of the state needed for a telemetry view:
+
+- `activityState`: assistant activity (idle, listening, thinking, speaking).
+- `activeTab`: current workspace.
+- `engineStatus`: provider readiness, effective engine information, MCP counts and tool counts returned by `/api/status`.
+- `lastRuntime`: last engine reported by a completed assistant request and persisted in local storage.
+- `servers`: MCP server summaries.
+- `recentLogs`: recent MCP/tool execution records.
+- Voice settings: selected persona, custom persona selection, auto-speak and TTS router settings.
+- `isWebUiOpen`: whether the Dynamic WebUI stage is open.
+
+`src/components/LcarsChrome.tsx` currently renders a desktop-only left rail with viewport, acoustic activity, MCP server count and a shortened engine label. Its two horizontal bars are decorative. Other themes do not currently share this information rail.
+
+The existing theme catalog is in `src/config/themes.ts`; visual rendering and theme-specific CSS are in `src/components/ThemeBackdrop.tsx` and `src/index.css`.
+
+## Product principles
+
+1. **One telemetry model, multiple visual languages.** The same semantic fields and status meanings must be used by every theme. Theme components may arrange and decorate them differently.
+2. **Truthful state only.** Every operational value must come from existing state or a clearly identified API field. Never invent CPU, memory, network throughput, uptime, connection health, tool activity or other metrics.
+3. **Distinguish readiness from execution.** The Auto Router's first eligible candidate is not the same as the engine that handled the last request. Label these separately.
+4. **Distinguish configured, connected, and healthy.** An MCP server count must not imply that every server is healthy. Use the actual connection state and tool count available from server summaries.
+5. **No duplicate polling.** Reuse the existing `/api/status` refresh path and assistant response updates. Do not introduce a second polling loop just to feed presentation.
+6. **Responsive and optional density.** Full telemetry belongs on wide desktop. Smaller screens should use a compact strip or collapsible panel so the main workspace and Dynamic WebUI retain usable width.
+7. **Accessible and quiet.** Status must be conveyed with text/icons as well as color. Motion is decorative, respects reduced-motion preferences, and must not imply activity when the application is idle.
+
+## Shared telemetry contract
+
+Introduce a typed, presentation-oriented telemetry model derived from existing application state. Keep derivation pure and testable. Suggested semantic groups:
+
+### System
+- Current workspace.
+- Assistant activity: Standby, Listening, Thinking/Executing, Speaking.
+- Dynamic WebUI visibility where useful.
+
+### AI engine
+- Routing mode: Auto or the explicitly selected engine.
+- Auto Router first eligible candidate, when available.
+- Last executed runtime, when known.
+- Provider readiness should be displayed only when the status API provides an authoritative value.
+
+Do not label the Auto Router candidate as the active runtime. Do not replace the last executed runtime with the current candidate.
+
+### MCP network
+- Connected/active server count based on actual server summary state.
+- Total available tools when the source data supports a reliable aggregate.
+- Connection errors or disconnected states only when explicitly represented by the server summary.
+- Do not infer server health from a non-zero server count.
+
+### Voice
+- Selected voice persona.
+- TTS mode/provider selection (Auto or manual) where useful.
+- Current microphone/conversation activity from `activityState` and the voice session state already exposed by the voice hook.
+- Do not display a microphone as listening merely because a persona is selected.
+
+### Recent activity
+- Most recent real tool execution and its actual outcome, if present in `recentLogs`.
+- Avoid showing stale activity as live activity; label it as the last event and use its timestamp if available.
+
+The shared model should tolerate missing or not-yet-loaded data. Unknown must render as “—”, “Not reported”, or be omitted; it must never be converted into a fabricated healthy/ready state.
+
+## Theme presentation direction
+
+All ten themes consume the shared telemetry semantics, but each theme keeps its own visual identity:
+
+| Theme | Presentation direction |
+| --- | --- |
+| Dark | Restrained neutral status rail with compact labeled rows. |
+| Light | Bright, high-contrast status rail with clear separators. |
+| Dark v2 | Modern glass/constellation-inspired telemetry panels; no fake charts. |
+| Light v2 | Luminous, restrained information panels with strong daylight contrast. |
+| Matrix Mode | Phosphor-green terminal-style status readouts and compact diagnostic text. |
+| Star Trek LCARS | Retain the modular swept-elbow rail and improve labels, source accuracy, and meaningful information density. |
+| Stark HUD | Major redesign: cinematic blue/cyan holographic panels, layered translucent surfaces, fine technical grids, subtle scan treatment, and an Arc Reactor-inspired acoustic/activity visualization. The visual treatment must remain legible and operational, not become a decorative movie-poster background. |
+| Terran | Tactical military-console panels and operational readiness indicators. |
+| Zerg | Organic/hive-inspired panels and neural-style activity cues, without suggesting nonexistent biological telemetry. |
+| Protoss | Elegant crystalline/psionic-inspired panels with restrained gold/blue information hierarchy. |
+
+Do not make every theme look like LCARS. Reuse semantic components and data derivation, while allowing theme-specific layout and CSS.
+
+## Responsive behavior
+
+- **Wide desktop:** full theme-specific left telemetry rail.
+- **Compact desktop/tablet:** narrow or collapsible rail; preserve workspace width.
+- **Mobile:** compact expandable status summary rather than a permanently visible sidebar.
+- Dynamic WebUI open state must be considered so the telemetry rail does not crowd the active visual stage.
+
+The breakpoint and collapse behavior should be consistent across themes even when the visual styling differs.
+
+## Implementation phases
+
+### Phase 1 — Shared telemetry foundation and LCARS reference
+- Define typed telemetry view-model and pure derivation helpers.
+- Derive values from existing App state/status responses.
+- Add unit tests for loading, missing, disconnected, idle, active, and error states.
+- Refine LCARS to display meaningful, correctly labeled data: workspace, assistant activity, MCP connections/tools, AI routing candidate vs last runtime, voice persona, and most recent tool event where space permits.
+- Remove decorative bars that resemble quantitative telemetry unless they are replaced by real values.
+- Add responsive compact behavior.
+
+### Phase 2 — Stark HUD redesign
+- Rework Stark HUD's application chrome and telemetry rail around the J.A.R.V.I.S. inspiration.
+- Make the acoustic core the visual focal point, with an Arc Reactor-inspired treatment that responds only to actual assistant activity/audio state.
+- Add layered holographic panels and restrained motion; support reduced motion.
+- Keep operational data legible and consistent with the shared telemetry model.
+
+### Phase 3 — Remaining theme adaptations
+- Add theme-specific presentations for Dark, Light, Dark v2, Light v2, Matrix, Terran, Zerg, and Protoss.
+- Ensure every theme exposes the same essential telemetry, with optional secondary details based on available space.
+- Avoid adding theme-specific fake metrics or duplicating data-fetch logic.
+
+## Acceptance criteria
+
+- All ten themes expose the same core operational facts and status semantics.
+- Telemetry is derived from existing application state/API responses; no duplicate polling or fabricated metrics.
+- Auto Router candidate and last executed runtime are visibly distinct.
+- MCP counts and status labels reflect actual server summary fields and do not overstate health.
+- Voice status reflects actual activity, not merely configured voice settings.
+- Recent activity is sourced from real tool logs and clearly labeled as historical/last event.
+- Responsive layouts preserve usable workspace and Dynamic WebUI space.
+- Theme identity remains distinct; Stark HUD receives a clearly recognizable redesign rather than a palette-only change.
+- Color is never the only status signal; reduced-motion preferences are respected.
+- Unit tests cover telemetry derivation and important status edge cases; typecheck, test suite and production build pass.
+- Architecture and theme documentation describe the shared model and presentation boundaries.
+
+## Out of scope unless separately approved
+
+- New server-side hardware/system metrics (CPU, memory, network throughput, host uptime).
+- New backend polling endpoints or high-frequency telemetry streams.
+- Displaying host infrastructure health that Jarvis does not currently collect.
+- Replacing existing workspace navigation or changing agent/provider routing behavior.
