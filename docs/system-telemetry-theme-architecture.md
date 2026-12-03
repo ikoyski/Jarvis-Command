@@ -24,7 +24,7 @@ The root UI coordinator is `src/App.tsx`. It already owns or receives much of th
 - Voice settings: selected persona, custom persona selection, auto-speak and TTS router settings.
 - `isWebUiOpen`: whether the Dynamic WebUI stage is open.
 
-`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. StandardTelemetryChrome.tsx renders the restrained shared readout rail for Dark and Light, with a desktop sidebar and expandable mobile summary. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
+`src/components/LcarsChrome.tsx` renders the Star Trek LCARS reference rail with workspace, acoustic activity, AI routing, MCP network, voice profile, and last tool event. Its small-screen presentation is a compact horizontal summary. `src/components/StarkHudChrome.tsx` renders the Stark HUD telemetry rail, command header, expandable mobile summary, and translucent workspace shell. StandardTelemetryChrome.tsx renders the restrained shared readout rail for Dark and Light, with a desktop sidebar and expandable mobile summary. AnimatedTelemetryChrome.tsx renders distinct desktop and compact mobile presentations for Dark v2, Light v2, and Matrix. `src/components/AcousticCore.tsx` uses a Stark-specific Arc Reactor-inspired visual treatment that responds to the actual audio analyser level.
 
 The existing theme catalog is in `src/config/themes.ts`; visual rendering and theme-specific CSS are in `src/components/ThemeBackdrop.tsx` and `src/index.css`.
 
@@ -126,9 +126,17 @@ Implementation is included in the Stark HUD feature PR:
 - Use a full sidebar on wide screens and an expandable telemetry summary on smaller screens.
 - Keep Dark and Light visually distinct through the existing theme surface/text tokens rather than introducing a new visual language or synthetic metrics.
 
-### Phase 3 — Groups 2 and 3: Remaining theme adaptations
-- Add theme-specific presentations for Dark v2, Light v2, Matrix, Terran, Zerg, and Protoss.
-- Ensure every theme exposes the same essential telemetry, with optional secondary details based on available space.
+### Phase 3 — Group 2: Dark v2, Light v2, and Matrix (implemented)
+- Add theme-specific telemetry chrome for all three themes, reusing the existing SystemTelemetry model.
+- Dark v2 uses deep glass readouts with restrained constellation-blue edges.
+- Light v2 uses airy translucent panels and daylight-blue accents.
+- Matrix uses compact phosphor-green diagnostic panels and terminal typography.
+- Keep the full sidebar on wide screens and use an expandable summary on smaller screens.
+- Leave each theme's existing animated backdrop intact and avoid fabricated metrics or duplicate polling.
+
+### Phase 3 — Group 3: Terran, Zerg, and Protoss
+- Add distinct tactical, organic, and crystalline telemetry presentations for the remaining three themes.
+- Ensure each theme exposes the same essential telemetry, with optional secondary details based on available space.
 - Avoid adding theme-specific fake metrics or duplicating data-fetch logic.
 
 ## Acceptance criteria
