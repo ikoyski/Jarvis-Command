@@ -691,7 +691,7 @@ export function AcousticCore({
             : 'Standby';
 
   return (
-    <div className={`flex flex-col items-center justify-center py-4 ${theme === 'stark' ? 'stark-acoustic-chamber' : ''}`}>
+    <div className={`flex flex-col items-center justify-center py-4 ${theme === 'stark' ? 'stark-acoustic-chamber' : theme === 'terran' || theme === 'zerg' || theme === 'protoss' ? 'faction-acoustic-chamber' : ''}`}>
       <div className="relative flex items-center justify-center w-[220px] h-[220px]">
         <canvas
           ref={canvasRef}
@@ -714,7 +714,7 @@ export function AcousticCore({
                   ? 'Start open voice conversation'
                   : 'Start voice input'
           }
-          className={`absolute w-20 h-20 rounded-full flex items-center justify-center border transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 ${theme === 'stark' ? 'stark-reactor-trigger' : ''} ${
+          className={`absolute w-20 h-20 rounded-full flex items-center justify-center border transition-transform duration-150 focus-visible:outline-none focus-visible:ring-2 ${theme === 'stark' ? 'stark-reactor-trigger' : theme === 'terran' || theme === 'zerg' || theme === 'protoss' ? `faction-acoustic-trigger faction-acoustic-trigger-${theme}` : ''} ${
             state === 'listening'
               ? 'ui-accent-soft scale-105'
               : state === 'speaking'
