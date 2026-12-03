@@ -127,3 +127,19 @@ GitHub Actions currently uses Bun with `bun.lock` and runs the typecheck, tests,
 - [Dynamic WebUI skill](.claude/skills/webui-stage/SKILL.md) — WebUI schemas, rendering, preflight, and security rules.
 
 When changing behavior, update the relevant documentation in the same change. Treat code and tests as authoritative if a document disagrees with the current implementation.
+
+## Screenshots
+
+<img width="1454" height="861" alt="image" src="https://github.com/user-attachments/assets/4a963c9e-cff4-40f9-a130-30b0bd1a3e49" />
+<img width="1455" height="860" alt="image" src="https://github.com/user-attachments/assets/6017b763-befa-4e55-b5be-4f3cdaf637b5" />
+<img width="1453" height="859" alt="image" src="https://github.com/user-attachments/assets/64b21016-ff28-4056-b66a-6d27ef9941e9" />
+<img width="1451" height="860" alt="image" src="https://github.com/user-attachments/assets/f25993ae-0ea4-4818-93b9-386cce7b8123" />
+<img width="1453" height="858" alt="image" src="https://github.com/user-attachments/assets/7fdd5273-a168-49ef-9d74-7f627604e4ac" />
+<img width="1451" height="860" alt="image" src="https://github.com/user-attachments/assets/e6b56b5f-bfc0-4e71-9f9d-e8f066ea69dd" />
+<img width="1454" height="862" alt="image" src="https://github.com/user-attachments/assets/ddab4204-add4-4a6a-951a-a6c474111c30" />
+<img width="1455" height="861" alt="image" src="https://github.com/user-attachments/assets/6a795e0b-76b9-4013-8a32-534c34a4c453" />
+
+
+
+
+
