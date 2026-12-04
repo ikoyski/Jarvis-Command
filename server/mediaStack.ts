@@ -880,6 +880,9 @@ export class MediaStackConfigStore {
             if (typeof mixItem.Name === 'string') names.push(mixItem.Name);
           }
         }
+        if (requiredMediaType && requiredMediaType !== 'Audio') {
+          throw new Error('A playback queue cannot mix audio and video items.');
+        }
         requiredMediaType = 'Audio';
         continue;
       }
@@ -956,7 +959,7 @@ export class MediaStackConfigStore {
       query.set('seekPositionTicks', String(seekPositionTicks));
     }
     const endpoint = 'Sessions/' + encodeURIComponent(sessionId) +
-      '/Playing/' + command + (query.size ? '?' + query.toString() : '');
+      '/Playing/' + command + (query.toString() ? '?' + query.toString() : '');
     await this.request('jellyfin', endpoint, {
       method: 'POST',
       headers: { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' },
