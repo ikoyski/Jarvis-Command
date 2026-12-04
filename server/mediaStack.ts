@@ -557,12 +557,12 @@ export class MediaStackConfigStore {
     itemType: 'All' | 'Track' | 'Album' | 'Artist' = 'All',
     limit = 10,
   ): Promise<unknown> {
-    const jellyfinType = {
+    const jellyfinType = ({
       All: 'Music',
       Track: 'Audio',
       Album: 'MusicAlbum',
       Artist: 'MusicArtist',
-    }[itemType];
+    } as const)[itemType];
     return this.searchLibrary(term, jellyfinType, limit);
   }
 
