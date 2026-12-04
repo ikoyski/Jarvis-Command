@@ -1293,6 +1293,53 @@ test('Media Stack exposes Jellyfin playback sessions and builds a base-path-safe
   }
 });
 
+test('Media Stack permits large Jellyfin session lists while keeping the generic response limit', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-large-sessions-'));
+  const largePayload = 'x'.repeat(1_100_000);
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'desktop-session', UserName: 'admin', DeviceName: 'Jarvis desktop Chrome',
+          Client: 'Jellyfin Web', IsActive: true, SupportsMediaControl: true,
+          PlayableMediaTypes: ['Audio', 'Video'], SupportedCommands: ['Play', 'PlayState'],
+          DiagnosticPayload: largePayload,
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/System/Info/Public')) {
+        return new Response(JSON.stringify({ Id: 'server-123', DiagnosticPayload: largePayload }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const sessions = await store.getPlaybackSessions() as Array<{
+      sessionId: string; deviceName: string; supportedCommands: string[];
+    }>;
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].sessionId, 'desktop-session');
+    assert.equal(sessions[0].deviceName, 'Jarvis desktop Chrome');
+    assert.deepEqual(sessions[0].supportedCommands, ['Play', 'PlayState']);
+
+    await assert.rejects(
+      store.getDesktopWebUrl('movie-1'),
+      /media service response exceeded the 1 MB safety limit/i,
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack starts playback on a selected Jellyfin session and verifies the item type and target capabilities', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-start-'));
   const calls: Array<{ url: URL; method: string; token: string | null }> = [];
