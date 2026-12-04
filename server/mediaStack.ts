@@ -974,6 +974,9 @@ export class MediaStackConfigStore {
         (seekPositionTicks === undefined || !Number.isSafeInteger(seekPositionTicks) || seekPositionTicks < 0)) {
       throw new Error('Seek requires a non-negative position in Jellyfin ticks (10,000,000 ticks per second).');
     }
+    if (seekPositionTicks !== undefined && command !== 'Seek') {
+      throw new Error('The seek position is only valid with Seek.');
+    }
     if (seekPositionTicks !== undefined &&
         (!Number.isSafeInteger(seekPositionTicks) || seekPositionTicks < 0)) {
       throw new Error('Seek position must be a non-negative safe integer in Jellyfin ticks.');
