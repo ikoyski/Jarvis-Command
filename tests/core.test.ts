@@ -834,6 +834,149 @@ test('Media Stack searches Jellyfin music tracks, albums, and artists', async ()
   }
 });
 
+test('Media Stack browses Jellyfin music without a search term and paginates each item type', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-music-list-'));
+  const requests: URL[] = [];
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      requests.push(url);
+      const type = (url.searchParams.get('IncludeItemTypes') || '').split(',')[0];
+      const item = type === 'Audio'
+        ? { Id: 'track-1', Name: 'Blue Monday', Type: 'Audio', Artists: ['New Order'], Album: 'Power, Corruption & Lies', AlbumArtist: 'New Order', IndexNumber: 1, ParentIndexNumber: 1, RunTimeTicks: 2400000000, Genres: ['Alternative'] }
+        : type === 'MusicAlbum'
+          ? { Id: 'album-1', Name: 'Power, Corruption & Lies', Type: 'MusicAlbum', AlbumArtist: 'New Order', ProductionYear: 1983, Genres: ['Alternative'] }
+          : { Id: 'artist-1', Name: 'New Order', Type: 'MusicArtist' };
+      return new Response(JSON.stringify({ Items: [item], TotalRecordCount: 2 }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const all = await store.listMusic('All', 1, 0) as {
+      items: Array<{ id: string; name: string; type: string; artists?: string[]; album?: string; trackNumber?: number }>;
+      totalCount: number; startIndex: number; limit: number; hasMore: boolean; nextStartIndex: number | null;
+    };
+    assert.equal(all.items[0].id, 'track-1');
+    assert.equal(all.items[0].name, 'Blue Monday');
+    assert.equal(all.items[0].type, 'Audio');
+    assert.deepEqual(all.items[0].artists, ['New Order']);
+    assert.equal(all.items[0].album, 'Power, Corruption & Lies');
+    assert.equal(all.items[0].trackNumber, 1);
+    assert.equal(all.totalCount, 2);
+    assert.equal(all.startIndex, 0);
+    assert.equal(all.limit, 1);
+    assert.equal(all.hasMore, true);
+    assert.equal(all.nextStartIndex, 1);
+
+    await store.listMusic('Track', 25, 0);
+    await store.listMusic('Album', 25, 0);
+    await store.listMusic('Artist', 25, 0);
+
+    assert.deepEqual(
+      requests.map((url) => url.searchParams.get('IncludeItemTypes')),
+      ['Audio,MusicAlbum,MusicArtist', 'Audio', 'MusicAlbum', 'MusicArtist'],
+    );
+    for (const url of requests) {
+      assert.equal(url.pathname, '/Items');
+      assert.equal(url.searchParams.get('Recursive'), 'true');
+      assert.equal(url.searchParams.has('SearchTerm'), false);
+      assert.equal(url.searchParams.get('EnableTotalRecordCount'), 'true');
+    }
+    assert.equal(requests[0].searchParams.get('StartIndex'), '0');
+    assert.equal(requests[0].searchParams.get('Limit'), '1');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack retries Sonarr series lookup after transient 503 responses', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-sonarr-retry-'));
+  let calls = 0;
+  try {
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      if (calls < 3) return new Response('Temporarily unavailable', { status: 503 });
+      return new Response(JSON.stringify([{ title: 'Example Series', year: 2024, tvdbId: 123 }]), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('sonarr', {
+      baseUrl: 'http://192.168.0.25:8989',
+      apiKey: 'test-sonarr-key',
+    });
+
+    const result = await store.searchSeries('Example Series') as Array<{ title: string; tvdbId: number }>;
+    assert.equal(calls, 3);
+    assert.equal(result[0].title, 'Example Series');
+    assert.equal(result[0].tvdbId, 123);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack reports persistent Sonarr 503 after three bounded attempts', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-sonarr-503-'));
+  let calls = 0;
+  try {
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response('Temporarily unavailable', { status: 503 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('sonarr', {
+      baseUrl: 'http://192.168.0.25:8989',
+      apiKey: 'test-sonarr-key',
+    });
+
+    await assert.rejects(
+      store.searchSeries('Example Series'),
+      /metadata lookup remained unavailable \(HTTP 503\) after 3 attempts/i,
+    );
+    assert.equal(calls, 3);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack does not retry non-retryable Sonarr lookup errors', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-sonarr-401-'));
+  let calls = 0;
+  try {
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response('Unauthorized', { status: 401 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('sonarr', {
+      baseUrl: 'http://192.168.0.25:8989',
+      apiKey: 'test-sonarr-key',
+    });
+
+    await assert.rejects(store.searchSeries('Example Series'), /Sonarr returned HTTP 401/i);
+    assert.equal(calls, 1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack refuses to overwrite an encrypted configuration when the key is wrong', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-key-'));
   const key = crypto.randomBytes(32);

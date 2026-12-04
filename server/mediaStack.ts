@@ -377,6 +377,29 @@ export class MediaStackConfigStore {
     return { 'X-Api-Key': this.requireConfigured(id).apiKey || '' };
   }
 
+  private async requestSonarrLookupJson(endpoint: string, headers: Record<string, string>): Promise<any> {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const result = await this.request('sonarr', endpoint, { headers, allowHttpErrors: true });
+      if (result.response.status === 503) {
+        if (attempt === maxAttempts) {
+          throw new Error(
+            "Sonarr's series metadata lookup remained unavailable (HTTP 503) after 3 attempts. " +
+            'Sonarr may be unable to reach its external metadata provider; try again later.',
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** (attempt - 1))));
+        continue;
+      }
+      if (!result.response.ok) {
+        throw new Error('Sonarr returned HTTP ' + result.response.status + '. Check its URL and credentials.');
+      }
+      try { return result.text ? JSON.parse(result.text) : {}; }
+      catch { throw new Error('Sonarr returned an invalid JSON response.'); }
+    }
+    throw new Error('Sonarr series lookup did not complete.');
+  }
+
   private async qbitRequest(endpoint: string): Promise<string> {
     const config = this.requireConfigured('qbittorrent');
     const referer = new URL(config.baseUrl).origin + '/';
@@ -534,13 +557,73 @@ export class MediaStackConfigStore {
     itemType: 'All' | 'Track' | 'Album' | 'Artist' = 'All',
     limit = 10,
   ): Promise<unknown> {
-    const jellyfinType = {
+    const jellyfinType = ({
       All: 'Music',
       Track: 'Audio',
       Album: 'MusicAlbum',
       Artist: 'MusicArtist',
-    }[itemType];
+    } as const)[itemType];
     return this.searchLibrary(term, jellyfinType, limit);
+  }
+
+  async listMusic(
+    itemType: 'All' | 'Track' | 'Album' | 'Artist' = 'All',
+    limit = 25,
+    startIndex = 0,
+  ): Promise<unknown> {
+    await this.initialize();
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+      throw new Error('Page size must be an integer between 1 and 50.');
+    }
+    if (!Number.isInteger(startIndex) || startIndex < 0 || startIndex > 10_000_000) {
+      throw new Error('Start index must be a non-negative integer no greater than 10,000,000.');
+    }
+
+    const includeItemTypes = {
+      All: 'Audio,MusicAlbum,MusicArtist',
+      Track: 'Audio',
+      Album: 'MusicAlbum',
+      Artist: 'MusicArtist',
+    }[itemType];
+    const query = new URLSearchParams({
+      Recursive: 'true',
+      IncludeItemTypes: includeItemTypes,
+      StartIndex: String(startIndex),
+      Limit: String(limit),
+      SortBy: itemType === 'Track' ? 'AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName' : 'SortName',
+      SortOrder: 'Ascending',
+      Fields: 'Overview,ProductionYear,RunTimeTicks,Genres',
+      EnableTotalRecordCount: 'true',
+    });
+    const data = await this.requestJson('jellyfin', 'Items?' + query.toString(),
+      { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
+    const sourceItems = Array.isArray(data.Items) ? data.Items : [];
+    const totalCount = Number.isInteger(data.TotalRecordCount) ? data.TotalRecordCount : null;
+    const hasMore = totalCount !== null
+      ? startIndex + sourceItems.length < totalCount
+      : sourceItems.length === limit;
+    return {
+      items: sourceItems.map((item: any) => ({
+        id: item.Id,
+        name: item.Name,
+        type: item.Type,
+        year: item.ProductionYear,
+        overview: typeof item.Overview === 'string' ? item.Overview.slice(0, 500) : undefined,
+        genres: Array.isArray(item.Genres) ? item.Genres.slice(0, 12) : undefined,
+        artists: Array.isArray(item.Artists) ? item.Artists.slice(0, 12) : undefined,
+        album: item.Album,
+        albumArtist: item.AlbumArtist,
+        trackNumber: item.IndexNumber,
+        discNumber: item.ParentIndexNumber,
+        runTimeTicks: item.RunTimeTicks,
+        primaryImageTag: item.ImageTags?.Primary,
+      })),
+      totalCount,
+      startIndex,
+      limit,
+      hasMore,
+      nextStartIndex: hasMore && sourceItems.length > 0 ? startIndex + sourceItems.length : null,
+    };
   }
 
   async getPlaybackSessions(): Promise<unknown> {
@@ -571,7 +654,7 @@ export class MediaStackConfigStore {
     await this.initialize();
     if (!term.trim() || term.trim().length > 160) throw new Error('Search term must contain 1 to 160 characters.');
     const query = new URLSearchParams({ term: term.trim() });
-    const data = await this.requestJson('sonarr', 'api/v3/series/lookup?' + query.toString(), this.apiHeaders('sonarr'));
+    const data = await this.requestSonarrLookupJson('api/v3/series/lookup?' + query.toString(), this.apiHeaders('sonarr'));
     return (Array.isArray(data) ? data : []).slice(0, 15).map((item: any) => ({
       title: item.title, year: item.year,
       overview: typeof item.overview === 'string' ? item.overview.slice(0, 500) : undefined,
@@ -650,10 +733,10 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_search_library', {
-    description: 'Search the configured Jellyfin library for movies, TV series, episodes, or music. All includes audio tracks, albums, and artists. Read-only.',
+    description: 'Search the configured Jellyfin library by title or keywords. itemType must be All, Movie, Series, Episode, or Music. All includes movies, series, episodes, audio tracks, albums, and artists. Read-only.',
     inputSchema: {
       term: z.string().min(1).max(160).describe('Title, song, artist, album, or other keywords to search for'),
-      itemType: z.enum(['All', 'Movie', 'Series', 'Episode', 'Music']).optional().describe('Optional Jellyfin media type filter'),
+      itemType: z.enum(['All', 'Movie', 'Series', 'Episode', 'Music']).optional().describe('All (default), Movie, Series, Episode, or Music (tracks, albums, and artists)'),
       limit: z.number().int().min(1).max(20).optional().describe('Maximum results, default 10'),
     },
   }, async ({ term, itemType, limit }) => {
@@ -671,14 +754,25 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_search_music', {
-    description: 'Search the user’s own Jellyfin music library by song title, album, or artist. Returns matching tracks, albums, or artists; this does not search an external catalog. Read-only.',
+    description: 'Search the user’s own Jellyfin music library by song title, album, or artist. itemType must be All, Track, Album, or Artist. All searches tracks, albums, and artists; this does not search an external catalog. Read-only.',
     inputSchema: {
       term: z.string().min(1).max(160).describe('Song, album, or artist name, or other music keywords'),
-      itemType: z.enum(['All', 'Track', 'Album', 'Artist']).optional().describe('Optional music result type, default All'),
+      itemType: z.enum(['All', 'Track', 'Album', 'Artist']).optional().describe('All (default), Track, Album, or Artist'),
       limit: z.number().int().min(1).max(20).optional().describe('Maximum results, default 10'),
     },
   }, async ({ term, itemType, limit }) => {
     try { return toolJson(await store.searchMusic(term, itemType || 'All', limit || 10)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_list_music', {
+    description: 'Browse the user’s own Jellyfin music library without a search term. itemType must be All, Track, Album, or Artist. Results are sorted and paginated; use nextStartIndex to retrieve subsequent pages. Read-only.',
+    inputSchema: {
+      itemType: z.enum(['All', 'Track', 'Album', 'Artist']).optional().describe('All (default), Track, Album, or Artist'),
+      limit: z.number().int().min(1).max(50).optional().describe('Page size, default 25, maximum 50'),
+      startIndex: z.number().int().min(0).max(10_000_000).optional().describe('Zero-based item offset; use nextStartIndex from the previous result'),
+    },
+  }, async ({ itemType, limit, startIndex }) => {
+    try { return toolJson(await store.listMusic(itemType || 'All', limit ?? 25, startIndex ?? 0)); } catch (error) { return toolError(error); }
   });
 
   server.registerTool('media_get_playback_sessions', {
