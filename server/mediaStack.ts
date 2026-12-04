@@ -186,6 +186,18 @@ async function boundedResponseText(response: Response): Promise<string> {
   return text;
 }
 
+function isRequestTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const candidate = error as Error & { code?: string; cause?: unknown };
+  if (
+    candidate.name === 'TimeoutError' ||
+    candidate.code === 'ETIMEDOUT' ||
+    candidate.code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    /operation was aborted due to timeout|request timed out|timed out/i.test(candidate.message)
+  ) return true;
+  return candidate.cause !== undefined && isRequestTimeout(candidate.cause);
+}
+
 class MediaServiceRequestTimeoutError extends Error {
   readonly serviceId: MediaStackServiceId;
   readonly timeoutMs: number;
@@ -382,7 +394,9 @@ export class MediaStackConfigStore {
     } catch (error) {
       // Use the signal itself rather than relying on runtime-specific AbortError
       // messages; Node/fetch versions surface timeout aborts differently.
-      if (timeoutSignal.aborted) throw new MediaServiceRequestTimeoutError(id, timeoutMs);
+      if (timeoutSignal.aborted || isRequestTimeout(error)) {
+        throw new MediaServiceRequestTimeoutError(id, timeoutMs);
+      }
       throw error;
     }
     if (!response.ok && !options.allowHttpErrors) throw new Error(SERVICE_NAMES[id] +
