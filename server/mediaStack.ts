@@ -206,7 +206,7 @@ function upstreamErrorDetail(responseText: string): string {
 
   let detail = raw;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const parts: string[] = [];
       for (const key of ['Message', 'message', 'title', 'Title', 'detail', 'Detail', 'error', 'Error']) {
