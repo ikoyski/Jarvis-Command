@@ -50,6 +50,9 @@ type JellyfinPlayCommand = 'PlayNow' | 'PlayNext' | 'PlayLast';
 type JellyfinPlaystateCommand =
   | 'Stop' | 'Pause' | 'Unpause' | 'NextTrack' | 'PreviousTrack'
   | 'Seek' | 'Rewind' | 'FastForward' | 'PlayPause';
+type JellyfinGeneralPlaybackCommand =
+  | 'VolumeUp' | 'VolumeDown' | 'Mute' | 'Unmute' | 'ToggleMute' | 'SetVolume';
+type JellyfinPlaybackCommand = JellyfinPlaystateCommand | JellyfinGeneralPlaybackCommand;
 
 const PLAYABLE_JELLYFIN_ITEM_TYPES = new Set([
   'Movie', 'Episode', 'Audio', 'MusicVideo', 'MusicAlbum',
@@ -802,10 +805,15 @@ export class MediaStackConfigStore {
       paused: item.PlayState?.IsPaused,
       positionTicks: item.PlayState?.PositionTicks,
       volumeLevel: item.PlayState?.VolumeLevel,
+      isMuted: item.PlayState?.IsMuted,
     }));
   }
 
-  private async requirePlaybackSession(sessionId: string, requirePlayState = false): Promise<any> {
+  private async requirePlaybackSession(
+    sessionId: string,
+    requirePlayState = false,
+    requiredGeneralCommand?: JellyfinGeneralPlaybackCommand,
+  ): Promise<any> {
     if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 128) {
       throw new Error('A valid Jellyfin playback session ID is required.');
     }
@@ -826,6 +834,11 @@ export class MediaStackConfigStore {
         !(Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes('PlayState'))) {
       throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
         ' does not advertise remote play-state commands, so Jarvis cannot control its pause, seek, or stop state.');
+    }
+    if (requiredGeneralCommand &&
+        !(Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes(requiredGeneralCommand))) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' does not advertise the ' + requiredGeneralCommand + ' volume-control command.');
     }
     return session;
   }
@@ -941,15 +954,22 @@ export class MediaStackConfigStore {
 
   async controlPlayback(
     sessionId: string,
-    command: JellyfinPlaystateCommand,
+    command: JellyfinPlaybackCommand,
     seekPositionTicks?: number,
+    volume?: number,
   ): Promise<unknown> {
     await this.initialize();
-    const supportedCommands: JellyfinPlaystateCommand[] = [
+    const playstateCommands: JellyfinPlaystateCommand[] = [
       'Stop', 'Pause', 'Unpause', 'NextTrack', 'PreviousTrack',
       'Seek', 'Rewind', 'FastForward', 'PlayPause',
     ];
-    if (!supportedCommands.includes(command)) throw new Error('Unsupported Jellyfin play-state command.');
+    const generalCommands: JellyfinGeneralPlaybackCommand[] = [
+      'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute', 'SetVolume',
+    ];
+    const isPlaystateCommand = playstateCommands.includes(command as JellyfinPlaystateCommand);
+    const isGeneralCommand = generalCommands.includes(command as JellyfinGeneralPlaybackCommand);
+    if (!isPlaystateCommand && !isGeneralCommand) throw new Error('Unsupported Jellyfin playback command.');
+
     if (command === 'Seek' &&
         (seekPositionTicks === undefined || !Number.isSafeInteger(seekPositionTicks) || seekPositionTicks < 0)) {
       throw new Error('Seek requires a non-negative position in Jellyfin ticks (10,000,000 ticks per second).');
@@ -958,18 +978,42 @@ export class MediaStackConfigStore {
         (!Number.isSafeInteger(seekPositionTicks) || seekPositionTicks < 0)) {
       throw new Error('Seek position must be a non-negative safe integer in Jellyfin ticks.');
     }
-
-    const session = await this.requirePlaybackSession(sessionId, true);
-    const query = new URLSearchParams();
-    if (command === 'Seek' && seekPositionTicks !== undefined) {
-      query.set('seekPositionTicks', String(seekPositionTicks));
+    if (command === 'SetVolume' &&
+        (!Number.isInteger(volume) || volume! < 0 || volume! > 100)) {
+      throw new Error('SetVolume requires an integer volume between 0 and 100.');
     }
-    const endpoint = 'Sessions/' + encodeURIComponent(sessionId) +
-      '/Playing/' + command + (query.toString() ? '?' + query.toString() : '');
-    await this.request('jellyfin', endpoint, {
-      method: 'POST',
-      headers: { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' },
-    });
+    if (volume !== undefined && command !== 'SetVolume') {
+      throw new Error('The volume value is only valid with SetVolume.');
+    }
+
+    const session = await this.requirePlaybackSession(
+      sessionId,
+      isPlaystateCommand,
+      isGeneralCommand ? command as JellyfinGeneralPlaybackCommand : undefined,
+    );
+    const token = this.requireConfigured('jellyfin').apiKey || '';
+    if (command === 'SetVolume') {
+      await this.request('jellyfin', 'Sessions/' + encodeURIComponent(sessionId) + '/Command', {
+        method: 'POST',
+        headers: { 'X-Emby-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ Name: 'SetVolume', Arguments: { Volume: String(volume) } }),
+      });
+    } else if (isGeneralCommand) {
+      await this.request('jellyfin',
+        'Sessions/' + encodeURIComponent(sessionId) + '/Command/' + command,
+        { method: 'POST', headers: { 'X-Emby-Token': token } });
+    } else {
+      const query = new URLSearchParams();
+      if (command === 'Seek' && seekPositionTicks !== undefined) {
+        query.set('seekPositionTicks', String(seekPositionTicks));
+      }
+      const endpoint = 'Sessions/' + encodeURIComponent(sessionId) +
+        '/Playing/' + command + (query.toString() ? '?' + query.toString() : '');
+      await this.request('jellyfin', endpoint, {
+        method: 'POST',
+        headers: { 'X-Emby-Token': token },
+      });
+    }
     return {
       accepted: true,
       sessionId,
@@ -977,6 +1021,7 @@ export class MediaStackConfigStore {
       client: session.Client,
       command,
       ...(command === 'Seek' ? { seekPositionTicks } : {}),
+      ...(command === 'SetVolume' ? { volume } : {}),
     };
   }
 
@@ -1157,14 +1202,15 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_control_playback', {
-    description: 'Control playback on a Jellyfin client that advertises the PlayState capability. Supports pause, resume (Unpause), stop, seek, next/previous track, rewind, fast-forward, and play/pause toggle. Seek requires positionTicks. This changes playback on the chosen device.',
+    description: 'Control playback on a selected Jellyfin client. Play-state commands (pause, resume, stop, seek, next/previous, rewind, fast-forward, play/pause) require the PlayState capability. Volume commands (volume up/down, mute, unmute, toggle mute, set volume 0-100) require the matching command in SupportedCommands. Seek requires positionTicks; SetVolume requires volume. This changes playback on the chosen device.',
     inputSchema: {
       sessionId: z.string().min(1).max(128).describe('Target Jellyfin sessionId from media_get_playback_sessions'),
-      command: z.enum(['Stop', 'Pause', 'Unpause', 'NextTrack', 'PreviousTrack', 'Seek', 'Rewind', 'FastForward', 'PlayPause']),
+      command: z.enum(['Stop', 'Pause', 'Unpause', 'NextTrack', 'PreviousTrack', 'Seek', 'Rewind', 'FastForward', 'PlayPause', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute', 'SetVolume']),
       seekPositionTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe('Required for Seek; 10,000,000 ticks per second'),
+      volume: z.number().int().min(0).max(100).optional().describe('Required for SetVolume; integer between 0 and 100'),
     },
-  }, async ({ sessionId, command, seekPositionTicks }) => {
-    try { return toolJson(await store.controlPlayback(sessionId, command, seekPositionTicks)); } catch (error) { return toolError(error); }
+  }, async ({ sessionId, command, seekPositionTicks, volume }) => {
+    try { return toolJson(await store.controlPlayback(sessionId, command, seekPositionTicks, volume)); } catch (error) { return toolError(error); }
   });
 
   server.registerTool('media_get_download_queue', {
