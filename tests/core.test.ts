@@ -1435,6 +1435,64 @@ test('Media Stack sends Jellyfin play-state commands only to sessions advertisin
   }
 });
 
+test('Media Stack sends volume and mute commands only when the Jellyfin session advertises them', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-volume-'));
+  const calls: Array<{ url: URL; method: string; body: string | undefined }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const body = typeof init?.body === 'string' ? init.body : undefined;
+      calls.push({ url, method: init?.method || 'GET', body });
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'tv-session', DeviceName: 'Living Room TV',
+          IsActive: true, SupportsMediaControl: true,
+          SupportedCommands: ['VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute', 'SetVolume'],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Sessions/tv-session/Command/VolumeUp') ||
+          url.pathname.endsWith('/Sessions/tv-session/Command/ToggleMute') ||
+          url.pathname.endsWith('/Sessions/tv-session/Command')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    await store.controlPlayback('tv-session', 'VolumeUp');
+    await store.controlPlayback('tv-session', 'ToggleMute');
+    await store.controlPlayback('tv-session', 'SetVolume', undefined, 35);
+
+    const volumeUp = calls.find((call) => call.url.pathname.endsWith('/Command/VolumeUp'));
+    const mute = calls.find((call) => call.url.pathname.endsWith('/Command/ToggleMute'));
+    const setVolume = calls.find((call) => call.url.pathname.endsWith('/Command') && call.body);
+    assert.equal(volumeUp?.method, 'POST');
+    assert.equal(mute?.method, 'POST');
+    assert.equal(setVolume?.method, 'POST');
+    assert.deepEqual(JSON.parse(setVolume?.body || '{}'), {
+      Name: 'SetVolume', Arguments: { Volume: '35' },
+    });
+    assert.equal(calls.filter((call) => call.method === 'POST').length, 3);
+    await assert.rejects(
+      store.controlPlayback('tv-session', 'SetVolume'),
+      /requires an integer volume between 0 and 100/i,
+    );
+    await assert.rejects(
+      store.controlPlayback('tv-session', 'SetVolume', undefined, 101),
+      /requires an integer volume between 0 and 100/i,
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack refuses unsupported playback targets and non-playable TV containers', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-guard-'));
   let itemLookups = 0;
