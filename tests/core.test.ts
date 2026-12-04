@@ -714,6 +714,126 @@ test('Media Stack connection test uses the configured Jellyfin URL and API key w
 });
 
 
+test('Media Stack browses the full Jellyfin TV series library without a search term and paginates', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-series-'));
+  const requests: URL[] = [];
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      requests.push(url);
+      const startIndex = Number(url.searchParams.get('StartIndex') || 0);
+      const items = startIndex === 0
+        ? [
+            { Id: 'series-1', Name: 'Alpha Show', Type: 'Series', ProductionYear: 2020, Overview: 'First series', Genres: ['Drama'], ImageTags: { Primary: 'poster-a' } },
+            { Id: 'series-2', Name: 'Bravo Show', Type: 'Series', ProductionYear: 2021, Overview: 'Second series' },
+          ]
+        : [{ Id: 'series-3', Name: 'Charlie Show', Type: 'Series', ProductionYear: 2022 }];
+      return new Response(JSON.stringify({ Items: items, TotalRecordCount: 3 }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const first = await store.listSeries(2, 0) as {
+      items: Array<{ id: string; name: string; genres?: string[]; primaryImageTag?: string }>;
+      totalCount: number; startIndex: number; hasMore: boolean; nextStartIndex: number | null;
+    };
+    assert.equal(first.items.length, 2);
+    assert.equal(first.items[0].name, 'Alpha Show');
+    assert.deepEqual(first.items[0].genres, ['Drama']);
+    assert.equal(first.items[0].primaryImageTag, 'poster-a');
+    assert.equal(first.totalCount, 3);
+    assert.equal(first.startIndex, 0);
+    assert.equal(first.hasMore, true);
+    assert.equal(first.nextStartIndex, 2);
+
+    const second = await store.listSeries(2, first.nextStartIndex!) as {
+      items: Array<{ id: string; name: string }>;
+      totalCount: number; startIndex: number; hasMore: boolean; nextStartIndex: number | null;
+    };
+    assert.equal(second.items.length, 1);
+    assert.equal(second.items[0].name, 'Charlie Show');
+    assert.equal(second.startIndex, 2);
+    assert.equal(second.hasMore, false);
+    assert.equal(second.nextStartIndex, null);
+
+    for (const url of requests) {
+      assert.equal(url.pathname, '/Items');
+      assert.equal(url.searchParams.get('IncludeItemTypes'), 'Series');
+      assert.equal(url.searchParams.get('Recursive'), 'true');
+      assert.equal(url.searchParams.has('SearchTerm'), false);
+      assert.equal(url.searchParams.get('EnableTotalRecordCount'), 'true');
+    }
+    assert.equal(requests[0].searchParams.get('StartIndex'), '0');
+    assert.equal(requests[1].searchParams.get('StartIndex'), '2');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack searches Jellyfin music tracks, albums, and artists', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-music-'));
+  const requests: URL[] = [];
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      requests.push(url);
+      return new Response(JSON.stringify({
+        Items: [{
+          Id: 'track-1',
+          Name: 'Blue Monday',
+          Type: 'Audio',
+          ProductionYear: 1983,
+          Artists: ['New Order'],
+          Album: 'Power, Corruption & Lies',
+          AlbumArtist: 'New Order',
+          IndexNumber: 1,
+          ParentIndexNumber: 1,
+          RunTimeTicks: 2400000000,
+          Genres: ['Alternative'],
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const results = await store.searchMusic('Blue Monday', 'All', 10) as Array<{
+      id: string; name: string; type: string; artists?: string[]; album?: string; albumArtist?: string;
+      trackNumber?: number; discNumber?: number; genres?: string[];
+    }>;
+    assert.equal(results.length, 1);
+    assert.equal(results[0].id, 'track-1');
+    assert.equal(results[0].name, 'Blue Monday');
+    assert.equal(results[0].type, 'Audio');
+    assert.deepEqual(results[0].artists, ['New Order']);
+    assert.equal(results[0].album, 'Power, Corruption & Lies');
+    assert.equal(results[0].albumArtist, 'New Order');
+    assert.equal(results[0].trackNumber, 1);
+    assert.equal(results[0].discNumber, 1);
+    assert.deepEqual(results[0].genres, ['Alternative']);
+    assert.equal(requests[0].searchParams.get('SearchTerm'), 'Blue Monday');
+    assert.equal(requests[0].searchParams.get('IncludeItemTypes'), 'Audio,MusicAlbum,MusicArtist');
+
+    await store.searchLibrary('Blue Monday');
+    assert.equal(requests[1].searchParams.get('IncludeItemTypes'), 'Movie,Series,Episode,Audio,MusicAlbum,MusicArtist');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack refuses to overwrite an encrypted configuration when the key is wrong', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-key-'));
   const key = crypto.randomBytes(32);
