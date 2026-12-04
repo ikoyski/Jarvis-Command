@@ -1225,3 +1225,261 @@ test('Media Stack gives a clear message for qBittorrent 5.2+ bad credentials', a
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+
+test('Media Stack exposes Jellyfin playback sessions and builds a base-path-safe desktop item URL', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-sessions-'));
+  const requests: Array<{ url: URL; method: string; token: string | null }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      requests.push({ url, method: init?.method || 'GET', token: headers.get('X-Emby-Token') });
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([
+          {
+            Id: 'desktop-session', UserName: 'admin', DeviceName: 'Jarvis desktop Chrome',
+            DeviceType: 'Desktop', Client: 'Jellyfin Web', ApplicationVersion: '10.11',
+            IsActive: true, SupportsMediaControl: true, SupportsRemoteControl: true,
+            PlayableMediaTypes: ['Audio', 'Video'], SupportedCommands: ['Play', 'PlayState'],
+            NowPlayingItem: { Id: 'playing-1', Name: 'Current film', MediaType: 'Video' },
+            PlayState: { IsPaused: false, PositionTicks: 100, VolumeLevel: 60 },
+          },
+          {
+            Id: 'unsupported-session', DeviceName: 'Read-only client', Client: 'Unknown Client',
+            SupportsMediaControl: false, PlayableMediaTypes: ['Video'], SupportedCommands: [],
+          },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/System/Info/Public')) {
+        return new Response(JSON.stringify({ Id: 'server-123' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096/jellyfin',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const sessions = await store.getPlaybackSessions() as Array<{
+      sessionId: string; client: string; deviceName: string;
+      supportsMediaControl: boolean; supportedCommands: string[];
+      nowPlaying: string; volumeLevel: number;
+    }>;
+    assert.equal(sessions.length, 2);
+    assert.equal(sessions[0].sessionId, 'desktop-session');
+    assert.equal(sessions[0].client, 'Jellyfin Web');
+    assert.equal(sessions[0].deviceName, 'Jarvis desktop Chrome');
+    assert.equal(sessions[0].supportsMediaControl, true);
+    assert.deepEqual(sessions[0].supportedCommands, ['Play', 'PlayState']);
+    assert.equal(sessions[0].nowPlaying, 'Current film');
+    assert.equal(sessions[0].volumeLevel, 60);
+    assert.equal(sessions[1].supportsMediaControl, false);
+
+    const link = await store.getDesktopWebUrl('movie-1');
+    const desktopUrl = new URL(link.url);
+    assert.equal(desktopUrl.pathname, '/jellyfin/web/');
+    assert.equal(desktopUrl.hash, '#/details?id=movie-1&serverId=server-123');
+    assert.equal(link.serverId, 'server-123');
+    assert.ok(requests.every((request) => request.token === 'test-jellyfin-key'));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack starts playback on a selected Jellyfin session and verifies the item type and target capabilities', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-start-'));
+  const calls: Array<{ url: URL; method: string; token: string | null }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method: init?.method || 'GET', token: headers.get('X-Emby-Token') });
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'tv-session', DeviceName: 'Living Room TV', Client: 'Jellyfin Android TV',
+          SupportsMediaControl: true, PlayableMediaTypes: ['Audio', 'Video'],
+          SupportedCommands: ['Play', 'PlayState'],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/movie-1')) {
+        return new Response(JSON.stringify({ Id: 'movie-1', Name: 'Interstellar', Type: 'Movie' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname.endsWith('/Sessions/tv-session/Playing')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const result = await store.playItem('tv-session', ['movie-1'], 'PlayNow') as {
+      accepted: boolean; deviceName: string; itemNames: string[]; itemIds: string[];
+    };
+    assert.equal(result.accepted, true);
+    assert.equal(result.deviceName, 'Living Room TV');
+    assert.deepEqual(result.itemNames, ['Interstellar']);
+    assert.deepEqual(result.itemIds, ['movie-1']);
+    const playCall = calls.find((call) => call.url.pathname.endsWith('/Sessions/tv-session/Playing'));
+    assert.ok(playCall);
+    assert.equal(playCall.method, 'POST');
+    assert.equal(playCall.url.searchParams.get('playCommand'), 'PlayNow');
+    assert.equal(playCall.url.searchParams.get('itemIds'), 'movie-1');
+    assert.ok(calls.every((call) => call.token === 'test-jellyfin-key'));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack resolves a Jellyfin artist to an instant mix before remote playback', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-artist-'));
+  const calls: URL[] = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      calls.push(url);
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'music-session', DeviceName: 'Office speaker', Client: 'Jellyfin',
+          SupportsMediaControl: true, PlayableMediaTypes: ['Audio'], SupportedCommands: ['Play', 'PlayState'],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/artist-1')) {
+        return new Response(JSON.stringify({ Id: 'artist-1', Name: 'Linkin Park', Type: 'MusicArtist' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname.endsWith('/Items/artist-1/InstantMix')) {
+        return new Response(JSON.stringify({ Items: [
+          { Id: 'track-1', Name: 'Papercut', Type: 'Audio' },
+          { Id: 'track-2', Name: 'In the End', Type: 'Audio' },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Sessions/music-session/Playing')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const result = await store.playItem('music-session', ['artist-1']) as {
+      itemIds: string[]; itemNames: string[];
+    };
+    assert.deepEqual(result.itemIds, ['track-1', 'track-2']);
+    assert.deepEqual(result.itemNames, ['Papercut', 'In the End']);
+    const playCall = calls.find((url) => url.pathname.endsWith('/Sessions/music-session/Playing'));
+    assert.equal(playCall?.searchParams.get('itemIds'), 'track-1,track-2');
+    assert.ok(calls.some((url) => url.pathname.endsWith('/Items/artist-1/InstantMix')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack sends Jellyfin play-state commands only to sessions advertising PlayState', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-controls-'));
+  const calls: Array<{ url: URL; method: string }> = [];
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      calls.push({ url, method: init?.method || 'GET' });
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'desktop-session', DeviceName: 'Desktop Chrome', Client: 'Jellyfin Web',
+          SupportsMediaControl: true, SupportedCommands: ['Play', 'PlayState'],
+          PlayableMediaTypes: ['Audio', 'Video'],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.includes('/Playing/')) return new Response(null, { status: 204 });
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    await store.controlPlayback('desktop-session', 'Seek', 123000000);
+    const seekCall = calls.find((call) => call.url.pathname.endsWith('/Sessions/desktop-session/Playing/Seek'));
+    assert.ok(seekCall);
+    assert.equal(seekCall.method, 'POST');
+    assert.equal(seekCall.url.searchParams.get('seekPositionTicks'), '123000000');
+
+    await store.controlPlayback('desktop-session', 'Unpause');
+    assert.ok(calls.some((call) => call.url.pathname.endsWith('/Sessions/desktop-session/Playing/Unpause')));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack refuses playback on devices without remote media-control support and refuses non-playable TV containers', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-guard-'));
+  let itemLookups = 0;
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'unsupported-session', DeviceName: 'Read-only client',
+          SupportsMediaControl: false, SupportedCommands: [],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/series-1')) {
+        itemLookups += 1;
+        return new Response(JSON.stringify({ Id: 'series-1', Name: 'Example Series', Type: 'Series' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname.endsWith('/Items/movie-1')) {
+        itemLookups += 1;
+        return new Response(JSON.stringify({ Id: 'movie-1', Name: 'Example Movie', Type: 'Movie' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    await assert.rejects(
+      store.playItem('unsupported-session', ['movie-1']),
+      /does not advertise remote media playback/i,
+    );
+    await assert.rejects(
+      store.playItem('unsupported-session', ['series-1']),
+      /does not advertise remote media playback/i,
+    );
+    assert.equal(itemLookups, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
