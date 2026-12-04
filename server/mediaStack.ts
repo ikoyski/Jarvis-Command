@@ -816,10 +816,83 @@ export class MediaStackConfigStore {
     };
   }
 
-  private async getRawPlaybackSessions(): Promise<any[]> {
-    const data = await this.requestJson('jellyfin', 'Sessions',
-      { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
+  private async getRawPlaybackSessions(timeoutMs = 12_000): Promise<any[]> {
+    const result = await this.request('jellyfin', 'Sessions', {
+      headers: { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' },
+      timeoutMs,
+    });
+    let data: unknown;
+    try { data = result.text ? JSON.parse(result.text) : []; }
+    catch { throw new Error('Jellyfin returned an invalid playback-session response.'); }
     return Array.isArray(data) ? data : [];
+  }
+
+  private async verifyPlaybackStarted(
+    sessionId: string,
+    expectedItemIds: string[],
+  ): Promise<{
+    status: 'confirmed' | 'unconfirmed';
+    attempts: number;
+    sessionFound: boolean;
+    nowPlayingItemId?: string;
+    nowPlayingItem?: string;
+    lastPlaybackCheckIn?: string;
+    lastActivityDate?: string;
+    paused?: boolean;
+    positionTicks?: number;
+  }> {
+    // Jellyfin Web may need a moment to receive the remote-play command, open
+    // the player, and report PlaybackStartInfo back to the server.
+    const maxAttempts = 6;
+    let lastSession: any;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const sessions = await this.getRawPlaybackSessions(3_000);
+        const session = sessions.find((item: any) => item.Id === sessionId);
+        if (session) {
+          lastSession = session;
+          const playingId = typeof session.NowPlayingItem?.Id === 'string'
+            ? session.NowPlayingItem.Id : undefined;
+          if (playingId && expectedItemIds.includes(playingId)) {
+            return {
+              status: 'confirmed',
+              attempts: attempt,
+              sessionFound: true,
+              nowPlayingItemId: playingId,
+              nowPlayingItem: typeof session.NowPlayingItem?.Name === 'string'
+                ? session.NowPlayingItem.Name : undefined,
+              lastPlaybackCheckIn: session.LastPlaybackCheckIn,
+              lastActivityDate: session.LastActivityDate,
+              paused: session.PlayState?.IsPaused,
+              positionTicks: session.PlayState?.PositionTicks,
+            };
+          }
+        }
+      } catch {
+        // A transient session-read failure must not turn an accepted play
+        // request into a playback failure. Keep polling within the short window.
+      }
+      if (attempt < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 750));
+      }
+    }
+
+    const nowPlayingItem = lastSession?.NowPlayingItem;
+    return {
+      status: 'unconfirmed',
+      attempts: maxAttempts,
+      sessionFound: Boolean(lastSession),
+      ...(typeof nowPlayingItem?.Id === 'string' ? { nowPlayingItemId: nowPlayingItem.Id } : {}),
+      ...(typeof nowPlayingItem?.Name === 'string' ? { nowPlayingItem: nowPlayingItem.Name } : {}),
+      ...(typeof lastSession?.LastPlaybackCheckIn === 'string'
+        ? { lastPlaybackCheckIn: lastSession.LastPlaybackCheckIn } : {}),
+      ...(typeof lastSession?.LastActivityDate === 'string'
+        ? { lastActivityDate: lastSession.LastActivityDate } : {}),
+      ...(typeof lastSession?.PlayState?.IsPaused === 'boolean'
+        ? { paused: lastSession.PlayState.IsPaused } : {}),
+      ...(Number.isSafeInteger(lastSession?.PlayState?.PositionTicks)
+        ? { positionTicks: lastSession.PlayState.PositionTicks } : {}),
+    };
   }
 
   async getPlaybackSessions(): Promise<unknown> {
@@ -834,6 +907,7 @@ export class MediaStackConfigStore {
       applicationVersion: item.ApplicationVersion,
       isActive: item.IsActive !== false,
       lastActivityDate: item.LastActivityDate,
+      lastPlaybackCheckIn: item.LastPlaybackCheckIn,
       supportsMediaControl: item.SupportsMediaControl === true,
       supportsRemoteControl: item.SupportsRemoteControl === true,
       playableMediaTypes: Array.isArray(item.PlayableMediaTypes) ? item.PlayableMediaTypes : [],
@@ -1042,6 +1116,10 @@ export class MediaStackConfigStore {
       'Sessions/' + encodeURIComponent(sessionId) + '/Playing?' + query.toString(),
       { method: 'POST', headers: tokenHeader });
 
+    const verification = playCommand === 'PlayNow'
+      ? await this.verifyPlaybackStarted(sessionId, uniqueIds)
+      : { status: 'not_checked' as const, reason: 'The item was queued rather than requested to start immediately.' };
+
     return {
       accepted: true,
       sessionId,
@@ -1050,7 +1128,12 @@ export class MediaStackConfigStore {
       playCommand,
       itemIds: uniqueIds,
       itemNames: names.slice(0, uniqueIds.length),
-      note: 'Jellyfin accepted the remote-play request. Check media_get_playback_sessions to confirm that the client began playback.',
+      verification,
+      note: verification.status === 'confirmed'
+        ? 'Jellyfin reports the requested item as currently playing on the selected client.'
+        : verification.status === 'unconfirmed'
+          ? 'Jellyfin accepted the request but did not report the requested item as currently playing within the verification window. This does not prove playback failed. Do not automatically resend the play request; ask the user or check the client itself.'
+          : 'Jellyfin accepted the queue request. The item was not expected to become the current NowPlayingItem immediately.',
     };
   }
 
@@ -1279,7 +1362,7 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_get_playback_sessions', {
-    description: 'List Jellyfin client sessions and their device names, active state, current media, playable media types, and remote-control capabilities. Prefer isActive=true sessions. Use sessionId to target a device. Only sessions with supportsMediaControl=true can receive playback requests. Read-only.',
+    description: 'List Jellyfin client sessions and their device names, active state, current media, last playback check-in, playable media types, and remote-control capabilities. nowPlayingItemId is the server-reported current item; its absence means Jellyfin has not reported current media and does not by itself prove that the client is idle. Prefer isActive=true sessions. Use sessionId to target a device. Only sessions with supportsMediaControl=true can receive playback requests. Read-only.',
     inputSchema: {},
   }, async () => {
     try { return toolJson(await store.getPlaybackSessions()); } catch (error) { return toolError(error); }
@@ -1295,7 +1378,7 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_play_item', {
-    description: 'Start one or more Jellyfin library items on a selected active, remote-capable Jellyfin client. First use media_get_playback_sessions and ask the user to choose a destination when needed. Pass the chosen sessionId and item IDs from Jellyfin search/browse results. Accepts movies, episodes, tracks, and albums; artist items are converted to a Jellyfin instant mix. Series/season containers are not playable: list episodes and select an episode. This changes playback on the chosen device.',
+    description: 'Start one or more Jellyfin library items on a selected active, remote-capable Jellyfin client. First use media_get_playback_sessions and ask the user to choose a destination when needed. Pass the chosen sessionId and item IDs from Jellyfin search/browse results. Accepts movies, episodes, tracks, and albums; artist items are converted to a Jellyfin instant mix. Series/season containers are not playable: list episodes and select an episode. For PlayNow, waits briefly for Jellyfin to report the requested item as NowPlayingItem and returns verification.status=confirmed or unconfirmed. Unconfirmed means server-side playback state was not observed; it is NOT proof playback failed. Do not automatically resend the play command. Ask the user to check the client when status is unconfirmed. Queue commands return verification.status=not_checked.',
     inputSchema: {
       sessionId: z.string().min(1).max(128).describe('Target Jellyfin sessionId from media_get_playback_sessions'),
       itemIds: z.array(z.string().min(1).max(128)).min(1).max(25).describe('Jellyfin item IDs selected from library search or browsing'),
