@@ -1340,7 +1340,7 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
     assert.equal(playCall.url.searchParams.get('playCommand'), 'PlayNow');
     assert.equal(playCall.url.searchParams.get('itemIds'), 'movie-1');
     const itemLookup = calls.find((call) => call.url.pathname.endsWith('/Items/movie-1'));
-    assert.equal(itemLookup?.url.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
+    assert.equal(itemLookup?.url.searchParams.get('userId'), '11111111111141118111111111111111');
     assert.ok(calls.every((call) => call.token === 'test-jellyfin-key'));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -1367,7 +1367,7 @@ test('Media Stack resolves a Jellyfin playback session username through the User
         userLookups += 1;
         return new Response(JSON.stringify([
           { Id: '22222222-2222-4222-8222-222222222222', Name: 'another-user' },
-          { Id: '11111111-1111-4111-8111-111111111111', Name: 'Ikoyski' },
+          { Id: '11111111111141118111111111111111', Name: 'Ikoyski' },
         ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Items/movie-1')) {
