@@ -1347,6 +1347,112 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
   }
 });
 
+test('Media Stack resolves a Jellyfin playback session username through the Users API when UserId is absent', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-user-fallback-'));
+  const calls: Array<{ url: URL; method: string; token: string | null }> = [];
+  let userLookups = 0;
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method: init?.method || 'GET', token: headers.get('X-Emby-Token') });
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'chrome-session', UserName: 'ikoyski', DeviceName: 'Desktop Chrome',
+          SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
+          SupportedCommands: ['Play', 'PlayState'],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Users')) {
+        userLookups += 1;
+        return new Response(JSON.stringify([
+          { Id: '22222222-2222-4222-8222-222222222222', Name: 'another-user' },
+          { Id: '11111111-1111-4111-8111-111111111111', Name: 'Ikoyski' },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/movie-1')) {
+        return new Response(JSON.stringify({ Id: 'movie-1', Name: 'The Animatrix', Type: 'Movie' }), {
+          status: 200, headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.pathname.endsWith('/Sessions/chrome-session/Playing')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const result = await store.playItem('chrome-session', ['movie-1']) as {
+      accepted: boolean; itemIds: string[]; itemNames: string[];
+    };
+    assert.equal(result.accepted, true);
+    assert.deepEqual(result.itemIds, ['movie-1']);
+    assert.deepEqual(result.itemNames, ['The Animatrix']);
+    assert.equal(userLookups, 2, 'resolve the user initially and revalidate the same identity before playback');
+
+    const itemLookup = calls.find((call) => call.url.pathname.endsWith('/Items/movie-1'));
+    assert.equal(itemLookup?.url.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
+    const playCall = calls.find((call) => call.url.pathname.endsWith('/Sessions/chrome-session/Playing'));
+    assert.equal(playCall?.method, 'POST');
+    assert.ok(calls.filter((call) => call.url.pathname.endsWith('/Users')).every((call) =>
+      call.method === 'GET' && call.token === 'test-jellyfin-key'));
+    assert.ok(calls.every((call) => call.token === 'test-jellyfin-key'));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack refuses ambiguous Jellyfin username-to-user-ID mappings', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-user-ambiguous-'));
+  let itemLookups = 0;
+  let playRequests = 0;
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'chrome-session', UserName: 'ikoyski', DeviceName: 'Desktop Chrome',
+          SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
+          SupportedCommands: ['Play', 'PlayState'],
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Users')) {
+        return new Response(JSON.stringify([
+          { Id: '11111111-1111-4111-8111-111111111111', Name: 'ikoyski' },
+          { Id: '22222222-2222-4222-8222-222222222222', Name: 'IKOYSKI' },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/movie-1')) itemLookups += 1;
+      if (url.pathname.endsWith('/Sessions/chrome-session/Playing')) playRequests += 1;
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    await assert.rejects(
+      store.playItem('chrome-session', ['movie-1']),
+      /multiple users matching.*will not guess/i,
+    );
+    assert.equal(itemLookups, 0);
+    assert.equal(playRequests, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack preserves Jellyfin playback HTTP error details', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-http-error-'));
   try {
