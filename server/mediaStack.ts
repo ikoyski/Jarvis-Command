@@ -46,6 +46,20 @@ interface StoreOptions {
   fetchImpl?: typeof fetch;
 }
 
+type JellyfinPlayCommand = 'PlayNow' | 'PlayNext' | 'PlayLast';
+type JellyfinPlaystateCommand =
+  | 'Stop' | 'Pause' | 'Unpause' | 'NextTrack' | 'PreviousTrack'
+  | 'Seek' | 'Rewind' | 'FastForward' | 'PlayPause';
+type JellyfinGeneralPlaybackCommand =
+  | 'VolumeUp' | 'VolumeDown' | 'Mute' | 'Unmute' | 'ToggleMute' | 'SetVolume';
+type JellyfinPlaybackCommand = JellyfinPlaystateCommand | JellyfinGeneralPlaybackCommand;
+
+const PLAYABLE_JELLYFIN_ITEM_TYPES = new Set([
+  'Movie', 'Episode', 'Audio', 'MusicVideo', 'MusicAlbum',
+]);
+const VIDEO_JELLYFIN_ITEM_TYPES = new Set(['Movie', 'Episode', 'MusicVideo']);
+const AUDIO_JELLYFIN_ITEM_TYPES = new Set(['Audio', 'MusicAlbum']);
+
 const SERVICE_NAMES: Record<MediaStackServiceId, string> = {
   jellyfin: 'Jellyfin', sonarr: 'Sonarr', radarr: 'Radarr', prowlarr: 'Prowlarr', qbittorrent: 'qBittorrent',
 };
@@ -584,6 +598,62 @@ export class MediaStackConfigStore {
     };
   }
 
+  async listSeriesEpisodes(
+    seriesId: string,
+    limit = 50,
+    startIndex = 0,
+  ): Promise<unknown> {
+    await this.initialize();
+    if (!seriesId.trim() || seriesId.length > 128) {
+      throw new Error('A valid Jellyfin series ID is required.');
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error('Page size must be an integer between 1 and 100.');
+    }
+    if (!Number.isInteger(startIndex) || startIndex < 0 || startIndex > 10_000_000) {
+      throw new Error('Start index must be a non-negative integer no greater than 10,000,000.');
+    }
+
+    const query = new URLSearchParams({
+      ParentId: seriesId,
+      Recursive: 'true',
+      IncludeItemTypes: 'Episode',
+      StartIndex: String(startIndex),
+      Limit: String(limit),
+      SortBy: 'ParentIndexNumber,IndexNumber,SortName',
+      SortOrder: 'Ascending',
+      Fields: 'Overview,ProductionYear,RunTimeTicks,ParentIndexNumber,IndexNumber,SeriesName,SeasonName',
+      EnableTotalRecordCount: 'true',
+    });
+    const data = await this.requestJson('jellyfin', 'Items?' + query.toString(),
+      { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
+    const sourceItems = Array.isArray(data.Items) ? data.Items : [];
+    const totalCount = Number.isInteger(data.TotalRecordCount) ? data.TotalRecordCount : null;
+    const hasMore = totalCount !== null
+      ? startIndex + sourceItems.length < totalCount
+      : sourceItems.length === limit;
+    return {
+      items: sourceItems.map((item: any) => ({
+        id: item.Id,
+        name: item.Name,
+        type: item.Type,
+        seriesName: item.SeriesName,
+        seasonName: item.SeasonName,
+        seasonNumber: item.ParentIndexNumber,
+        episodeNumber: item.IndexNumber,
+        year: item.ProductionYear,
+        overview: typeof item.Overview === 'string' ? item.Overview.slice(0, 500) : undefined,
+        runTimeTicks: item.RunTimeTicks,
+        primaryImageTag: item.ImageTags?.Primary,
+      })),
+      totalCount,
+      startIndex,
+      limit,
+      hasMore,
+      nextStartIndex: hasMore && sourceItems.length > 0 ? startIndex + sourceItems.length : null,
+    };
+  }
+
   private async searchMusicArtists(term: string, limit: number): Promise<unknown[]> {
     if (!term.trim() || term.trim().length > 160) {
       throw new Error('Search term must contain 1 to 160 characters.');
@@ -707,16 +777,258 @@ export class MediaStackConfigStore {
     };
   }
 
-  async getPlaybackSessions(): Promise<unknown> {
-    await this.initialize();
+  private async getRawPlaybackSessions(): Promise<any[]> {
     const data = await this.requestJson('jellyfin', 'Sessions',
       { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
-    return (Array.isArray(data) ? data : []).map((item: any) => ({
-      user: item.UserName, device: item.DeviceName, client: item.Client,
-      applicationVersion: item.ApplicationVersion, nowPlaying: item.NowPlayingItem?.Name,
-      mediaType: item.NowPlayingItem?.MediaType, paused: item.PlayState?.IsPaused,
+    return Array.isArray(data) ? data : [];
+  }
+
+  async getPlaybackSessions(): Promise<unknown> {
+    await this.initialize();
+    const sessions = await this.getRawPlaybackSessions();
+    return sessions.map((item: any) => ({
+      sessionId: item.Id,
+      user: item.UserName,
+      deviceName: item.DeviceName || item.DeviceId || 'Unknown device',
+      deviceType: item.DeviceType,
+      client: item.Client,
+      applicationVersion: item.ApplicationVersion,
+      isActive: item.IsActive !== false,
+      lastActivityDate: item.LastActivityDate,
+      supportsMediaControl: item.SupportsMediaControl === true,
+      supportsRemoteControl: item.SupportsRemoteControl === true,
+      playableMediaTypes: Array.isArray(item.PlayableMediaTypes) ? item.PlayableMediaTypes : [],
+      supportedCommands: Array.isArray(item.SupportedCommands) ? item.SupportedCommands : [],
+      nowPlaying: item.NowPlayingItem?.Name,
+      nowPlayingItemId: item.NowPlayingItem?.Id,
+      mediaType: item.NowPlayingItem?.MediaType,
+      paused: item.PlayState?.IsPaused,
       positionTicks: item.PlayState?.PositionTicks,
+      volumeLevel: item.PlayState?.VolumeLevel,
+      isMuted: item.PlayState?.IsMuted,
     }));
+  }
+
+  private async requirePlaybackSession(
+    sessionId: string,
+    requirePlayState = false,
+    requiredGeneralCommand?: JellyfinGeneralPlaybackCommand,
+  ): Promise<any> {
+    if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 128) {
+      throw new Error('A valid Jellyfin playback session ID is required.');
+    }
+    const sessions = await this.getRawPlaybackSessions();
+    const session = sessions.find((item: any) => item.Id === sessionId);
+    if (!session) {
+      throw new Error('That Jellyfin playback session is no longer available. Refresh the playback devices and try again.');
+    }
+    if (session.IsActive === false) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' is no longer active. Refresh the playback devices and choose an online client.');
+    }
+    if (session.SupportsMediaControl !== true) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' does not advertise remote media playback. Choose a device that supports media control.');
+    }
+    if (requirePlayState &&
+        !(Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes('PlayState'))) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' does not advertise remote play-state commands, so Jarvis cannot control its pause, seek, or stop state.');
+    }
+    if (requiredGeneralCommand &&
+        !(Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes(requiredGeneralCommand))) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' does not advertise the ' + requiredGeneralCommand + ' volume-control command.');
+    }
+    return session;
+  }
+
+  async getDesktopWebUrl(itemId: string): Promise<{ url: string; serverId: string; itemId: string }> {
+    await this.initialize();
+    if (!itemId.trim() || itemId.length > 128) throw new Error('A valid Jellyfin item ID is required.');
+    const config = this.requireConfigured('jellyfin');
+    const info = await this.requestJson('jellyfin', 'System/Info/Public',
+      { 'X-Emby-Token': config.apiKey || '' });
+    const serverId = typeof info.Id === 'string' ? info.Id : '';
+    if (!serverId) throw new Error('Jellyfin did not return its server ID, so a safe item link could not be created.');
+    const webUrl = new URL('web/', config.baseUrl);
+    const query = new URLSearchParams({ id: itemId, serverId });
+    webUrl.hash = '/details?' + query.toString();
+    return { url: webUrl.toString(), serverId, itemId };
+  }
+
+  async playItem(
+    sessionId: string,
+    itemIds: string[],
+    playCommand: JellyfinPlayCommand = 'PlayNow',
+    startPositionTicks?: number,
+  ): Promise<unknown> {
+    await this.initialize();
+    if (!Array.isArray(itemIds) || itemIds.length < 1 || itemIds.length > 25) {
+      throw new Error('Choose between 1 and 25 Jellyfin items to play.');
+    }
+    if (!['PlayNow', 'PlayNext', 'PlayLast'].includes(playCommand)) {
+      throw new Error('Unsupported Jellyfin play command.');
+    }
+    if (startPositionTicks !== undefined &&
+        (!Number.isSafeInteger(startPositionTicks) || startPositionTicks < 0)) {
+      throw new Error('Start position must be a non-negative safe integer in Jellyfin ticks.');
+    }
+
+    // Fail fast on an unavailable or unsupported destination before doing
+    // item lookups; the session is checked again just before the play request.
+    await this.requirePlaybackSession(sessionId);
+    const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
+    const resolvedIds: string[] = [];
+    const names: string[] = [];
+    let requiredMediaType: 'Audio' | 'Video' | undefined;
+
+    for (const rawId of [...new Set(itemIds)]) {
+      if (typeof rawId !== 'string' || !rawId.trim() || rawId.length > 128) {
+        throw new Error('Every playback item must have a valid Jellyfin item ID.');
+      }
+      const item = await this.requestJson('jellyfin', 'Items/' + encodeURIComponent(rawId), tokenHeader);
+      const type = typeof item.Type === 'string' ? item.Type : '';
+      if (type === 'MusicArtist') {
+        const mix = await this.requestJson('jellyfin',
+          'Items/' + encodeURIComponent(rawId) + '/InstantMix?Limit=25', tokenHeader);
+        const mixItems = Array.isArray(mix.Items) ? mix.Items : [];
+        for (const mixItem of mixItems) {
+          if (mixItem && typeof mixItem.Id === 'string' && mixItem.Type === 'Audio') {
+            resolvedIds.push(mixItem.Id);
+            if (typeof mixItem.Name === 'string') names.push(mixItem.Name);
+          }
+        }
+        if (requiredMediaType && requiredMediaType !== 'Audio') {
+          throw new Error('A playback queue cannot mix audio and video items.');
+        }
+        requiredMediaType = 'Audio';
+        continue;
+      }
+      if (type === 'Series' || type === 'Season') {
+        throw new Error('A TV series or season is a container, not a playable episode. Use media_list_series_episodes and choose an episode.');
+      }
+      if (!PLAYABLE_JELLYFIN_ITEM_TYPES.has(type)) {
+        throw new Error('Jellyfin item type "' + (type || 'unknown') + '" cannot be started directly. Choose a movie, episode, music track, album, or artist.');
+      }
+      const itemMediaType = VIDEO_JELLYFIN_ITEM_TYPES.has(type) ? 'Video'
+        : AUDIO_JELLYFIN_ITEM_TYPES.has(type) ? 'Audio' : undefined;
+      if (itemMediaType) {
+        if (requiredMediaType && requiredMediaType !== itemMediaType) {
+          throw new Error('A playback queue cannot mix audio and video items.');
+        }
+        requiredMediaType = itemMediaType;
+      }
+      resolvedIds.push(rawId);
+      if (typeof item.Name === 'string') names.push(item.Name);
+    }
+
+    const uniqueIds = [...new Set(resolvedIds)].slice(0, 100);
+    if (uniqueIds.length === 0) throw new Error('Jellyfin did not return any playable tracks for that selection.');
+    // Resolve items first, then revalidate the chosen client immediately before
+    // issuing the remote command so an expired session is not selected from stale data.
+    const session = await this.requirePlaybackSession(sessionId);
+    if (Array.isArray(session.PlayableMediaTypes) && session.PlayableMediaTypes.length > 0 &&
+        requiredMediaType && !session.PlayableMediaTypes.includes(requiredMediaType)) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' does not advertise support for ' + requiredMediaType.toLowerCase() + ' playback.');
+    }
+
+    const query = new URLSearchParams({
+      playCommand,
+      itemIds: uniqueIds.join(','),
+    });
+    if (startPositionTicks !== undefined) query.set('startPositionTicks', String(startPositionTicks));
+    await this.request('jellyfin',
+      'Sessions/' + encodeURIComponent(sessionId) + '/Playing?' + query.toString(),
+      { method: 'POST', headers: tokenHeader });
+
+    return {
+      accepted: true,
+      sessionId,
+      deviceName: session.DeviceName || session.DeviceId || 'Unknown device',
+      client: session.Client,
+      playCommand,
+      itemIds: uniqueIds,
+      itemNames: names.slice(0, uniqueIds.length),
+      note: 'Jellyfin accepted the remote-play request. Check media_get_playback_sessions to confirm that the client began playback.',
+    };
+  }
+
+  async controlPlayback(
+    sessionId: string,
+    command: JellyfinPlaybackCommand,
+    seekPositionTicks?: number,
+    volume?: number,
+  ): Promise<unknown> {
+    await this.initialize();
+    const playstateCommands: JellyfinPlaystateCommand[] = [
+      'Stop', 'Pause', 'Unpause', 'NextTrack', 'PreviousTrack',
+      'Seek', 'Rewind', 'FastForward', 'PlayPause',
+    ];
+    const generalCommands: JellyfinGeneralPlaybackCommand[] = [
+      'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute', 'SetVolume',
+    ];
+    const isPlaystateCommand = playstateCommands.includes(command as JellyfinPlaystateCommand);
+    const isGeneralCommand = generalCommands.includes(command as JellyfinGeneralPlaybackCommand);
+    if (!isPlaystateCommand && !isGeneralCommand) throw new Error('Unsupported Jellyfin playback command.');
+
+    if (command === 'Seek' &&
+        (seekPositionTicks === undefined || !Number.isSafeInteger(seekPositionTicks) || seekPositionTicks < 0)) {
+      throw new Error('Seek requires a non-negative position in Jellyfin ticks (10,000,000 ticks per second).');
+    }
+    if (seekPositionTicks !== undefined && command !== 'Seek') {
+      throw new Error('The seek position is only valid with Seek.');
+    }
+    if (seekPositionTicks !== undefined &&
+        (!Number.isSafeInteger(seekPositionTicks) || seekPositionTicks < 0)) {
+      throw new Error('Seek position must be a non-negative safe integer in Jellyfin ticks.');
+    }
+    if (command === 'SetVolume' &&
+        (!Number.isInteger(volume) || volume! < 0 || volume! > 100)) {
+      throw new Error('SetVolume requires an integer volume between 0 and 100.');
+    }
+    if (volume !== undefined && command !== 'SetVolume') {
+      throw new Error('The volume value is only valid with SetVolume.');
+    }
+
+    const session = await this.requirePlaybackSession(
+      sessionId,
+      isPlaystateCommand,
+      isGeneralCommand ? command as JellyfinGeneralPlaybackCommand : undefined,
+    );
+    const token = this.requireConfigured('jellyfin').apiKey || '';
+    if (command === 'SetVolume') {
+      await this.request('jellyfin', 'Sessions/' + encodeURIComponent(sessionId) + '/Command', {
+        method: 'POST',
+        headers: { 'X-Emby-Token': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ Name: 'SetVolume', Arguments: { Volume: String(volume) } }),
+      });
+    } else if (isGeneralCommand) {
+      await this.request('jellyfin',
+        'Sessions/' + encodeURIComponent(sessionId) + '/Command/' + command,
+        { method: 'POST', headers: { 'X-Emby-Token': token } });
+    } else {
+      const query = new URLSearchParams();
+      if (command === 'Seek' && seekPositionTicks !== undefined) {
+        query.set('seekPositionTicks', String(seekPositionTicks));
+      }
+      const endpoint = 'Sessions/' + encodeURIComponent(sessionId) +
+        '/Playing/' + command + (query.toString() ? '?' + query.toString() : '');
+      await this.request('jellyfin', endpoint, {
+        method: 'POST',
+        headers: { 'X-Emby-Token': token },
+      });
+    }
+    return {
+      accepted: true,
+      sessionId,
+      deviceName: session.DeviceName || session.DeviceId || 'Unknown device',
+      client: session.Client,
+      command,
+      ...(command === 'Seek' ? { seekPositionTicks } : {}),
+      ...(command === 'SetVolume' ? { volume } : {}),
+    };
   }
 
   async searchMovies(term: string): Promise<unknown> {
@@ -825,7 +1137,7 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_list_series', {
-    description: 'Browse TV series already present in the configured Jellyfin library without requiring a search term. Results are sorted by title and paginated. Read-only.',
+    description: 'Browse TV series already present in the configured Jellyfin library without requiring a search term. Results are sorted by title and paginated. Use media_list_series_episodes with a returned series ID to get playable episode IDs. Read-only.',
     inputSchema: {
       limit: z.number().int().min(1).max(50).optional().describe('Page size, default 20, maximum 50'),
       startIndex: z.number().int().min(0).max(10_000_000).optional().describe('Zero-based item offset for the next page; use nextStartIndex from the previous result'),
@@ -856,11 +1168,55 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
     try { return toolJson(await store.listMusic(itemType || 'All', limit ?? 25, startIndex ?? 0)); } catch (error) { return toolError(error); }
   });
 
+  server.registerTool('media_list_series_episodes', {
+    description: 'List playable episodes for a TV series already in Jellyfin. Use the series item ID from media_search_library, then choose an episode ID for playback. Results are paginated and read-only.',
+    inputSchema: {
+      seriesId: z.string().min(1).max(128).describe('Jellyfin series item ID'),
+      limit: z.number().int().min(1).max(100).optional().describe('Page size, default 50, maximum 100'),
+      startIndex: z.number().int().min(0).max(10_000_000).optional().describe('Zero-based episode offset for pagination'),
+    },
+  }, async ({ seriesId, limit, startIndex }) => {
+    try { return toolJson(await store.listSeriesEpisodes(seriesId, limit ?? 50, startIndex ?? 0)); } catch (error) { return toolError(error); }
+  });
+
   server.registerTool('media_get_playback_sessions', {
-    description: 'List current Jellyfin playback sessions, including user, device, title, and paused state. Read-only.',
+    description: 'List Jellyfin client sessions and their device names, active state, current media, playable media types, and remote-control capabilities. Prefer isActive=true sessions. Use sessionId to target a device. Only sessions with supportsMediaControl=true can receive playback requests. Read-only.',
     inputSchema: {},
   }, async () => {
     try { return toolJson(await store.getPlaybackSessions()); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_get_desktop_web_url', {
+    description: 'Build the Jellyfin Web item-details URL for playback on the user’s own desktop browser. Use only when the user selected “this computer” and no matching controllable Jellyfin Web session exists. Open the returned URL with browser_control. This only opens the item page; the user may need to sign into Jellyfin Web once. After its session appears in media_get_playback_sessions, use media_play_item to start playback.',
+    inputSchema: {
+      itemId: z.string().min(1).max(128).describe('Jellyfin library item ID'),
+    },
+  }, async ({ itemId }) => {
+    try { return toolJson(await store.getDesktopWebUrl(itemId)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_play_item', {
+    description: 'Start one or more Jellyfin library items on a selected active, remote-capable Jellyfin client. First use media_get_playback_sessions and ask the user to choose a destination when needed. Pass the chosen sessionId and item IDs from Jellyfin search/browse results. Accepts movies, episodes, tracks, and albums; artist items are converted to a Jellyfin instant mix. Series/season containers are not playable: list episodes and select an episode. This changes playback on the chosen device.',
+    inputSchema: {
+      sessionId: z.string().min(1).max(128).describe('Target Jellyfin sessionId from media_get_playback_sessions'),
+      itemIds: z.array(z.string().min(1).max(128)).min(1).max(25).describe('Jellyfin item IDs selected from library search or browsing'),
+      playCommand: z.enum(['PlayNow', 'PlayNext', 'PlayLast']).optional().describe('PlayNow replaces the queue (default); PlayNext or PlayLast append to the current queue'),
+      startPositionTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe('Optional starting position in Jellyfin ticks (10,000,000 ticks per second)'),
+    },
+  }, async ({ sessionId, itemIds, playCommand, startPositionTicks }) => {
+    try { return toolJson(await store.playItem(sessionId, itemIds, playCommand || 'PlayNow', startPositionTicks)); } catch (error) { return toolError(error); }
+  });
+
+  server.registerTool('media_control_playback', {
+    description: 'Control playback on a selected Jellyfin client. Play-state commands (pause, resume, stop, seek, next/previous, rewind, fast-forward, play/pause) require the PlayState capability. Volume commands (volume up/down, mute, unmute, toggle mute, set volume 0-100) require the matching command in SupportedCommands. Seek requires positionTicks; SetVolume requires volume. This changes playback on the chosen device.',
+    inputSchema: {
+      sessionId: z.string().min(1).max(128).describe('Target Jellyfin sessionId from media_get_playback_sessions'),
+      command: z.enum(['Stop', 'Pause', 'Unpause', 'NextTrack', 'PreviousTrack', 'Seek', 'Rewind', 'FastForward', 'PlayPause', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute', 'SetVolume']),
+      seekPositionTicks: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().describe('Required for Seek; 10,000,000 ticks per second'),
+      volume: z.number().int().min(0).max(100).optional().describe('Required for SetVolume; integer between 0 and 100'),
+    },
+  }, async ({ sessionId, command, seekPositionTicks, volume }) => {
+    try { return toolJson(await store.controlPlayback(sessionId, command, seekPositionTicks, volume)); } catch (error) { return toolError(error); }
   });
 
   server.registerTool('media_get_download_queue', {
