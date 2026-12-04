@@ -875,6 +875,9 @@ export class MediaStackConfigStore {
       throw new Error('Start position must be a non-negative safe integer in Jellyfin ticks.');
     }
 
+    // Fail fast on an unavailable or unsupported destination before doing
+    // item lookups; the session is checked again just before the play request.
+    await this.requirePlaybackSession(sessionId);
     const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
     const resolvedIds: string[] = [];
     const names: string[] = [];
