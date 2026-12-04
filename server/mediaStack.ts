@@ -200,6 +200,41 @@ async function boundedResponseText(response: Response): Promise<string> {
   return text;
 }
 
+function upstreamErrorDetail(responseText: string): string {
+  const raw = responseText.trim();
+  if (!raw || raw.startsWith('<')) return '';
+
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const parts: string[] = [];
+      for (const key of ['Message', 'message', 'title', 'Title', 'detail', 'Detail', 'error', 'Error']) {
+        const value = parsed[key];
+        if (typeof value === 'string' && value.trim()) parts.push(value.trim());
+      }
+      const validationErrors = parsed.errors;
+      if (validationErrors && typeof validationErrors === 'object' && !Array.isArray(validationErrors)) {
+        for (const [field, value] of Object.entries(validationErrors as Record<string, unknown>)) {
+          const messages = Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') :
+            typeof value === 'string' ? [value] : [];
+          for (const message of messages) parts.push(field + ': ' + message);
+        }
+      }
+      if (parts.length) detail = [...new Set(parts)].join('; ');
+    } else if (typeof parsed === 'string') {
+      detail = parsed;
+    }
+  } catch {
+    // Non-JSON response bodies can still contain a useful concise error.
+  }
+
+  return detail
+    .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, 'Bearer [redacted]')
+    .replace(/("(?:X-Emby-Token|ApiKey|api_key|token|access_token|password)"\s*:\s*")[^"]*(")/gi, '$1[redacted]$2')
+    .slice(0, 1200);
+}
+
 function isRequestTimeout(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const candidate = error as Error & { code?: string; cause?: unknown };
@@ -388,8 +423,11 @@ export class MediaStackConfigStore {
       signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
     });
     const text = await boundedResponseText(response);
-    if (!response.ok && !options.allowHttpErrors) throw new Error(SERVICE_NAMES[id] +
-      ' returned HTTP ' + response.status + '. Check its URL and credentials.');
+    if (!response.ok && !options.allowHttpErrors) {
+      const detail = upstreamErrorDetail(text);
+      throw new Error(SERVICE_NAMES[id] + ' returned HTTP ' + response.status + '.' +
+        (detail ? ' Upstream detail: ' + detail : '') + ' Check its URL and credentials.');
+    }
     return { response, text };
   }
 
