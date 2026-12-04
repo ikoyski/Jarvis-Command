@@ -1303,7 +1303,7 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
       calls.push({ url, method: init?.method || 'GET', token: headers.get('X-Emby-Token') });
       if (url.pathname.endsWith('/Sessions')) {
         return new Response(JSON.stringify([{
-          Id: 'tv-session', DeviceName: 'Living Room TV', Client: 'Jellyfin Android TV',
+          Id: 'tv-session', UserId: '11111111-1111-4111-8111-111111111111', DeviceName: 'Living Room TV', Client: 'Jellyfin Android TV',
           SupportsMediaControl: true, PlayableMediaTypes: ['Audio', 'Video'],
           SupportedCommands: ['Play', 'PlayState'],
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -1339,6 +1339,8 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
     assert.equal(playCall.method, 'POST');
     assert.equal(playCall.url.searchParams.get('playCommand'), 'PlayNow');
     assert.equal(playCall.url.searchParams.get('itemIds'), 'movie-1');
+    const itemLookup = calls.find((call) => call.url.pathname.endsWith('/Items/movie-1'));
+    assert.equal(itemLookup?.url.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
     assert.ok(calls.every((call) => call.token === 'test-jellyfin-key'));
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -1352,7 +1354,7 @@ test('Media Stack preserves Jellyfin playback HTTP error details', async () => {
       const url = new URL(String(input));
       if (url.pathname.endsWith('/Sessions')) {
         return new Response(JSON.stringify([{
-          Id: 'desktop-session', DeviceName: 'Chrome', SupportsMediaControl: true,
+          Id: 'desktop-session', UserId: '11111111-1111-4111-8111-111111111111', DeviceName: 'Chrome', SupportsMediaControl: true,
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Items/movie-1')) {
@@ -1395,7 +1397,7 @@ test('Media Stack resolves a Jellyfin artist to an instant mix before remote pla
       calls.push(url);
       if (url.pathname.endsWith('/Sessions')) {
         return new Response(JSON.stringify([{
-          Id: 'music-session', DeviceName: 'Office speaker', Client: 'Jellyfin',
+          Id: 'music-session', UserId: '11111111-1111-4111-8111-111111111111', DeviceName: 'Office speaker', Client: 'Jellyfin',
           SupportsMediaControl: true, PlayableMediaTypes: ['Audio'], SupportedCommands: ['Play', 'PlayState'],
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
@@ -1431,7 +1433,11 @@ test('Media Stack resolves a Jellyfin artist to an instant mix before remote pla
     assert.deepEqual(result.itemNames, ['Papercut', 'In the End']);
     const playCall = calls.find((url) => url.pathname.endsWith('/Sessions/music-session/Playing'));
     assert.equal(playCall?.searchParams.get('itemIds'), 'track-1,track-2');
-    assert.ok(calls.some((url) => url.pathname.endsWith('/Items/artist-1/InstantMix')));
+    const artistLookup = calls.find((url) => url.pathname.endsWith('/Items/artist-1'));
+    const instantMixLookup = calls.find((url) => url.pathname.endsWith('/Items/artist-1/InstantMix'));
+    assert.equal(artistLookup?.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
+    assert.equal(instantMixLookup?.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
+    assert.ok(instantMixLookup);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -1557,7 +1563,7 @@ test('Media Stack refuses unsupported playback targets and non-playable TV conta
             SupportedCommands: ['Play', 'PlayState'],
           },
           {
-            Id: 'valid-session', DeviceName: 'Living Room TV',
+            Id: 'valid-session', UserId: '11111111-1111-4111-8111-111111111111', DeviceName: 'Living Room TV',
             IsActive: true, SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
             SupportedCommands: ['Play', 'PlayState'],
           },
