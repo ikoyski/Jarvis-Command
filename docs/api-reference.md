@@ -154,10 +154,10 @@ For qBittorrent, send `authMode: "credentials"` with `username` and `password`, 
 | `media_get_playback_sessions` | List Jellyfin client sessions and their remote-playback capabilities. |
 | `media_get_desktop_web_url` | Build a Jellyfin Web item-details URL for Browser Control when the desktop Web session is not yet online. Opening the URL does not itself start playback; the user may need to sign in. |
 | `media_play_item` | Send selected Jellyfin item IDs to a validated remote-capable client session. Artist IDs resolve to an instant mix; series/season containers must first be resolved to episodes. |
-| `media_control_playback` | Send a supported play-state command (pause, resume, stop, seek, rewind, fast-forward, next/previous, play/pause) to a client advertising `PlayState`. |
+| `media_control_playback` | Send play-state commands to clients advertising `PlayState`, or volume/mute general commands when that exact command appears in `supportedCommands`. `SetVolume` accepts an integer from 0 to 100. |
 | `media_get_download_queue`, `media_get_indexer_status`, `media_stack_status` | Read-only download, indexer, and service status. |
 
-Playback requests re-check that the selected session is still online and advertises `SupportsMediaControl`; controls additionally require the `PlayState` capability. The desktop destination is the user's normal Jellyfin Web browser session, not Playwright. Other destinations are online Jellyfin clients such as a TV, phone, or another computer. Sonarr, Radarr, Prowlarr, and qBittorrent operations remain read-only.
+Playback requests re-check that the selected session is still online and advertises `SupportsMediaControl`; play-state controls require the `PlayState` capability. Volume and mute commands require the corresponding general command in `SupportedCommands`. The desktop destination is the user's normal Jellyfin Web browser session, not Playwright. Other destinations are online Jellyfin clients such as a TV, phone, or another computer. Sonarr, Radarr, Prowlarr, and qBittorrent operations remain read-only.
 ### Run an MCP tool
 
 `POST /api/mcp/call`
