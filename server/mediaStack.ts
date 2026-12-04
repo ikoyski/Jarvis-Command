@@ -893,10 +893,10 @@ export class MediaStackConfigStore {
         throw new Error('A TV series or season is a container, not a playable episode. Use media_list_series_episodes and choose an episode.');
       }
       if (!PLAYABLE_JELLYFIN_ITEM_TYPES.has(type)) {
-        throw new Error('Jellyfin item type "' + (type || 'unknown') + '" cannot be started directly. Choose a movie, episode, music track, album, playlist, or artist.');
+        throw new Error('Jellyfin item type "' + (type || 'unknown') + '" cannot be started directly. Choose a movie, episode, music track, album, or artist.');
       }
       const itemMediaType = VIDEO_JELLYFIN_ITEM_TYPES.has(type) ? 'Video'
-        : AUDIO_JELLYFIN_ITEM_TYPES.has(type) || type === 'Playlist' ? 'Audio' : undefined;
+        : AUDIO_JELLYFIN_ITEM_TYPES.has(type) ? 'Audio' : undefined;
       if (itemMediaType) {
         if (requiredMediaType && requiredMediaType !== itemMediaType) {
           throw new Error('A playback queue cannot mix audio and video items.');
@@ -1129,7 +1129,7 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_get_playback_sessions', {
-    description: 'List active Jellyfin clients and their device names, current media, playable media types, and remote-control capabilities. Use sessionId to target a device. Only sessions with supportsMediaControl=true can receive playback requests. Read-only.',
+    description: 'List Jellyfin client sessions and their device names, active state, current media, playable media types, and remote-control capabilities. Prefer isActive=true sessions. Use sessionId to target a device. Only sessions with supportsMediaControl=true can receive playback requests. Read-only.',
     inputSchema: {},
   }, async () => {
     try { return toolJson(await store.getPlaybackSessions()); } catch (error) { return toolError(error); }
@@ -1145,7 +1145,7 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
   });
 
   server.registerTool('media_play_item', {
-    description: 'Start one or more Jellyfin library items on a selected remote-capable Jellyfin client. First use media_get_playback_sessions and ask the user to choose a destination when needed. Pass the chosen sessionId and item IDs from Jellyfin search/browse results. Accepts movies, episodes, tracks, albums, playlists; artist items are converted to a Jellyfin instant mix. Series/season containers are not playable: list episodes and select an episode. This changes playback on the chosen device.',
+    description: 'Start one or more Jellyfin library items on a selected active, remote-capable Jellyfin client. First use media_get_playback_sessions and ask the user to choose a destination when needed. Pass the chosen sessionId and item IDs from Jellyfin search/browse results. Accepts movies, episodes, tracks, and albums; artist items are converted to a Jellyfin instant mix. Series/season containers are not playable: list episodes and select an episode. This changes playback on the chosen device.',
     inputSchema: {
       sessionId: z.string().min(1).max(128).describe('Target Jellyfin sessionId from media_get_playback_sessions'),
       itemIds: z.array(z.string().min(1).max(128)).min(1).max(25).describe('Jellyfin item IDs selected from library search or browsing'),
