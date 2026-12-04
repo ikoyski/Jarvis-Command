@@ -1435,17 +1435,25 @@ test('Media Stack sends Jellyfin play-state commands only to sessions advertisin
   }
 });
 
-test('Media Stack refuses playback on devices without remote media-control support and refuses non-playable TV containers', async () => {
+test('Media Stack refuses unsupported playback targets and non-playable TV containers', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-guard-'));
   let itemLookups = 0;
+  let playRequests = 0;
   try {
     const fakeFetch: typeof fetch = async (input) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith('/Sessions')) {
-        return new Response(JSON.stringify([{
-          Id: 'unsupported-session', DeviceName: 'Read-only client',
-          SupportsMediaControl: false, SupportedCommands: [],
-        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify([
+          {
+            Id: 'unsupported-session', DeviceName: 'Read-only client',
+            SupportsMediaControl: false, SupportedCommands: [],
+          },
+          {
+            Id: 'valid-session', DeviceName: 'Living Room TV',
+            SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
+            SupportedCommands: ['Play', 'PlayState'],
+          },
+        ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Items/series-1')) {
         itemLookups += 1;
@@ -1453,11 +1461,9 @@ test('Media Stack refuses playback on devices without remote media-control suppo
           status: 200, headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.pathname.endsWith('/Items/movie-1')) {
-        itemLookups += 1;
-        return new Response(JSON.stringify({ Id: 'movie-1', Name: 'Example Movie', Type: 'Movie' }), {
-          status: 200, headers: { 'Content-Type': 'application/json' },
-        });
+      if (url.pathname.endsWith('/Sessions/valid-session/Playing')) {
+        playRequests += 1;
+        return new Response(null, { status: 204 });
       }
       return new Response('Not found', { status: 404 });
     };
@@ -1471,14 +1477,15 @@ test('Media Stack refuses playback on devices without remote media-control suppo
     });
 
     await assert.rejects(
-      store.playItem('unsupported-session', ['movie-1']),
-      /does not advertise remote media playback/i,
-    );
-    await assert.rejects(
       store.playItem('unsupported-session', ['series-1']),
       /does not advertise remote media playback/i,
     );
-    assert.equal(itemLookups, 0);
+    await assert.rejects(
+      store.playItem('valid-session', ['series-1']),
+      /series or season is a container.*choose an episode/i,
+    );
+    assert.equal(itemLookups, 1);
+    assert.equal(playRequests, 0);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
