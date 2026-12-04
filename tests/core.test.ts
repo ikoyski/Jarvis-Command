@@ -1449,8 +1449,13 @@ test('Media Stack refuses unsupported playback targets and non-playable TV conta
             SupportsMediaControl: false, SupportedCommands: [],
           },
           {
+            Id: 'inactive-session', DeviceName: 'Old browser session',
+            IsActive: false, SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
+            SupportedCommands: ['Play', 'PlayState'],
+          },
+          {
             Id: 'valid-session', DeviceName: 'Living Room TV',
-            SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
+            IsActive: true, SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
             SupportedCommands: ['Play', 'PlayState'],
           },
         ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -1479,6 +1484,10 @@ test('Media Stack refuses unsupported playback targets and non-playable TV conta
     await assert.rejects(
       store.playItem('unsupported-session', ['series-1']),
       /does not advertise remote media playback/i,
+    );
+    await assert.rejects(
+      store.playItem('inactive-session', ['series-1']),
+      /is no longer active/i,
     );
     await assert.rejects(
       store.playItem('valid-session', ['series-1']),
