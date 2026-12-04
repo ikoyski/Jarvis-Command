@@ -1076,7 +1076,7 @@ export class McpHubManager {
     await this.connectInMemoryMcp(
       'media-stack',
       'Media Stack MCP',
-      'Read-only access to Jellyfin, Sonarr, Radarr, Prowlarr, and qBittorrent through the configured service APIs.',
+      'Jellyfin library search, browsing, client discovery and explicit remote playback control, plus read-only Sonarr, Radarr, Prowlarr, and qBittorrent tools.',
       server
     );
   }
