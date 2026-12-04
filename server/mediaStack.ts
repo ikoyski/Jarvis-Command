@@ -186,6 +186,18 @@ async function boundedResponseText(response: Response): Promise<string> {
   return text;
 }
 
+function isRequestTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const candidate = error as Error & { code?: string; cause?: unknown };
+  if (
+    candidate.name === 'TimeoutError' ||
+    candidate.code === 'ETIMEDOUT' ||
+    candidate.code === 'UND_ERR_CONNECT_TIMEOUT' ||
+    /operation was aborted due to timeout|request timed out|timed out/i.test(candidate.message)
+  ) return true;
+  return candidate.cause !== undefined && isRequestTimeout(candidate.cause);
+}
+
 export class MediaStackConfigStore {
   private config = emptyConfig();
   private readonly registryFile: string;
@@ -350,7 +362,7 @@ export class MediaStackConfigStore {
   private async request(
     id: MediaStackServiceId,
     endpoint: string,
-    options: { method?: string; headers?: Record<string, string>; body?: string; allowHttpErrors?: boolean } = {}
+    options: { method?: string; headers?: Record<string, string>; body?: string; allowHttpErrors?: boolean; timeoutMs?: number } = {}
   ): Promise<{ response: Response; text: string }> {
     const config = this.requireConfigured(id);
     await assertResolvedHostAllowed(config.baseUrl);
@@ -359,7 +371,7 @@ export class MediaStackConfigStore {
       headers: { Accept: 'application/json', ...(options.headers || {}) },
       body: options.body,
       redirect: 'error',
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
     });
     const text = await boundedResponseText(response);
     if (!response.ok && !options.allowHttpErrors) throw new Error(SERVICE_NAMES[id] +
@@ -379,8 +391,28 @@ export class MediaStackConfigStore {
 
   private async requestSonarrLookupJson(endpoint: string, headers: Record<string, string>): Promise<any> {
     const maxAttempts = 3;
+    const timeoutMs = 12_000;
+    let timeoutFailures = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const result = await this.request('sonarr', endpoint, { headers, allowHttpErrors: true });
+      let result: { response: Response; text: string };
+      try {
+        result = await this.request('sonarr', endpoint, {
+          headers, allowHttpErrors: true, timeoutMs,
+        });
+      } catch (error) {
+        if (!isRequestTimeout(error)) throw error;
+        timeoutFailures += 1;
+        if (timeoutFailures >= 2 || attempt === maxAttempts) {
+          throw new Error(
+            "Sonarr's series metadata lookup timed out after " + Math.round(timeoutMs / 1000) + " seconds. " +
+            'Sonarr did not return a lookup response. Check Sonarr logs for SkyHookProxy or external metadata-provider timeout errors; ' +
+            'this does not by itself mean the local Sonarr API is unreachable.',
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** (attempt - 1))));
+        continue;
+      }
+
       if (result.response.status === 503) {
         if (attempt === maxAttempts) {
           throw new Error(
@@ -552,18 +584,67 @@ export class MediaStackConfigStore {
     };
   }
 
+  private async searchMusicArtists(term: string, limit: number): Promise<unknown[]> {
+    if (!term.trim() || term.trim().length > 160) {
+      throw new Error('Search term must contain 1 to 160 characters.');
+    }
+    const query = new URLSearchParams({
+      SearchTerm: term.trim(),
+      Limit: String(Math.max(1, Math.min(20, limit))),
+      SortBy: 'SortName',
+      SortOrder: 'Ascending',
+      Fields: 'Overview,ProductionYear,Genres',
+    });
+    const data = await this.requestJson('jellyfin', 'Artists?' + query.toString(),
+      { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' });
+    return (Array.isArray(data.Items) ? data.Items : []).map((item: any) => ({
+      id: item.Id,
+      name: item.Name,
+      type: item.Type || 'MusicArtist',
+      year: item.ProductionYear,
+      overview: typeof item.Overview === 'string' ? item.Overview.slice(0, 500) : undefined,
+      genres: Array.isArray(item.Genres) ? item.Genres.slice(0, 12) : undefined,
+      primaryImageTag: item.ImageTags?.Primary,
+    }));
+  }
+
   async searchMusic(
     term: string,
     itemType: 'All' | 'Track' | 'Album' | 'Artist' = 'All',
     limit = 10,
   ): Promise<unknown> {
-    const jellyfinType = ({
-      All: 'Music',
-      Track: 'Audio',
-      Album: 'MusicAlbum',
-      Artist: 'MusicArtist',
-    } as const)[itemType];
-    return this.searchLibrary(term, jellyfinType, limit);
+    await this.initialize();
+    const boundedLimit = Math.max(1, Math.min(20, limit));
+    if (itemType === 'Artist') return this.searchMusicArtists(term, boundedLimit);
+    if (itemType === 'Track') return this.searchLibrary(term, 'Audio', boundedLimit);
+    if (itemType === 'Album') return this.searchLibrary(term, 'MusicAlbum', boundedLimit);
+
+    // Keep the general item search for tracks and albums, but query Jellyfin's
+    // dedicated artist endpoint as well so band/artist-name searches are not
+    // dependent on /Items returning MusicArtist records.
+    const [mediaResults, artistResults] = await Promise.all([
+      this.searchLibrary(term, 'Music', boundedLimit),
+      this.searchMusicArtists(term, boundedLimit),
+    ]);
+    const merged = [
+      ...(Array.isArray(artistResults) ? artistResults : []),
+      ...(Array.isArray(mediaResults) ? mediaResults : []),
+    ] as Array<Record<string, unknown>>;
+    const seen = new Set<string>();
+    const unique = merged.filter((item) => {
+      const id = typeof item.id === 'string' ? item.id : '';
+      const key = id || String(item.type || '') + ':' + String(item.name || '').toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const normalizedTerm = term.trim().toLowerCase();
+    const matchRank = (item: Record<string, unknown>) => {
+      const name = typeof item.name === 'string' ? item.name.toLowerCase() : '';
+      return name === normalizedTerm ? 0 : name.startsWith(normalizedTerm) ? 1 : 2;
+    };
+    unique.sort((a, b) => matchRank(a) - matchRank(b));
+    return unique.slice(0, boundedLimit);
   }
 
   async listMusic(
