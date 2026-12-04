@@ -885,8 +885,12 @@ export class MediaStackConfigStore {
   private isValidJellyfinUserId(value: unknown): value is string {
     if (typeof value !== 'string') return false;
     const id = value.trim();
-    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) &&
-      id !== '00000000-0000-0000-0000-000000000000';
+    // Jellyfin serializes Guid values in compact N format (32 hex characters)
+    // for user IDs, while other integrations may provide the dashed D format.
+    const isCompactGuid = /^[0-9a-f]{32}$/i.test(id);
+    const isDashedGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    return (isCompactGuid || isDashedGuid) &&
+      id.replace(/-/g, '').toLowerCase() !== '00000000000000000000000000000000';
   }
 
   private async resolvePlaybackUserId(session: any): Promise<string> {

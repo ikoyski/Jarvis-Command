@@ -1367,7 +1367,7 @@ test('Media Stack resolves a Jellyfin playback session username through the User
         userLookups += 1;
         return new Response(JSON.stringify([
           { Id: '22222222-2222-4222-8222-222222222222', Name: 'another-user' },
-          { Id: '11111111-1111-4111-8111-111111111111', Name: 'Ikoyski' },
+          { Id: '11111111111141118111111111111111', Name: 'Ikoyski' },
         ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Items/movie-1')) {
@@ -1398,7 +1398,7 @@ test('Media Stack resolves a Jellyfin playback session username through the User
     assert.equal(userLookups, 2, 'resolve the user initially and revalidate the same identity before playback');
 
     const itemLookup = calls.find((call) => call.url.pathname.endsWith('/Items/movie-1'));
-    assert.equal(itemLookup?.url.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
+    assert.equal(itemLookup?.url.searchParams.get('userId'), '11111111111141118111111111111111');
     const playCall = calls.find((call) => call.url.pathname.endsWith('/Sessions/chrome-session/Playing'));
     assert.equal(playCall?.method, 'POST');
     assert.ok(calls.filter((call) => call.url.pathname.endsWith('/Users')).every((call) =>
