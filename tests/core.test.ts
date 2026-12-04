@@ -1558,6 +1558,11 @@ test('Media Stack refuses unsupported playback targets and non-playable TV conta
             SupportsMediaControl: false, SupportedCommands: [],
           },
           {
+            Id: 'missing-user-session', DeviceName: 'Session without user context',
+            IsActive: true, SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
+            SupportedCommands: ['Play', 'PlayState'],
+          },
+          {
             Id: 'inactive-session', DeviceName: 'Old browser session',
             IsActive: false, SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
             SupportedCommands: ['Play', 'PlayState'],
@@ -1597,6 +1602,10 @@ test('Media Stack refuses unsupported playback targets and non-playable TV conta
     await assert.rejects(
       store.playItem('inactive-session', ['series-1']),
       /is no longer active/i,
+    );
+    await assert.rejects(
+      store.playItem('missing-user-session', ['series-1']),
+      /did not provide a valid user ID/i,
     );
     await assert.rejects(
       store.playItem('valid-session', ['series-1']),
