@@ -882,6 +882,54 @@ export class MediaStackConfigStore {
     return session;
   }
 
+  private isValidJellyfinUserId(value: unknown): value is string {
+    if (typeof value !== 'string') return false;
+    const id = value.trim();
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) &&
+      id !== '00000000-0000-0000-0000-000000000000';
+  }
+
+  private async resolvePlaybackUserId(session: any): Promise<string> {
+    const sessionUserId = typeof session.UserId === 'string' ? session.UserId.trim() : '';
+    if (this.isValidJellyfinUserId(sessionUserId)) return sessionUserId;
+
+    const userName = typeof session.UserName === 'string' ? session.UserName.trim() : '';
+    if (!userName) {
+      throw new Error('The selected Jellyfin playback session did not provide a valid user ID or username. Jarvis cannot resolve user-specific library items.');
+    }
+
+    let users: unknown;
+    try {
+      users = await this.requestJson('jellyfin', 'Users', {
+        'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '',
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error('The selected Jellyfin playback session did not provide a valid user ID. Jarvis could not query Jellyfin’s Users API to resolve username "' +
+        userName + '": ' + detail);
+    }
+
+    if (!Array.isArray(users)) {
+      throw new Error('Jellyfin did not return a valid user list while resolving playback username "' + userName + '".');
+    }
+
+    // Match the complete username only; never guess from partial names or IDs.
+    const matches = users.filter((user: any) =>
+      user && typeof user.Name === 'string' && user.Name.trim().toLowerCase() === userName.toLowerCase());
+    if (matches.length === 0) {
+      throw new Error('Jellyfin’s Users API returned no exact username match for playback session user "' + userName + '".');
+    }
+    if (matches.length > 1) {
+      throw new Error('Jellyfin’s Users API returned multiple users matching playback session username "' + userName + '". Jarvis will not guess which account to use.');
+    }
+
+    const resolvedId = matches[0].Id;
+    if (!this.isValidJellyfinUserId(resolvedId)) {
+      throw new Error('Jellyfin matched playback username "' + userName + '" but did not return a valid user ID.');
+    }
+    return resolvedId.trim();
+  }
+
   async getDesktopWebUrl(itemId: string): Promise<{ url: string; serverId: string; itemId: string }> {
     await this.initialize();
     if (!itemId.trim() || itemId.length > 128) throw new Error('A valid Jellyfin item ID is required.');
@@ -917,10 +965,7 @@ export class MediaStackConfigStore {
     // The item-details endpoint is user-scoped. API-key authentication does
     // not establish a user context, so use the selected client's actual user.
     const initialSession = await this.requirePlaybackSession(sessionId);
-    const userId = typeof initialSession.UserId === 'string' ? initialSession.UserId.trim() : '';
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) || userId === '00000000-0000-0000-0000-000000000000') {
-      throw new Error('The selected Jellyfin playback session did not provide a valid user ID. Jarvis cannot resolve user-specific library items with the configured API key.');
-    }
+    const userId = await this.resolvePlaybackUserId(initialSession);
     const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
     const resolvedIds: string[] = [];
     const names: string[] = [];
@@ -974,7 +1019,8 @@ export class MediaStackConfigStore {
     // Resolve items first, then revalidate the chosen client immediately before
     // issuing the remote command so an expired session is not selected from stale data.
     const session = await this.requirePlaybackSession(sessionId);
-    if (session.UserId !== userId) {
+    const revalidatedUserId = await this.resolvePlaybackUserId(session);
+    if (revalidatedUserId !== userId) {
       throw new Error('The selected Jellyfin session changed users during playback preparation. Refresh the playback devices and try again.');
     }
     if (Array.isArray(session.PlayableMediaTypes) && session.PlayableMediaTypes.length > 0 &&
