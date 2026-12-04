@@ -824,7 +824,7 @@ test('Media Stack searches Jellyfin music tracks, albums, and artists', async ()
     assert.equal(results[0].trackNumber, 1);
     assert.equal(results[0].discNumber, 1);
     assert.deepEqual(results[0].genres, ['Alternative']);
-    assert.equal(requests[0].searchParams.get('SearchTerm'), 'Blue Monday');
+    assert.equal(requests[0].searchParams.get('searchTerm'), 'Blue Monday');
     assert.equal(requests[0].searchParams.get('IncludeItemTypes'), 'Audio,MusicAlbum,MusicArtist');
 
     await store.searchLibrary('Blue Monday');
