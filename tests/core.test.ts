@@ -1447,7 +1447,7 @@ test('Media Stack sends volume and mute commands only when the Jellyfin session 
         return new Response(JSON.stringify([{
           Id: 'tv-session', DeviceName: 'Living Room TV',
           IsActive: true, SupportsMediaControl: true,
-          SupportedCommands: ['VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute', 'SetVolume'],
+          SupportedCommands: ['VolumeUp', 'VolumeDown', 'Unmute', 'ToggleMute', 'SetVolume'],
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Sessions/tv-session/Command/VolumeUp') ||
@@ -1487,6 +1487,10 @@ test('Media Stack sends volume and mute commands only when the Jellyfin session 
     await assert.rejects(
       store.controlPlayback('tv-session', 'SetVolume', undefined, 101),
       /requires an integer volume between 0 and 100/i,
+    );
+    await assert.rejects(
+      store.controlPlayback('tv-session', 'Mute'),
+      /does not advertise the Mute volume-control command/i,
     );
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
