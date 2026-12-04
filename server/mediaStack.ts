@@ -914,9 +914,13 @@ export class MediaStackConfigStore {
       throw new Error('Start position must be a non-negative safe integer in Jellyfin ticks.');
     }
 
-    // Fail fast on an unavailable or unsupported destination before doing
-    // item lookups; the session is checked again just before the play request.
-    await this.requirePlaybackSession(sessionId);
+    // The item-details endpoint is user-scoped. API-key authentication does
+    // not establish a user context, so use the selected client's actual user.
+    const initialSession = await this.requirePlaybackSession(sessionId);
+    const userId = typeof initialSession.UserId === 'string' ? initialSession.UserId.trim() : '';
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
+      throw new Error('The selected Jellyfin playback session did not provide a valid user ID. Jarvis cannot resolve user-specific library items with the configured API key.');
+    }
     const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
     const resolvedIds: string[] = [];
     const names: string[] = [];
@@ -926,11 +930,14 @@ export class MediaStackConfigStore {
       if (typeof rawId !== 'string' || !rawId.trim() || rawId.length > 128) {
         throw new Error('Every playback item must have a valid Jellyfin item ID.');
       }
-      const item = await this.requestJson('jellyfin', 'Items/' + encodeURIComponent(rawId), tokenHeader);
+      const itemQuery = new URLSearchParams({ userId });
+      const item = await this.requestJson('jellyfin',
+        'Items/' + encodeURIComponent(rawId) + '?' + itemQuery.toString(), tokenHeader);
       const type = typeof item.Type === 'string' ? item.Type : '';
       if (type === 'MusicArtist') {
+        const mixQuery = new URLSearchParams({ Limit: '25', userId });
         const mix = await this.requestJson('jellyfin',
-          'Items/' + encodeURIComponent(rawId) + '/InstantMix?Limit=25', tokenHeader);
+          'Items/' + encodeURIComponent(rawId) + '/InstantMix?' + mixQuery.toString(), tokenHeader);
         const mixItems = Array.isArray(mix.Items) ? mix.Items : [];
         for (const mixItem of mixItems) {
           if (mixItem && typeof mixItem.Id === 'string' && mixItem.Type === 'Audio') {
@@ -967,6 +974,9 @@ export class MediaStackConfigStore {
     // Resolve items first, then revalidate the chosen client immediately before
     // issuing the remote command so an expired session is not selected from stale data.
     const session = await this.requirePlaybackSession(sessionId);
+    if (session.UserId !== userId) {
+      throw new Error('The selected Jellyfin session changed users during playback preparation. Refresh the playback devices and try again.');
+    }
     if (Array.isArray(session.PlayableMediaTypes) && session.PlayableMediaTypes.length > 0 &&
         requiredMediaType && !session.PlayableMediaTypes.includes(requiredMediaType)) {
       throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
