@@ -1047,6 +1047,7 @@ export class MediaStackConfigStore {
     const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
     const resolvedIds: string[] = [];
     const names: string[] = [];
+    const verificationItemIds: string[] = [];
     let requiredMediaType: 'Audio' | 'Video' | undefined;
 
     for (const rawId of [...new Set(itemIds)]) {
@@ -1065,6 +1066,7 @@ export class MediaStackConfigStore {
         for (const mixItem of mixItems) {
           if (mixItem && typeof mixItem.Id === 'string' && mixItem.Type === 'Audio') {
             resolvedIds.push(mixItem.Id);
+            verificationItemIds.push(mixItem.Id);
             if (typeof mixItem.Name === 'string') names.push(mixItem.Name);
           }
         }
@@ -1089,6 +1091,28 @@ export class MediaStackConfigStore {
         requiredMediaType = itemMediaType;
       }
       resolvedIds.push(rawId);
+      if (type === 'MusicAlbum') {
+        // Jellyfin reports the currently playing child track in NowPlayingItem,
+        // not necessarily the MusicAlbum container ID sent in the play request.
+        const albumTracksQuery = new URLSearchParams({
+          ParentId: rawId,
+          IncludeItemTypes: 'Audio',
+          Recursive: 'false',
+          SortBy: 'ParentIndexNumber,IndexNumber',
+          SortOrder: 'Ascending',
+          Limit: '500',
+          userId,
+        });
+        const albumTracks = await this.requestJson('jellyfin',
+          'Items?' + albumTracksQuery.toString(), tokenHeader);
+        for (const track of Array.isArray(albumTracks.Items) ? albumTracks.Items : []) {
+          if (track && typeof track.Id === 'string' && track.Type === 'Audio') {
+            verificationItemIds.push(track.Id);
+          }
+        }
+      } else {
+        verificationItemIds.push(rawId);
+      }
       if (typeof item.Name === 'string') names.push(item.Name);
     }
 
@@ -1116,8 +1140,12 @@ export class MediaStackConfigStore {
       'Sessions/' + encodeURIComponent(sessionId) + '/Playing?' + query.toString(),
       { method: 'POST', headers: tokenHeader });
 
+    const verificationIds = [...new Set([
+      ...uniqueIds,
+      ...verificationItemIds,
+    ])].slice(0, 500);
     const verification = playCommand === 'PlayNow'
-      ? await this.verifyPlaybackStarted(sessionId, uniqueIds)
+      ? await this.verifyPlaybackStarted(sessionId, verificationIds)
       : { status: 'not_checked' as const, reason: 'The item was queued rather than requested to start immediately.' };
 
     return {
