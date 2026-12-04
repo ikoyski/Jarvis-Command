@@ -1296,6 +1296,7 @@ test('Media Stack exposes Jellyfin playback sessions and builds a base-path-safe
 test('Media Stack starts playback on a selected Jellyfin session and verifies the item type and target capabilities', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-start-'));
   const calls: Array<{ url: URL; method: string; token: string | null }> = [];
+  let playbackStarted = false;
   try {
     const fakeFetch: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -1306,6 +1307,11 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
           Id: 'tv-session', UserId: '11111111-1111-4111-8111-111111111111', DeviceName: 'Living Room TV', Client: 'Jellyfin Android TV',
           SupportsMediaControl: true, PlayableMediaTypes: ['Audio', 'Video'],
           SupportedCommands: ['Play', 'PlayState'],
+          ...(playbackStarted ? {
+            NowPlayingItem: { Id: 'movie-1', Name: 'Interstellar', MediaType: 'Video' },
+            PlayState: { IsPaused: false, PositionTicks: 0 },
+            LastPlaybackCheckIn: '2026-12-04T04:00:00Z',
+          } : {}),
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Items/movie-1')) {
@@ -1314,6 +1320,7 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
         });
       }
       if (url.pathname.endsWith('/Sessions/tv-session/Playing')) {
+        playbackStarted = true;
         return new Response(null, { status: 204 });
       }
       return new Response('Not found', { status: 404 });
@@ -1329,11 +1336,15 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
 
     const result = await store.playItem('tv-session', ['movie-1'], 'PlayNow') as {
       accepted: boolean; deviceName: string; itemNames: string[]; itemIds: string[];
+      verification: { status: string; attempts: number; nowPlayingItemId?: string };
     };
     assert.equal(result.accepted, true);
     assert.equal(result.deviceName, 'Living Room TV');
     assert.deepEqual(result.itemNames, ['Interstellar']);
     assert.deepEqual(result.itemIds, ['movie-1']);
+    assert.equal(result.verification.status, 'confirmed');
+    assert.equal(result.verification.attempts, 1);
+    assert.equal(result.verification.nowPlayingItemId, 'movie-1');
     const playCall = calls.find((call) => call.url.pathname.endsWith('/Sessions/tv-session/Playing'));
     assert.ok(playCall);
     assert.equal(playCall.method, 'POST');
@@ -1351,6 +1362,7 @@ test('Media Stack resolves a Jellyfin playback session username through the User
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-user-fallback-'));
   const calls: Array<{ url: URL; method: string; token: string | null }> = [];
   let userLookups = 0;
+  let playbackStarted = false;
   try {
     const fakeFetch: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -1361,6 +1373,10 @@ test('Media Stack resolves a Jellyfin playback session username through the User
           Id: 'chrome-session', UserName: 'ikoyski', DeviceName: 'Desktop Chrome',
           SupportsMediaControl: true, PlayableMediaTypes: ['Video'],
           SupportedCommands: ['Play', 'PlayState'],
+          ...(playbackStarted ? {
+            NowPlayingItem: { Id: 'movie-1', Name: 'The Animatrix', MediaType: 'Video' },
+            PlayState: { IsPaused: false, PositionTicks: 0 },
+          } : {}),
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Users')) {
@@ -1376,6 +1392,7 @@ test('Media Stack resolves a Jellyfin playback session username through the User
         });
       }
       if (url.pathname.endsWith('/Sessions/chrome-session/Playing')) {
+        playbackStarted = true;
         return new Response(null, { status: 204 });
       }
       return new Response('Not found', { status: 404 });
@@ -1391,10 +1408,13 @@ test('Media Stack resolves a Jellyfin playback session username through the User
 
     const result = await store.playItem('chrome-session', ['movie-1']) as {
       accepted: boolean; itemIds: string[]; itemNames: string[];
+      verification: { status: string; nowPlayingItemId?: string };
     };
     assert.equal(result.accepted, true);
     assert.deepEqual(result.itemIds, ['movie-1']);
     assert.deepEqual(result.itemNames, ['The Animatrix']);
+    assert.equal(result.verification.status, 'confirmed');
+    assert.equal(result.verification.nowPlayingItemId, 'movie-1');
     assert.equal(userLookups, 2, 'resolve the user initially and revalidate the same identity before playback');
 
     const itemLookup = calls.find((call) => call.url.pathname.endsWith('/Items/movie-1'));
@@ -1497,6 +1517,7 @@ test('Media Stack preserves Jellyfin playback HTTP error details', async () => {
 test('Media Stack resolves a Jellyfin artist to an instant mix before remote playback', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-artist-'));
   const calls: URL[] = [];
+  let playbackStarted = false;
   try {
     const fakeFetch: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
@@ -1505,6 +1526,10 @@ test('Media Stack resolves a Jellyfin artist to an instant mix before remote pla
         return new Response(JSON.stringify([{
           Id: 'music-session', UserId: '11111111-1111-4111-8111-111111111111', DeviceName: 'Office speaker', Client: 'Jellyfin',
           SupportsMediaControl: true, PlayableMediaTypes: ['Audio'], SupportedCommands: ['Play', 'PlayState'],
+          ...(playbackStarted ? {
+            NowPlayingItem: { Id: 'track-1', Name: 'Papercut', MediaType: 'Audio' },
+            PlayState: { IsPaused: false, PositionTicks: 0 },
+          } : {}),
         }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Items/artist-1')) {
@@ -1519,6 +1544,7 @@ test('Media Stack resolves a Jellyfin artist to an instant mix before remote pla
         ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url.pathname.endsWith('/Sessions/music-session/Playing')) {
+        playbackStarted = true;
         return new Response(null, { status: 204 });
       }
       return new Response('Not found', { status: 404 });
