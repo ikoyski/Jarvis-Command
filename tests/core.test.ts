@@ -1575,6 +1575,78 @@ test('Media Stack resolves a Jellyfin artist to an instant mix before remote pla
   }
 });
 
+test('Media Stack confirms album playback when Jellyfin reports a child track as NowPlayingItem', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-album-'));
+  const calls: Array<{ url: URL; method: string; token: string | null }> = [];
+  let playbackStarted = false;
+  try {
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const headers = new Headers(init?.headers);
+      calls.push({ url, method: init?.method || 'GET', token: headers.get('X-Emby-Token') });
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'music-session', UserId: '11111111-1111-4111-8111-111111111111',
+          DeviceName: 'Desktop Chrome', Client: 'Jellyfin Web',
+          SupportsMediaControl: true, PlayableMediaTypes: ['Audio'],
+          SupportedCommands: ['Play', 'PlayState'],
+          ...(playbackStarted ? {
+            NowPlayingItem: { Id: 'track-1', Name: 'Papercut', MediaType: 'Audio' },
+            PlayState: { IsPaused: false, PositionTicks: 0 },
+          } : {}),
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/album-1')) {
+        return new Response(JSON.stringify({
+          Id: 'album-1', Name: 'Hybrid Theory', Type: 'MusicAlbum',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items') && url.searchParams.get('ParentId') === 'album-1') {
+        return new Response(JSON.stringify({ Items: [
+          { Id: 'track-1', Name: 'Papercut', Type: 'Audio' },
+          { Id: 'track-2', Name: 'One Step Closer', Type: 'Audio' },
+        ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Sessions/music-session/Playing')) {
+        playbackStarted = true;
+        return new Response(null, { status: 204 });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    const result = await store.playItem('music-session', ['album-1'], 'PlayNow') as {
+      accepted: boolean;
+      itemIds: string[];
+      itemNames: string[];
+      verification: { status: string; nowPlayingItemId?: string; nowPlayingItem?: string };
+    };
+    assert.equal(result.accepted, true);
+    assert.deepEqual(result.itemIds, ['album-1']);
+    assert.deepEqual(result.itemNames, ['Hybrid Theory']);
+    assert.equal(result.verification.status, 'confirmed');
+    assert.equal(result.verification.nowPlayingItemId, 'track-1');
+    assert.equal(result.verification.nowPlayingItem, 'Papercut');
+
+    const albumTracksLookup = calls.find((call) =>
+      call.url.pathname.endsWith('/Items') && call.url.searchParams.get('ParentId') === 'album-1');
+    assert.equal(albumTracksLookup?.url.searchParams.get('IncludeItemTypes'), 'Audio');
+    assert.equal(albumTracksLookup?.url.searchParams.get('userId'), '11111111-1111-4111-8111-111111111111');
+    const playCall = calls.find((call) => call.url.pathname.endsWith('/Sessions/music-session/Playing'));
+    assert.equal(playCall?.url.searchParams.get('itemIds'), 'album-1');
+    assert.ok(calls.every((call) => call.token === 'test-jellyfin-key'));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack sends Jellyfin play-state commands only to sessions advertising PlayState', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-controls-'));
   const calls: Array<{ url: URL; method: string }> = [];
