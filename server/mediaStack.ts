@@ -918,7 +918,7 @@ export class MediaStackConfigStore {
     // not establish a user context, so use the selected client's actual user.
     const initialSession = await this.requirePlaybackSession(sessionId);
     const userId = typeof initialSession.UserId === 'string' ? initialSession.UserId.trim() : '';
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(userId)) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId) && userId !== '00000000-0000-0000-0000-000000000000') {
       throw new Error('The selected Jellyfin playback session did not provide a valid user ID. Jarvis cannot resolve user-specific library items with the configured API key.');
     }
     const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
