@@ -208,12 +208,13 @@ function upstreamErrorDetail(responseText: string): string {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const payload = parsed as Record<string, unknown>;
       const parts: string[] = [];
       for (const key of ['Message', 'message', 'title', 'Title', 'detail', 'Detail', 'error', 'Error']) {
-        const value = parsed[key];
+        const value = payload[key];
         if (typeof value === 'string' && value.trim()) parts.push(value.trim());
       }
-      const validationErrors = parsed.errors;
+      const validationErrors = payload.errors;
       if (validationErrors && typeof validationErrors === 'object' && !Array.isArray(validationErrors)) {
         for (const [field, value] of Object.entries(validationErrors as Record<string, unknown>)) {
           const messages = Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') :
