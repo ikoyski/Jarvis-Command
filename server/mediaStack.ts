@@ -194,10 +194,44 @@ function serviceUrl(config: MediaServiceConfig, endpoint: string): string {
   const base = config.baseUrl.endsWith('/') ? config.baseUrl : config.baseUrl + '/';
   return new URL(endpoint.replace(/^\/+/, ''), base).toString();
 }
-async function boundedResponseText(response: Response): Promise<string> {
-  const text = await response.text();
-  if (text.length > 1024 * 1024) throw new Error('The media service response exceeded the 1 MB safety limit.');
-  return text;
+async function boundedResponseText(response: Response, maxBytes = 1024 * 1024): Promise<string> {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error('The media service response exceeded the ' +
+      Math.ceil(maxBytes / (1024 * 1024)) + ' MB safety limit.');
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new Error('The media service response exceeded the ' +
+        Math.ceil(maxBytes / (1024 * 1024)) + ' MB safety limit.');
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytesRead = 0;
+  let text = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytesRead += value.byteLength;
+      if (bytesRead > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('The media service response exceeded the ' +
+          Math.ceil(maxBytes / (1024 * 1024)) + ' MB safety limit.');
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function upstreamErrorDetail(responseText: string): string {
@@ -412,7 +446,7 @@ export class MediaStackConfigStore {
   private async request(
     id: MediaStackServiceId,
     endpoint: string,
-    options: { method?: string; headers?: Record<string, string>; body?: string; allowHttpErrors?: boolean; timeoutMs?: number } = {}
+    options: { method?: string; headers?: Record<string, string>; body?: string; allowHttpErrors?: boolean; timeoutMs?: number; maxResponseBytes?: number } = {}
   ): Promise<{ response: Response; text: string }> {
     const config = this.requireConfigured(id);
     await assertResolvedHostAllowed(config.baseUrl);
@@ -423,7 +457,7 @@ export class MediaStackConfigStore {
       redirect: 'error',
       signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
     });
-    const text = await boundedResponseText(response);
+    const text = await boundedResponseText(response, options.maxResponseBytes ?? 1024 * 1024);
     if (!response.ok && !options.allowHttpErrors) {
       const detail = upstreamErrorDetail(text);
       throw new Error(SERVICE_NAMES[id] + ' returned HTTP ' + response.status + '.' +
@@ -820,6 +854,10 @@ export class MediaStackConfigStore {
     const result = await this.request('jellyfin', 'Sessions', {
       headers: { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' },
       timeoutMs,
+      // Jellyfin can return many sessions with expanded NowPlayingItem metadata.
+      // Keep this endpoint bounded, but do not let the generic 1 MB media cap
+      // prevent playback controls from reading an otherwise valid session list.
+      maxResponseBytes: 8 * 1024 * 1024,
     });
     let data: unknown;
     try { data = result.text ? JSON.parse(result.text) : []; }
