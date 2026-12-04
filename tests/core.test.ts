@@ -778,28 +778,50 @@ test('Media Stack browses the full Jellyfin TV series library without a search t
   }
 });
 
-test('Media Stack searches Jellyfin music tracks, albums, and artists', async () => {
+test('Media Stack searches tracks and albums and finds artist names through Jellyfin Artists', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-music-'));
   const requests: URL[] = [];
   try {
     const fakeFetch: typeof fetch = async (input) => {
       const url = new URL(String(input));
       requests.push(url);
-      return new Response(JSON.stringify({
-        Items: [{
-          Id: 'track-1',
-          Name: 'Blue Monday',
-          Type: 'Audio',
-          ProductionYear: 1983,
-          Artists: ['New Order'],
-          Album: 'Power, Corruption & Lies',
-          AlbumArtist: 'New Order',
-          IndexNumber: 1,
-          ParentIndexNumber: 1,
-          RunTimeTicks: 2400000000,
-          Genres: ['Alternative'],
-        }],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url.pathname === '/Artists') {
+        return new Response(JSON.stringify({
+          Items: [{
+            Id: 'queen-artist', Name: 'Queen', Type: 'MusicArtist',
+            ProductionYear: 1970, Genres: ['Rock'], Overview: 'British rock band',
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      const includeTypes = url.searchParams.get('IncludeItemTypes');
+      const items = includeTypes === 'Audio'
+        ? [{
+            Id: 'track-1', Name: 'Bohemian Rhapsody', Type: 'Audio',
+            Artists: ['Queen'], Album: 'A Night at the Opera', AlbumArtist: 'Queen',
+            IndexNumber: 11, ParentIndexNumber: 1, RunTimeTicks: 3540000000,
+            Genres: ['Rock'],
+          }]
+        : includeTypes === 'MusicAlbum'
+          ? [{
+              Id: 'album-1', Name: 'A Night at the Opera', Type: 'MusicAlbum',
+              AlbumArtist: 'Queen', ProductionYear: 1975, Genres: ['Rock'],
+            }]
+          : [
+              { Id: 'queen-artist', Name: 'Queen', Type: 'MusicArtist', Genres: ['Rock'] },
+              {
+                Id: 'track-1', Name: 'Bohemian Rhapsody', Type: 'Audio',
+                Artists: ['Queen'], Album: 'A Night at the Opera', AlbumArtist: 'Queen',
+                IndexNumber: 11, ParentIndexNumber: 1, RunTimeTicks: 3540000000,
+                Genres: ['Rock'],
+              },
+              {
+                Id: 'album-1', Name: 'A Night at the Opera', Type: 'MusicAlbum',
+                AlbumArtist: 'Queen', ProductionYear: 1975, Genres: ['Rock'],
+              },
+            ];
+      return new Response(JSON.stringify({ Items: items }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
     };
     const store = new MediaStackConfigStore({
       dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
@@ -810,25 +832,44 @@ test('Media Stack searches Jellyfin music tracks, albums, and artists', async ()
       apiKey: 'test-jellyfin-key',
     });
 
-    const results = await store.searchMusic('Blue Monday', 'All', 10) as Array<{
-      id: string; name: string; type: string; artists?: string[]; album?: string; albumArtist?: string;
-      trackNumber?: number; discNumber?: number; genres?: string[];
+    const results = await store.searchMusic('Queen', 'All', 10) as Array<{
+      id: string; name: string; type: string; artists?: string[]; album?: string;
+      albumArtist?: string; trackNumber?: number; discNumber?: number; genres?: string[];
     }>;
-    assert.equal(results.length, 1);
-    assert.equal(results[0].id, 'track-1');
-    assert.equal(results[0].name, 'Blue Monday');
-    assert.equal(results[0].type, 'Audio');
-    assert.deepEqual(results[0].artists, ['New Order']);
-    assert.equal(results[0].album, 'Power, Corruption & Lies');
-    assert.equal(results[0].albumArtist, 'New Order');
-    assert.equal(results[0].trackNumber, 1);
-    assert.equal(results[0].discNumber, 1);
-    assert.deepEqual(results[0].genres, ['Alternative']);
-    assert.equal(requests[0].searchParams.get('searchTerm'), 'Blue Monday');
-    assert.equal(requests[0].searchParams.get('IncludeItemTypes'), 'Audio,MusicAlbum,MusicArtist');
+    assert.equal(results.length, 3);
+    assert.equal(results[0].id, 'queen-artist');
+    assert.equal(results[0].name, 'Queen');
+    assert.equal(results[0].type, 'MusicArtist');
+    assert.equal(results[1].id, 'track-1');
+    assert.equal(results[1].name, 'Bohemian Rhapsody');
+    assert.deepEqual(results[1].artists, ['Queen']);
+    assert.equal(results[1].album, 'A Night at the Opera');
+    assert.equal(results[1].albumArtist, 'Queen');
+    assert.equal(results[1].trackNumber, 11);
+    assert.equal(results[1].discNumber, 1);
+    assert.equal(results[2].id, 'album-1');
+    assert.equal(results[2].type, 'MusicAlbum');
+
+    const artists = await store.searchMusic('Queen', 'Artist', 10) as Array<{ id: string; name: string }>;
+    assert.equal(artists[0].id, 'queen-artist');
+    const tracks = await store.searchMusic('Bohemian Rhapsody', 'Track', 10) as Array<{ type: string }>;
+    assert.equal(tracks[0].type, 'Audio');
+    const albums = await store.searchMusic('A Night at the Opera', 'Album', 10) as Array<{ type: string }>;
+    assert.equal(albums[0].type, 'MusicAlbum');
+
+    const artistRequests = requests.filter((url) => url.pathname === '/Artists');
+    assert.ok(artistRequests.length >= 2);
+    assert.equal(artistRequests[0].searchParams.get('SearchTerm'), 'Queen');
+    const itemSearchRequests = requests.filter((url) => url.pathname === '/Items' && url.searchParams.has('searchTerm'));
+    assert.ok(itemSearchRequests.some((url) => url.searchParams.get('IncludeItemTypes') === 'Audio,MusicAlbum,MusicArtist'));
+    assert.ok(itemSearchRequests.some((url) => url.searchParams.get('IncludeItemTypes') === 'Audio'));
+    assert.ok(itemSearchRequests.some((url) => url.searchParams.get('IncludeItemTypes') === 'MusicAlbum'));
 
     await store.searchLibrary('Blue Monday');
-    assert.equal(requests[1].searchParams.get('IncludeItemTypes'), 'Movie,Series,Episode,Audio,MusicAlbum,MusicArtist');
+    const generalSearch = requests.find((url) =>
+      url.pathname === '/Items' && url.searchParams.get('searchTerm') === 'Blue Monday'
+    );
+    assert.equal(generalSearch?.searchParams.get('IncludeItemTypes'), 'Movie,Series,Episode,Audio,MusicAlbum,MusicArtist');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -892,6 +933,62 @@ test('Media Stack browses Jellyfin music without a search term and paginates eac
     }
     assert.equal(requests[0].searchParams.get('StartIndex'), '0');
     assert.equal(requests[0].searchParams.get('Limit'), '1');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack retries a timed-out Sonarr series lookup once', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-sonarr-timeout-retry-'));
+  let calls = 0;
+  try {
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      if (calls === 1) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      return new Response(JSON.stringify([{ title: 'The Mandalorian', year: 2019, tvdbId: 361753 }]), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('sonarr', {
+      baseUrl: 'http://192.168.0.25:8989',
+      apiKey: 'test-sonarr-key',
+    });
+
+    const result = await store.searchSeries('The Mandalorian') as Array<{ title: string; tvdbId: number }>;
+    assert.equal(calls, 2);
+    assert.equal(result[0].title, 'The Mandalorian');
+    assert.equal(result[0].tvdbId, 361753);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Media Stack reports repeated Sonarr lookup timeouts with actionable diagnostics', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-sonarr-timeout-'));
+  let calls = 0;
+  try {
+    const fakeFetch: typeof fetch = async () => {
+      calls += 1;
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('sonarr', {
+      baseUrl: 'http://192.168.0.25:8989',
+      apiKey: 'test-sonarr-key',
+    });
+
+    await assert.rejects(
+      store.searchSeries('The Mandalorian'),
+      /series metadata lookup timed out after 12 seconds.*SkyHookProxy/is,
+    );
+    assert.equal(calls, 2);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
