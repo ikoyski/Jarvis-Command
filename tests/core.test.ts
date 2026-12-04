@@ -1345,6 +1345,47 @@ test('Media Stack starts playback on a selected Jellyfin session and verifies th
   }
 });
 
+test('Media Stack preserves Jellyfin playback HTTP error details', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-http-error-'));
+  try {
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/Sessions')) {
+        return new Response(JSON.stringify([{
+          Id: 'desktop-session', DeviceName: 'Chrome', SupportsMediaControl: true,
+        }]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Items/movie-1')) {
+        return new Response(JSON.stringify({
+          Id: 'movie-1', Name: 'The Animatrix', Type: 'Movie',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname.endsWith('/Sessions/desktop-session/Playing')) {
+        return new Response(JSON.stringify({
+          title: 'One or more validation errors occurred.',
+          errors: { itemIds: ['The selected item cannot be played by this session.'] },
+        }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } });
+      }
+      return new Response('Not found', { status: 404 });
+    };
+    const store = new MediaStackConfigStore({
+      dataDir: dir, encryptionKey: crypto.randomBytes(32), fetchImpl: fakeFetch,
+    });
+    await store.initialize();
+    await store.updateService('jellyfin', {
+      baseUrl: 'http://192.168.0.25:8096',
+      apiKey: 'test-jellyfin-key',
+    });
+
+    await assert.rejects(
+      store.playItem('desktop-session', ['movie-1'], 'PlayNow'),
+      /Jellyfin returned HTTP 400.*One or more validation errors occurred.*itemIds: The selected item cannot be played by this session/i,
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('Media Stack resolves a Jellyfin artist to an instant mix before remote playback', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-playback-artist-'));
   const calls: URL[] = [];
