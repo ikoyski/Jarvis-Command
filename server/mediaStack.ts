@@ -52,7 +52,7 @@ type JellyfinPlaystateCommand =
   | 'Seek' | 'Rewind' | 'FastForward' | 'PlayPause';
 
 const PLAYABLE_JELLYFIN_ITEM_TYPES = new Set([
-  'Movie', 'Episode', 'Audio', 'MusicVideo', 'MusicAlbum', 'Playlist',
+  'Movie', 'Episode', 'Audio', 'MusicVideo', 'MusicAlbum',
 ]);
 const VIDEO_JELLYFIN_ITEM_TYPES = new Set(['Movie', 'Episode', 'MusicVideo']);
 const AUDIO_JELLYFIN_ITEM_TYPES = new Set(['Audio', 'MusicAlbum']);
@@ -814,6 +814,10 @@ export class MediaStackConfigStore {
     if (!session) {
       throw new Error('That Jellyfin playback session is no longer available. Refresh the playback devices and try again.');
     }
+    if (session.IsActive === false) {
+      throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
+        ' is no longer active. Refresh the playback devices and choose an online client.');
+    }
     if (session.SupportsMediaControl !== true) {
       throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
         ' does not advertise remote media playback. Choose a device that supports media control.');
@@ -858,7 +862,6 @@ export class MediaStackConfigStore {
       throw new Error('Start position must be a non-negative safe integer in Jellyfin ticks.');
     }
 
-    const session = await this.requirePlaybackSession(sessionId);
     const tokenHeader = { 'X-Emby-Token': this.requireConfigured('jellyfin').apiKey || '' };
     const resolvedIds: string[] = [];
     const names: string[] = [];
@@ -906,6 +909,9 @@ export class MediaStackConfigStore {
 
     const uniqueIds = [...new Set(resolvedIds)].slice(0, 100);
     if (uniqueIds.length === 0) throw new Error('Jellyfin did not return any playable tracks for that selection.');
+    // Resolve items first, then revalidate the chosen client immediately before
+    // issuing the remote command so an expired session is not selected from stale data.
+    const session = await this.requirePlaybackSession(sessionId);
     if (Array.isArray(session.PlayableMediaTypes) && session.PlayableMediaTypes.length > 0 &&
         requiredMediaType && !session.PlayableMediaTypes.includes(requiredMediaType)) {
       throw new Error((session.DeviceName || session.Client || 'This Jellyfin client') +
