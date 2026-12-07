@@ -62,7 +62,7 @@ interface CctvHlsPlayerProps {
   entityId: string;
   name: string;
   focused: boolean;
-  onError: () => void;
+  onError: (entityId: string) => void;
 }
 
 function CctvHlsPlayer({ entityId, name, focused, onError }: CctvHlsPlayerProps) {
@@ -78,7 +78,7 @@ function CctvHlsPlayer({ entityId, name, focused, onError }: CctvHlsPlayerProps)
     let hls: Hls | null = null;
 
     const handleVideoError = () => {
-      if (!disposed) onError();
+      if (!disposed) onError(entityId);
     };
 
     const start = async () => {
@@ -98,7 +98,7 @@ function CctvHlsPlayer({ entityId, name, focused, onError }: CctvHlsPlayerProps)
             backBufferLength: 12,
           });
           hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (data.fatal && !disposed) onError();
+            if (data.fatal && !disposed) onError(entityId);
           });
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             void video.play().catch(() => undefined);
@@ -111,10 +111,10 @@ function CctvHlsPlayer({ entityId, name, focused, onError }: CctvHlsPlayerProps)
             void video.play().catch(() => undefined);
           }, { once: true });
         } else {
-          onError();
+          onError(entityId);
         }
       } catch (error) {
-        if (!disposed && !(error instanceof Error && error.name === 'AbortError')) onError();
+        if (!disposed && !(error instanceof Error && error.name === 'AbortError')) onError(entityId);
       }
     };
 
@@ -381,6 +381,10 @@ export function CctvViewer({
     });
   };
 
+  const reportStreamError = useCallback((entityId: string) => {
+    setStreamErrors(current => ({ ...current, [entityId]: true }));
+  }, []);
+
   const retryStream = (entityId: string) => {
     setStreamErrors(current => {
       const copy = { ...current };
@@ -431,7 +435,7 @@ export function CctvViewer({
         entityId={entityId}
         name={name}
         focused={focusedView}
-        onError={() => setStreamErrors(current => ({ ...current, [entityId]: true }))}
+        onError={reportStreamError}
       />
     );
   };
