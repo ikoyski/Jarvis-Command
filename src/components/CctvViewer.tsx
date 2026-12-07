@@ -49,13 +49,38 @@ async function startCctvHlsSession(entityId: string, signal: AbortSignal): Promi
   return await response.json() as CctvHlsSessionResponse;
 }
 
+const activeCctvHlsSessions = new Set<string>();
+
 function closeCctvHlsSession(streamId: string | null): void {
   if (!streamId) return;
+  activeCctvHlsSessions.delete(streamId);
   void fetch('/api/cctv/hls/' + encodeURIComponent(streamId), {
     method: 'DELETE',
     credentials: 'same-origin',
     keepalive: true,
   }).catch(() => undefined);
+}
+
+function releaseCctvHlsSessionsOnPageHide(): void {
+  for (const streamId of activeCctvHlsSessions) {
+    const closeUrl = '/api/cctv/hls/' + encodeURIComponent(streamId) + '/close';
+    const beaconQueued = typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function'
+      ? navigator.sendBeacon(closeUrl, new Blob([], { type: 'text/plain' }))
+      : false;
+
+    if (!beaconQueued) {
+      void fetch('/api/cctv/hls/' + encodeURIComponent(streamId), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        keepalive: true,
+      }).catch(() => undefined);
+    }
+  }
+  activeCctvHlsSessions.clear();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', releaseCctvHlsSessionsOnPageHide);
 }
 
 interface CctvHlsPlayerProps {
@@ -85,6 +110,7 @@ function CctvHlsPlayer({ entityId, name, focused, onError }: CctvHlsPlayerProps)
       try {
         const session = await startCctvHlsSession(entityId, controller.signal);
         streamId = session.streamId;
+        activeCctvHlsSessions.add(streamId);
         if (disposed) {
           closeCctvHlsSession(streamId);
           return;
@@ -203,6 +229,7 @@ function CctvSnapshot({ entityId, retryVersion, onRetry }: CctvSnapshotProps) {
       try {
         const session = await startCctvHlsSession(entityId, controller.signal);
         streamId = session.streamId;
+        activeCctvHlsSessions.add(streamId);
         if (disposed) {
           closeCctvHlsSession(streamId);
           return;
