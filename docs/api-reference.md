@@ -180,15 +180,16 @@ The response includes the execution log, parsed result, current Home Assistant e
 
 ## CCTV Viewer API
 
-All CCTV routes are same-origin Jarvis endpoints and require the existing authenticated Jarvis browser session. The backend uses `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN`; neither credential is returned to the browser.
+All CCTV routes are same-origin Jarvis endpoints and require the existing authenticated Jarvis browser session. The backend uses `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN`; neither credential nor Home Assistant's per-stream HLS token is returned to the browser.
 
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/cctv/cameras` | Returns the fixed ten-camera allowlist and configured stream limit. |
 | `GET /api/cctv/status` | Checks Home Assistant `GET /api/` with the configured Bearer token and reports connection state plus active stream count. |
-| `GET /api/cctv/cameras/:entityId/snapshot` | Returns a bounded image response (maximum 2 MiB) for an approved camera. |
-| `GET /api/cctv/cameras/:entityId/stream` | Proxies the Home Assistant multipart MJPEG stream without buffering the full stream. |
+| `POST /api/cctv/cameras/:entityId/hls` | Starts an HLS stream through Home Assistant's authenticated WebSocket `camera/stream` command and returns a Jarvis-local playlist URL plus an opaque session ID. |
+| `GET /api/cctv/hls/:sessionId/:resourceId` | Proxies an HLS playlist or media resource from Home Assistant; playlist resource URLs are rewritten to same-origin Jarvis routes. |
+| `DELETE /api/cctv/hls/:sessionId` | Releases a Jarvis HLS proxy session when the player closes. |
+| `GET /api/cctv/cameras/:entityId/snapshot` | Returns a bounded image response (maximum 2 MiB) for an approved camera using Home Assistant's snapshot endpoint. |
+| `GET /api/cctv/cameras/:entityId/stream` | Legacy multipart MJPEG proxy retained for compatibility; the CCTV Viewer uses the HLS routes instead. |
 
-The stream route accepts only entity IDs in `src/config/cctv.ts`. The default global stream limit is 10 and can be configured with `CCTV_MAX_CONCURRENT_STREAMS` (values are clamped to 1–10). A limit response is HTTP 429 with `Retry-After`. Upstream connections are aborted when the browser disconnects or the viewer unmounts.
-
-The stream route uses the configured Home Assistant Bearer token. The status endpoint checks that token against `GET /api/`; it does not substitute a camera-specific query token. A Home Assistant 401/403 is surfaced as an authentication failure rather than silently changing authentication modes.
+The HLS start and resource routes accept only camera entity IDs in `src/config/cctv.ts` and playlist resources within the configured Home Assistant `/api/hls/` origin. Home Assistant access credentials and stream tokens remain server-side. The global stream limit defaults to 10 and can be configured with `CCTV_MAX_CONCURRENT_STREAMS` (values are clamped to 1–10). A limit response is HTTP 429 with `Retry-After`. Browser disconnects and player unmounts release the proxy session; inactive sessions are also expired automatically.
