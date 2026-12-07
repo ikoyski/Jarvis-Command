@@ -307,7 +307,7 @@ export class JarvisOAuthManager {
         }
         const customHeaders = item.customHeaders && typeof item.customHeaders === 'object'
           ? Object.fromEntries(Object.entries(item.customHeaders).filter(([key, value]) =>
-              /^[a-zA-Z0-9-]+$/.test(key) && typeof value === 'string' && value.length > 0 && !/[\\r\\n]/.test(value)
+              /^[a-zA-Z0-9-]+$/.test(key) && typeof value === 'string' && value.length > 0 && !/[\r\n]/.test(value)
             ))
           : undefined;
         this.remoteServers.set(item.id, {
@@ -375,7 +375,7 @@ export class JarvisOAuthManager {
     const customHeaders = input.customHeaders
       ? Object.fromEntries(Object.entries(input.customHeaders).filter(([key, value]) =>
           /^[a-zA-Z0-9-]+$/.test(key.trim()) && typeof value === 'string' &&
-          value.length > 0 && !/[\\r\\n]/.test(value)
+          value.length > 0 && !/[\r\n]/.test(value)
         ).map(([key, value]) => [key.trim(), value]))
       : undefined;
     const saved: PersistedRemoteMcpServer = {
