@@ -40,7 +40,7 @@ test('CCTV catalog contains ten approved cameras grouped as nine Lot 1 and one L
 });
 
 test('CCTV concurrency configuration defaults to ten and clamps to the supported range', () => {
-  assert.equal(resolveCctvMaxConcurrentStreams(undefined), 10);
+  assert.equal(resolveCctvMaxConcurrentStreams(''), 10);
   assert.equal(resolveCctvMaxConcurrentStreams('4'), 4);
   assert.equal(resolveCctvMaxConcurrentStreams('0'), 1);
   assert.equal(resolveCctvMaxConcurrentStreams('99'), 10);
