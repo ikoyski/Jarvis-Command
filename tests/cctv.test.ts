@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { test } from 'node:test';
 import { CCTV_CAMERAS, getCctvCamerasForSite, isAllowedCctvEntity } from '../src/config/cctv.ts';
-import { CCTV_SNAPSHOT_TIMEOUT_MS, CCTV_STREAM_STARTUP_TIMEOUT_MS, registerCctvRoutes, resolveCctvMaxConcurrentStreams } from '../server/cctv.ts';
+import { CCTV_HLS_SESSION_TTL_MS, CCTV_SNAPSHOT_TIMEOUT_MS, CCTV_STREAM_STARTUP_TIMEOUT_MS, registerCctvRoutes, resolveCctvMaxConcurrentStreams } from '../server/cctv.ts';
 import { parsePresentWebUiArgs, PRESENT_WEBUI_JSON_SCHEMA } from '../server/agentOrchestrator.ts';
 
 async function withCctvServer(
@@ -55,6 +55,10 @@ test('CCTV stairs and balcony labels match the observed physical camera feeds', 
 test('CCTV slow-camera timeouts allow delayed Wi-Fi camera responses and bound stream startup', () => {
   assert.equal(CCTV_SNAPSHOT_TIMEOUT_MS, 30_000);
   assert.equal(CCTV_STREAM_STARTUP_TIMEOUT_MS, 15_000);
+});
+
+test('CCTV abandoned HLS sessions have a short inactivity lease', () => {
+  assert.equal(CCTV_HLS_SESSION_TTL_MS, 30_000);
 });
 
 test('CCTV concurrency configuration defaults to ten and clamps to the supported range', () => {
@@ -284,11 +288,16 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
       assert.ok(playlist.includes('URI="/api/cctv/hls/'));
       assert.ok(playlist.includes('\n/api/cctv/hls/'));
 
-      const deleteResponse = await fetch(baseUrl + '/api/cctv/hls/' + session.streamId, {
-        method: 'DELETE',
-        headers: authHeaders,
-      });
-      assert.equal(deleteResponse.status, 204);
+      const closeBeaconResponse = await fetch(
+        baseUrl + '/api/cctv/hls/' + session.streamId + '/close',
+        { method: 'POST', headers: authHeaders }
+      );
+      assert.equal(closeBeaconResponse.status, 204);
+
+      const statusResponse = await fetch(baseUrl + '/api/cctv/status', { headers: authHeaders });
+      const status = await statusResponse.json() as { activeStreams: number };
+      assert.equal(status.activeStreams, 0);
+
       const expired = await fetch(baseUrl + session.url, { headers: authHeaders });
       assert.equal(expired.status, 404);
     });
