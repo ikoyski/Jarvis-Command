@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { test } from 'node:test';
+import { CCTV_CAMERAS, getCctvCamerasForSite, isAllowedCctvEntity } from '../src/config/cctv.ts';
+import { registerCctvRoutes, resolveCctvMaxConcurrentStreams } from '../server/cctv.ts';
+import { parsePresentWebUiArgs, PRESENT_WEBUI_JSON_SCHEMA } from '../server/agentOrchestrator.ts';
+
+async function withCctvServer(
+  options: { maxConcurrentStreams?: number; fetchImpl?: typeof fetch } = {},
+  run: (baseUrl: string) => Promise<void>
+): Promise<void> {
+  const app = express();
+  registerCctvRoutes(app, {
+    isAuthenticated: req => req.header('x-test-session') === 'approved',
+    maxConcurrentStreams: options.maxConcurrentStreams,
+    fetchImpl: options.fetchImpl,
+  });
+  const server = createServer(app);
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address() as AddressInfo;
+  try {
+    await run('http://127.0.0.1:' + address.port);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    });
+  }
+}
+
+const authHeaders = { 'x-test-session': 'approved' };
+
+test('CCTV catalog contains ten approved cameras grouped as nine Lot 1 and one Lot 7', () => {
+  assert.equal(CCTV_CAMERAS.length, 10);
+  assert.equal(getCctvCamerasForSite('lot-1').length, 9);
+  assert.equal(getCctvCamerasForSite('lot-7').length, 1);
+  assert.equal(isAllowedCctvEntity('camera.xmeye_192_168_0_75_lot_1_rinard_side'), true);
+  assert.equal(isAllowedCctvEntity('camera.untrusted_entity'), false);
+});
+
+test('CCTV concurrency configuration defaults to ten and clamps to the supported range', () => {
+  assert.equal(resolveCctvMaxConcurrentStreams(undefined), 10);
+  assert.equal(resolveCctvMaxConcurrentStreams('4'), 4);
+  assert.equal(resolveCctvMaxConcurrentStreams('0'), 1);
+  assert.equal(resolveCctvMaxConcurrentStreams('99'), 10);
+  assert.equal(resolveCctvMaxConcurrentStreams('invalid'), 10);
+});
+
+test('present_webui schema permits the CCTV viewer kind', () => {
+  const kinds = (PRESENT_WEBUI_JSON_SCHEMA.properties.kind as { enum: string[] }).enum;
+  assert.ok(kinds.includes('cctv_viewer'));
+});
+
+test('CCTV WebUI payload removes unknown cameras and respects its selected site', () => {
+  const payload = parsePresentWebUiArgs({
+    kind: 'cctv_viewer',
+    title: 'CCTV',
+    subtitle: 'Lot 1',
+    payloadJson: JSON.stringify({
+      displayCount: 10,
+      siteFilter: 'lot-1',
+      selectedCameras: [
+        'camera.xmeye_192_168_0_75_lot_1_main_gate',
+        'camera.untrusted_entity',
+        'camera.xmeye_192_168_0_75_lot_7_outside',
+      ],
+      focusedCamera: 'camera.xmeye_192_168_0_75_lot_7_outside',
+    }),
+  });
+  assert.ok(payload);
+  assert.equal(payload.kind, 'cctv_viewer');
+  if (payload.kind !== 'cctv_viewer') return;
+  assert.equal(payload.displayCount, 9);
+  assert.equal(payload.siteFilter, 'lot-1');
+  assert.equal(payload.focusedCamera, undefined);
+  assert.equal(payload.selectedCameras.length, 9);
+  assert.ok(payload.selectedCameras.every(id => id.startsWith('camera.xmeye_192_168_0_75_lot_1_')));
+});
+
+test('CCTV inventory endpoint enforces the authenticated Jarvis session', async () => {
+  await withCctvServer({}, async baseUrl => {
+    const denied = await fetch(baseUrl + '/api/cctv/cameras');
+    assert.equal(denied.status, 401);
+    const allowed = await fetch(baseUrl + '/api/cctv/cameras', { headers: authHeaders });
+    assert.equal(allowed.status, 200);
+    const data = await allowed.json() as { cameras: unknown[]; configured: boolean; maxConcurrentStreams: number };
+    assert.equal(data.cameras.length, 10);
+    assert.equal(data.configured, false);
+    assert.equal(data.maxConcurrentStreams, 10);
+  });
+});
+
+test('CCTV status verifies the Home Assistant API using the configured Bearer credential', async () => {
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-token');
+    return new Response(JSON.stringify({ message: 'API running.' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+  try {
+    await withCctvServer({ fetchImpl }, async baseUrl => {
+      const response = await fetch(baseUrl + '/api/cctv/status', { headers: authHeaders });
+      const data = await response.json() as { haStatus: string; configured: boolean };
+      assert.equal(response.status, 200);
+      assert.equal(data.configured, true);
+      assert.equal(data.haStatus, 'connected');
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
+
+test('CCTV stream proxies multipart MJPEG frames and preserves the content boundary', async () => {
+  const fetchImpl: typeof fetch = async (_input) => new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('--frameboundary\r\nContent-Type: image/jpeg\r\n\r\nframe-data'));
+      controller.close();
+    },
+  }), {
+    status: 200,
+    headers: { 'content-type': 'multipart/x-mixed-replace; boundary=--frameboundary' },
+  });
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+  try {
+    await withCctvServer({ fetchImpl }, async baseUrl => {
+      const response = await fetch(
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERAS[0].entityId) + '/stream',
+        { headers: authHeaders }
+      );
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type') || '', /^multipart\/x-mixed-replace/i);
+      assert.match(await response.text(), /frame-data/);
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
+
+test('CCTV stream endpoint rejects entities outside the fixed allowlist', async () => {
+  let upstreamCalls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    upstreamCalls += 1;
+    return new Response('unexpected', { status: 200 });
+  };
+  await withCctvServer({ fetchImpl }, async baseUrl => {
+    const response = await fetch(baseUrl + '/api/cctv/cameras/camera.untrusted_entity/stream', {
+      headers: authHeaders,
+    });
+    assert.equal(response.status, 404);
+    assert.equal(upstreamCalls, 0);
+  });
+});
+
+test('CCTV global stream limit returns HTTP 429 and aborts an upstream stream on client disconnect', async () => {
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+  let upstreamAbortCount = 0;
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const signal = init?.signal;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('--frameboundary\r\n'));
+        signal?.addEventListener('abort', () => {
+          upstreamAbortCount += 1;
+          try { controller.close(); } catch { /* stream may already be cancelled */ }
+        }, { once: true });
+      },
+    });
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'multipart/x-mixed-replace; boundary=--frameboundary' },
+    });
+  };
+  try {
+    await withCctvServer({ fetchImpl, maxConcurrentStreams: 1 }, async baseUrl => {
+      const controller = new AbortController();
+      const first = await fetch(
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERAS[0].entityId) + '/stream',
+        { headers: authHeaders, signal: controller.signal }
+      );
+      assert.equal(first.status, 200);
+      const second = await fetch(
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERAS[1].entityId) + '/stream',
+        { headers: authHeaders }
+      );
+      assert.equal(second.status, 429);
+      assert.equal(second.headers.get('retry-after'), '2');
+      await second.body?.cancel();
+      controller.abort();
+      await first.body?.cancel().catch(() => undefined);
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.ok(upstreamAbortCount >= 1);
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
