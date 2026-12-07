@@ -452,6 +452,8 @@ export function ConsoleWorkspace({
               onControlHomeEntity={onControlHomeEntity}
               onActivateScene={onActivateScene}
               onSendPrompt={onSendPrompt}
+              isVisible={isWebUiOpen}
+              onCloseCctvViewer={onToggleWebUi}
             />
           </div>
       </section>
