@@ -8,7 +8,7 @@ import { AppAuthGate } from './server/authGate.ts';
 import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
 import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
-import { JarvisOAuthManager, type OAuthMcpTransport, type PersistedRemoteMcpServer } from './server/oauthManager.ts';
+import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
