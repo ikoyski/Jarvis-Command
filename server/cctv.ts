@@ -3,6 +3,8 @@ import { CCTV_CAMERAS, isAllowedCctvEntity } from '../src/config/cctv.ts';
 
 const DEFAULT_MAX_CONCURRENT_STREAMS = 10;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+export const CCTV_SNAPSHOT_TIMEOUT_MS = 30_000;
+export const CCTV_STREAM_STARTUP_TIMEOUT_MS = 15_000;
 const STREAM_CONTENT_TYPE = 'multipart/x-mixed-replace';
 
 interface HaConfig {
@@ -250,7 +252,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
+    const timeout = setTimeout(() => controller.abort(), CCTV_SNAPSHOT_TIMEOUT_MS);
     const abortForDisconnect = () => {
       if (!res.writableEnded) controller.abort();
     };
@@ -273,7 +275,10 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       if (!res.headersSent && !res.destroyed) {
         const message = error instanceof Error && error.message.includes('2 MiB')
           ? error.message
-          : 'Camera snapshot request failed.';
+          : controller.signal.aborted
+            ? 'Camera snapshot timed out after 30 seconds waiting for Home Assistant.'
+            : 'Camera snapshot request failed. Check Home Assistant connectivity and camera availability.';
+        if (controller.signal.aborted) log('[cctv] snapshot timed out: ' + entityId + ' after ' + CCTV_SNAPSHOT_TIMEOUT_MS + 'ms');
         res.status(502).json({ error: message, unavailable: true });
       }
     } finally {
@@ -308,6 +313,11 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     req.once('aborted', abortForDisconnect);
     res.once('close', abortForDisconnect);
     const startedAt = Date.now();
+    let startupTimedOut = false;
+    const startupTimeout = setTimeout(() => {
+      startupTimedOut = true;
+      controller.abort();
+    }, CCTV_STREAM_STARTUP_TIMEOUT_MS);
     log('[cctv] stream opened: ' + entityId + ' (' + activeStreams + '/' + maxConcurrentStreams + ')');
 
     try {
@@ -320,6 +330,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
         signal: controller.signal,
       });
 
+      clearTimeout(startupTimeout);
       const contentType = upstream.headers.get('content-type') || '';
       if (!upstream.ok || !upstream.body || !contentType.toLowerCase().startsWith(STREAM_CONTENT_TYPE)) {
         try { await upstream.body?.cancel(); } catch { /* ignore */ }
@@ -349,16 +360,21 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       const clientDisconnected = req.aborted || res.destroyed;
       if (!clientDisconnected && !res.headersSent) {
         res.status(502).json({
-          error: 'Camera stream proxy failed. Check Home Assistant connectivity and authentication.',
+          error: startupTimedOut
+            ? 'Camera stream timed out after 15 seconds waiting for Home Assistant to start the feed.'
+            : 'Camera stream proxy failed. Check Home Assistant connectivity and authentication.',
           unavailable: true,
         });
       } else if (!clientDisconnected && !res.writableEnded) {
         res.end();
       }
-      if (!clientDisconnected && error instanceof Error && error.name !== 'AbortError') {
+      if (!clientDisconnected && startupTimedOut) {
+        log('[cctv] stream startup timed out: ' + entityId + ' after ' + CCTV_STREAM_STARTUP_TIMEOUT_MS + 'ms');
+      } else if (!clientDisconnected && error instanceof Error && error.name !== 'AbortError') {
         log('[cctv] stream failed: ' + entityId + ' (' + error.name + ')');
       }
     } finally {
+      clearTimeout(startupTimeout);
       controller.abort();
       req.off('aborted', abortForDisconnect);
       res.off('close', abortForDisconnect);
