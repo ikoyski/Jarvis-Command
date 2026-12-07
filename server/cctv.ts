@@ -270,7 +270,8 @@ function requestHaHlsUrl(
         const playlist = new URL(result.url, config.baseUrl);
         const base = new URL(config.baseUrl);
         if (playlist.origin !== base.origin ||
-            !/^\\/api\\/hls\\/[a-f0-9]+\\/master_playlist\\.m3u8$/i.test(playlist.pathname)) {
+            !playlist.pathname.startsWith('/api/hls/') ||
+            !playlist.pathname.endsWith('/master_playlist.m3u8')) {
           throw new Error('Home Assistant returned an unexpected HLS playlist URL.');
         }
         finish(undefined, playlist.toString());
