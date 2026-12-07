@@ -15,8 +15,8 @@ export const CCTV_CAMERAS: readonly CctvCamera[] = [
   { entityId: 'camera.xmeye_192_168_0_75_lot_1_main_gate', name: 'Lot 1 Main Gate', site: 'lot-1' },
   { entityId: 'camera.xmeye_192_168_0_75_lot_1_main_door', name: 'Lot 1 Main Door', site: 'lot-1' },
   { entityId: 'camera.xmeye_192_168_0_75_lot_1_kitchen', name: 'Lot 1 Kitchen', site: 'lot-1' },
-  { entityId: 'camera.xmeye_192_168_0_75_lot_1_stairs', name: 'Lot 1 Stairs', site: 'lot-1' },
-  { entityId: 'camera.xmeye_192_168_0_75_lot_1_balcony', name: 'Lot 1 Balcony', site: 'lot-1' },
+  { entityId: 'camera.xmeye_192_168_0_75_lot_1_stairs', name: 'Lot 1 Balcony', site: 'lot-1' },
+  { entityId: 'camera.xmeye_192_168_0_75_lot_1_balcony', name: 'Lot 1 Stairs', site: 'lot-1' },
 ];
 
 const CAMERA_BY_ID = new Map(CCTV_CAMERAS.map(camera => [camera.entityId, camera]));
