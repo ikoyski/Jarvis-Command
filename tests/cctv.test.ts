@@ -40,6 +40,18 @@ test('CCTV catalog contains ten approved cameras grouped as nine Lot 1 and one L
   assert.equal(isAllowedCctvEntity('camera.untrusted_entity'), false);
 });
 
+test('CCTV stairs and balcony labels match the observed physical camera feeds', () => {
+  const stairs = CCTV_CAMERAS.find(camera =>
+    camera.entityId === 'camera.xmeye_192_168_0_75_lot_1_balcony'
+  );
+  const balcony = CCTV_CAMERAS.find(camera =>
+    camera.entityId === 'camera.xmeye_192_168_0_75_lot_1_stairs'
+  );
+
+  assert.equal(stairs?.name, 'Lot 1 Stairs');
+  assert.equal(balcony?.name, 'Lot 1 Balcony');
+});
+
 test('CCTV slow-camera timeouts allow delayed Wi-Fi camera responses and bound stream startup', () => {
   assert.equal(CCTV_SNAPSHOT_TIMEOUT_MS, 30_000);
   assert.equal(CCTV_STREAM_STARTUP_TIMEOUT_MS, 15_000);
