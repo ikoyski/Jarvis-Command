@@ -174,7 +174,7 @@ async function ensurePersistedRemoteMcpServers(
   for (const saved of oauthManager.getRemoteMcpServers()) {
     if (retryConnectionId && saved.id !== retryConnectionId) continue;
     const current = manager.listServers().find((server) => server.id === saved.id);
-    if (current?.status === 'connected') {
+    if (current?.status === 'connected' && retryConnectionId !== saved.id) {
       errors.delete(saved.id);
       continue;
     }
