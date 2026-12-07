@@ -8,7 +8,7 @@ import { CCTV_SNAPSHOT_TIMEOUT_MS, CCTV_STREAM_STARTUP_TIMEOUT_MS, registerCctvR
 import { parsePresentWebUiArgs, PRESENT_WEBUI_JSON_SCHEMA } from '../server/agentOrchestrator.ts';
 
 async function withCctvServer(
-  options: { maxConcurrentStreams?: number; fetchImpl?: typeof fetch } = {},
+  options: { maxConcurrentStreams?: number; fetchImpl?: typeof fetch; createWebSocket?: (url: string) => WebSocket } = {},
   run: (baseUrl: string) => Promise<void>
 ): Promise<void> {
   const app = express();
@@ -16,6 +16,7 @@ async function withCctvServer(
     isAuthenticated: req => req.header('x-test-session') === 'approved',
     maxConcurrentStreams: options.maxConcurrentStreams,
     fetchImpl: options.fetchImpl,
+    createWebSocket: options.createWebSocket,
   });
   const server = createServer(app);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -96,23 +97,16 @@ test('CCTV inventory endpoint enforces the authenticated Jarvis session', async 
   });
 });
 
-test('CCTV status verifies both the Home Assistant API and camera stream with Bearer auth', async () => {
+test('CCTV status verifies Home Assistant API authentication without depending on camera snapshots', async () => {
+  let requestCount = 0;
   const fetchImpl: typeof fetch = async (input, init) => {
+    requestCount += 1;
     const url = new URL(String(input));
+    assert.equal(url.pathname, '/api/');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-token');
-    if (url.pathname === '/api/') {
-      return new Response(JSON.stringify({ message: 'API running.' }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }
-    assert.ok(url.pathname.endsWith('/api/camera_proxy_stream/' + CCTV_CAMERAS[0].entityId));
-    return new Response(new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new TextEncoder().encode('--frameboundary\r\n')); },
-      cancel() {},
-    }), {
+    return new Response(JSON.stringify({ message: 'API running.' }), {
       status: 200,
-      headers: { 'content-type': 'multipart/x-mixed-replace; boundary=--frameboundary' },
+      headers: { 'content-type': 'application/json' },
     });
   };
   const oldUrl = process.env.HOME_ASSISTANT_URL;
@@ -126,6 +120,7 @@ test('CCTV status verifies both the Home Assistant API and camera stream with Be
       assert.equal(response.status, 200);
       assert.equal(data.configured, true);
       assert.equal(data.haStatus, 'connected');
+      assert.equal(requestCount, 1);
     });
   } finally {
     if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
@@ -135,14 +130,8 @@ test('CCTV status verifies both the Home Assistant API and camera stream with Be
   }
 });
 
-test('CCTV status reports unauthorized when HA API works but Bearer camera streaming is rejected', async () => {
-  const fetchImpl: typeof fetch = async (input) => {
-    const url = new URL(String(input));
-    if (url.pathname === '/api/') {
-      return new Response(JSON.stringify({ message: 'API running.' }), { status: 200 });
-    }
-    return new Response('Unauthorized', { status: 401 });
-  };
+test('CCTV status reports unauthorized when the Home Assistant API rejects the Bearer token', async () => {
+  const fetchImpl: typeof fetch = async () => new Response('Unauthorized', { status: 401 });
   const oldUrl = process.env.HOME_ASSISTANT_URL;
   const oldToken = process.env.HOME_ASSISTANT_TOKEN;
   process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
@@ -153,6 +142,190 @@ test('CCTV status reports unauthorized when HA API works but Bearer camera strea
       const data = await response.json() as { haStatus: string };
       assert.equal(response.status, 200);
       assert.equal(data.haStatus, 'unauthorized');
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
+
+
+class MockHaWebSocket extends EventTarget {
+  readonly url: string;
+  readyState = 1;
+  sentMessages: Record<string, unknown>[] = [];
+
+  constructor(url: string) {
+    super();
+    this.url = url;
+    queueMicrotask(() => this.emit({ type: 'auth_required' }));
+  }
+
+  send(raw: string): void {
+    const message = JSON.parse(raw) as Record<string, unknown>;
+    this.sentMessages.push(message);
+    if (message.type === 'auth') {
+      queueMicrotask(() => this.emit({ type: 'auth_ok' }));
+    } else if (message.type === 'camera/stream') {
+      queueMicrotask(() => this.emit({
+        id: message.id,
+        type: 'result',
+        success: true,
+        result: { url: '/api/hls/abcdef0123456789/master_playlist.m3u8' },
+      }));
+    }
+  }
+
+  close(): void {
+    this.readyState = 3;
+    this.dispatchEvent(new Event('close'));
+  }
+
+  private emit(payload: Record<string, unknown>): void {
+    this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(payload) }));
+  }
+}
+
+test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists through Jarvis', async () => {
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+
+  let socketUrl = '';
+  const sockets: MockHaWebSocket[] = [];
+  const fetchImpl: typeof fetch = async input => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, 'http://127.0.0.1:8123');
+    if (url.pathname.endsWith('/master_playlist.m3u8')) {
+      return new Response([
+        '#EXTM3U',
+        '#EXT-X-STREAM-INF:BANDWIDTH=400000',
+        'playlist.m3u8',
+        '',
+      ].join('\n'), {
+        status: 200,
+        headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+      });
+    }
+    if (url.pathname.endsWith('/playlist.m3u8')) {
+      return new Response([
+        '#EXTM3U',
+        '#EXT-X-MAP:URI="init.mp4"',
+        '#EXTINF:2,',
+        'segment/1.0.m4s',
+        '',
+      ].join('\n'), {
+        status: 200,
+        headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+      });
+    }
+    if (url.pathname.endsWith('/init.mp4')) {
+      return new Response('init-segment', { status: 200, headers: { 'content-type': 'video/mp4' } });
+    }
+    if (url.pathname.endsWith('/1.0.m4s')) {
+      return new Response('video-segment', { status: 200, headers: { 'content-type': 'video/iso.segment' } });
+    }
+    throw new Error('Unexpected upstream HLS request: ' + url.pathname);
+  };
+
+  try {
+    await withCctvServer({
+      fetchImpl,
+      createWebSocket: url => {
+        socketUrl = url;
+        const socket = new MockHaWebSocket(url);
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    }, async baseUrl => {
+      const started = await fetch(
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERAS[1].entityId) + '/hls',
+        { method: 'POST', headers: authHeaders }
+      );
+      assert.equal(started.status, 201);
+      const session = await started.json() as { streamId: string; url: string };
+      assert.match(session.streamId, /^[a-f0-9]{32}$/);
+      assert.equal(session.url, '/api/cctv/hls/' + session.streamId + '/master');
+      assert.equal(socketUrl, 'ws://127.0.0.1:8123/api/websocket');
+      const mockSocket = sockets[0];
+      assert.ok(mockSocket);
+      assert.equal(mockSocket.sentMessages[0]?.type, 'auth');
+      assert.equal(mockSocket.sentMessages[0]?.access_token, 'test-token');
+      assert.equal(mockSocket.sentMessages[1]?.type, 'camera/stream');
+      assert.equal(mockSocket.sentMessages[1]?.entity_id, CCTV_CAMERAS[1].entityId);
+      assert.equal(mockSocket.sentMessages[1]?.format, 'hls');
+
+      const masterResponse = await fetch(baseUrl + session.url, { headers: authHeaders });
+      assert.equal(masterResponse.status, 200);
+      const master = await masterResponse.text();
+      assert.ok(master.includes('/api/cctv/hls/' + session.streamId + '/'));
+      assert.ok(!master.includes('abcdef0123456789'));
+
+      const playlistPath = master.split('\n').find(line => line.startsWith('/api/cctv/hls/'));
+      assert.ok(playlistPath);
+      const playlistResponse = await fetch(baseUrl + playlistPath, { headers: authHeaders });
+      assert.equal(playlistResponse.status, 200);
+      const playlist = await playlistResponse.text();
+      assert.ok(playlist.includes('URI="/api/cctv/hls/'));
+      assert.ok(playlist.includes('\n/api/cctv/hls/'));
+
+      const deleteResponse = await fetch(baseUrl + '/api/cctv/hls/' + session.streamId, {
+        method: 'DELETE',
+        headers: authHeaders,
+      });
+      assert.equal(deleteResponse.status, 204);
+      const expired = await fetch(baseUrl + session.url, { headers: authHeaders });
+      assert.equal(expired.status, 404);
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
+
+test('CCTV HLS startup rejects playlist URLs outside the configured Home Assistant origin', async () => {
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+
+  class RedirectingSocket extends MockHaWebSocket {
+    send(raw: string): void {
+      const message = JSON.parse(raw) as Record<string, unknown>;
+      this.sentMessages.push(message);
+      if (message.type === 'auth') {
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({ type: 'auth_ok' }),
+        })));
+      } else if (message.type === 'camera/stream') {
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({
+            id: message.id,
+            type: 'result',
+            success: true,
+            result: { url: 'https://not-home-assistant.example/api/hls/token/master_playlist.m3u8' },
+          }),
+        })));
+      }
+    }
+  }
+
+  try {
+    await withCctvServer({
+      createWebSocket: url => new RedirectingSocket(url) as unknown as WebSocket,
+    }, async baseUrl => {
+      const response = await fetch(
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERAS[1].entityId) + '/hls',
+        { method: 'POST', headers: authHeaders }
+      );
+      assert.equal(response.status, 502);
+      const data = await response.json() as { error: string };
+      assert.match(data.error, /unexpected HLS playlist URL/i);
     });
   } finally {
     if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
