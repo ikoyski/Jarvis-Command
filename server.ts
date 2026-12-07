@@ -878,8 +878,7 @@ async function startServer() {
       const existing = mcpManager.listServers().find((server) => server.id === requestedId);
       const sessionId = ensureSessionId(req, res);
       const persistedRemote = oauthManager.getRemoteMcpServers().find(
-        (saved) => saved.id === requestedId ||
-          (existing && saved.name === existing.name && saved.url === existing.url)
+        (saved) => saved.id === requestedId
       );
       if (persistedRemote) {
         await oauthManager.removeRemoteMcpServer(persistedRemote.id);
