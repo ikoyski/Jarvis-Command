@@ -165,6 +165,52 @@ async function ensureRemoteMcpConnections(
   await syncPromise;
 }
 
+async function ensurePersistedRemoteMcpServers(
+  sessionId: string,
+  manager: McpHubManager,
+  retryConnectionId?: string
+): Promise<void> {
+  const errors = connectionErrors.get(sessionId) || new Map<string, string>();
+  for (const saved of oauthManager.getRemoteMcpServers()) {
+    if (retryConnectionId && saved.id !== retryConnectionId) continue;
+    const current = manager.listServers().find((server) => server.id === saved.id);
+    if (current?.status === 'connected' && retryConnectionId !== saved.id) {
+      errors.delete(saved.id);
+      continue;
+    }
+    if (!retryConnectionId && errors.has(saved.id)) continue;
+    if (current) await manager.removeServer(current.id);
+
+    try {
+      await manager.addRemoteMcpServer(saved);
+      errors.delete(saved.id);
+    } catch (error) {
+      errors.set(
+        saved.id,
+        error instanceof Error ? error.message : 'Saved remote MCP server could not connect.'
+      );
+    }
+  }
+  connectionErrors.set(sessionId, errors);
+}
+
+function getPendingRemoteMcpServers(sessionId: string, manager: McpHubManager) {
+  const connectedIds = new Set(manager.listServers().map((server) => server.id));
+  const errors = connectionErrors.get(sessionId) || new Map<string, string>();
+  return oauthManager.getRemoteMcpServers()
+    .filter((saved) => !connectedIds.has(saved.id))
+    .map((saved) => ({
+      id: saved.id,
+      name: saved.name,
+      transport: saved.transport,
+      status: errors.has(saved.id) ? ('error' as const) : ('disconnected' as const),
+      url: saved.url,
+      description: 'Persisted remote MCP server',
+      tools: [],
+      error: errors.get(saved.id) || 'Saved remote MCP server has not connected in this session.',
+    }));
+}
+
 function renderOAuthCallbackPage(payload: { ok: boolean; error?: string }): string {
   const serialized = JSON.stringify(payload).replace(/</g, '\\u003c');
   const fallbackUrl = payload.ok
@@ -403,6 +449,7 @@ async function startServer() {
       try {
         await cleanupExpiredSessions();
         const manager = await getSessionMcpManager(sessionId);
+        await ensurePersistedRemoteMcpServers(sessionId, manager);
         await ensureRemoteMcpConnections(sessionId, manager);
         runWithMcpManager(manager, () => next());
       } catch (err) {
@@ -458,6 +505,7 @@ async function startServer() {
       const engine = await getEngineStatus(mode, providerOrder);
       const sessionId = ensureSessionId(req, res);
       const listedServers = mcpManager.listServers();
+      const pendingRemoteServers = getPendingRemoteMcpServers(sessionId, mcpManager);
       const oauthConnections = oauthManager.getConnections(sessionId);
       const registeredServers = new Set(
         listedServers.map((server) => server.name + '|' + (server.url || ''))
@@ -486,7 +534,7 @@ async function startServer() {
         }));
       res.json({
         engine,
-        servers: [...oauthManagedServers, ...pendingOAuthServers],
+        servers: [...oauthManagedServers, ...pendingOAuthServers, ...pendingRemoteServers],
         recentLogs: mcpManager.getRecentToolLogs(),
         homeEntities: mcpManager.getHomeEntitiesSnapshot(),
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
@@ -634,9 +682,10 @@ async function startServer() {
     }
   });
 
-  app.get('/api/mcp/servers', (_req, res) => {
+  app.get('/api/mcp/servers', (req, res) => {
+    const sessionId = ensureSessionId(req, res);
     res.json({
-      servers: mcpManager.listServers(),
+      servers: [...mcpManager.listServers(), ...getPendingRemoteMcpServers(sessionId, mcpManager)],
       recentLogs: mcpManager.getRecentToolLogs(),
       claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
     });
@@ -712,7 +761,7 @@ async function startServer() {
             )
           : undefined;
 
-      const entry = await mcpManager.addRemoteMcpServer({
+      const remoteConfig = {
         name: name.trim(),
         transport: resolvedTransport,
         url: url.trim(),
@@ -721,7 +770,14 @@ async function startServer() {
         clientSecret: typeof clientSecret === 'string' ? clientSecret : undefined,
         headerMode: resolvedHeaderMode,
         customHeaders: sanitizedCustomHeaders,
-      });
+      };
+      const entry = await mcpManager.addRemoteMcpServer(remoteConfig);
+      try {
+        await oauthManager.saveRemoteMcpServer({ ...remoteConfig, id: entry.id });
+      } catch (error) {
+        await mcpManager.removeServer(entry.id);
+        throw error;
+      }
 
       res.json({
         server: entry,
@@ -746,6 +802,19 @@ async function startServer() {
           return res.status(502).json({
             error: server.error || 'The Playwright browser worker is unavailable.',
             server,
+          });
+        }
+        return res.json({ server });
+      }
+
+      const savedRemote = oauthManager.getRemoteMcpServers().find((item) => item.id === requestedId);
+      if (savedRemote) {
+        await ensurePersistedRemoteMcpServers(sessionId, manager, savedRemote.id);
+        const server = manager.listServers().find((item) => item.id === savedRemote.id);
+        if (!server) {
+          return res.status(502).json({
+            error: connectionErrors.get(sessionId)?.get(savedRemote.id) ||
+              'The saved remote MCP server could not be reconnected.',
           });
         }
         return res.json({ server });
@@ -808,6 +877,20 @@ async function startServer() {
       const requestedId = String(req.params.id || '');
       const existing = mcpManager.listServers().find((server) => server.id === requestedId);
       const sessionId = ensureSessionId(req, res);
+      const persistedRemote = oauthManager.getRemoteMcpServers().find(
+        (saved) => saved.id === requestedId
+      );
+      if (persistedRemote) {
+        await oauthManager.removeRemoteMcpServer(persistedRemote.id);
+        for (const [activeSessionId, entry] of sessionManagers.entries()) {
+          const stale = entry.manager.listServers().find(
+            (server) => server.id === persistedRemote.id ||
+              (server.name === persistedRemote.name && server.url === persistedRemote.url)
+          );
+          if (stale) await entry.manager.removeServer(stale.id);
+          connectionErrors.get(activeSessionId)?.delete(persistedRemote.id);
+        }
+      }
       const oauthConnection = oauthManager.getConnections(sessionId).find(
         (connection) =>
           requestedId === 'oauth-' + connection.id ||
@@ -824,9 +907,9 @@ async function startServer() {
           connectionErrors.get(activeSessionId)?.delete(oauthConnection.id);
         }
       }
-      if (existing && !oauthConnection) await mcpManager.removeServer(requestedId);
+      if (existing && !oauthConnection && !persistedRemote) await mcpManager.removeServer(requestedId);
       res.json({
-        servers: mcpManager.listServers(),
+        servers: [...mcpManager.listServers(), ...getPendingRemoteMcpServers(sessionId, mcpManager)],
         claudeMcpConfig: mcpManager.buildClaudeCodeMcpConfig(),
       });
     } catch (err) {
