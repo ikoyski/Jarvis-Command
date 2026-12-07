@@ -106,23 +106,53 @@ async function pipeBody(body: ReadableStream<Uint8Array>, res: Response, signal:
 }
 
 async function verifyHaBearer(fetchImpl: typeof fetch, config: HaConfig): Promise<HaStatus> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
+  const apiController = new AbortController();
+  const apiTimeout = setTimeout(() => apiController.abort(), 5000);
   try {
-    const response = await fetchImpl(haUrl(config, '/api/'), {
+    const apiResponse = await fetchImpl(haUrl(config, '/api/'), {
       method: 'GET',
       headers: { Authorization: 'Bearer ' + config.token, Accept: 'application/json' },
-      signal: controller.signal,
+      signal: apiController.signal,
     });
-    if (response.status === 401 || response.status === 403) return 'unauthorized';
-    return response.ok ? 'connected' : 'unavailable';
+    if (apiResponse.status === 401 || apiResponse.status === 403) return 'unauthorized';
+    if (!apiResponse.ok) return 'unavailable';
   } catch {
     return 'unavailable';
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(apiTimeout);
+  }
+
+  // /api/ success alone is not enough: verify the camera proxy accepts the same
+  // Bearer token. Cancel immediately after response headers; no frames are relayed.
+  const streamController = new AbortController();
+  const streamTimeout = setTimeout(() => streamController.abort(), 5000);
+  try {
+    const streamResponse = await fetchImpl(
+      haUrl(config, '/api/camera_proxy_stream/' + encodeURIComponent(CCTV_CAMERAS[0].entityId)),
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer ' + config.token,
+          Accept: STREAM_CONTENT_TYPE,
+        },
+        signal: streamController.signal,
+      }
+    );
+    if (streamResponse.status === 401 || streamResponse.status === 403) return 'unauthorized';
+    const contentType = streamResponse.headers.get('content-type') || '';
+    if (!streamResponse.ok || !streamResponse.body ||
+        !contentType.toLowerCase().startsWith(STREAM_CONTENT_TYPE)) {
+      return 'unavailable';
+    }
+    try { await streamResponse.body.cancel(); } catch { /* the probe is already closing */ }
+    return 'connected';
+  } catch {
+    return 'unavailable';
+  } finally {
+    streamController.abort();
+    clearTimeout(streamTimeout);
   }
 }
-
 async function readSnapshot(
   fetchImpl: typeof fetch,
   config: HaConfig,
