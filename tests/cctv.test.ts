@@ -130,14 +130,8 @@ test('CCTV status verifies Home Assistant API authentication without depending o
   }
 });
 
-test('CCTV status reports unauthorized when HA API works but Bearer camera streaming is rejected', async () => {
-  const fetchImpl: typeof fetch = async (input) => {
-    const url = new URL(String(input));
-    if (url.pathname === '/api/') {
-      return new Response(JSON.stringify({ message: 'API running.' }), { status: 200 });
-    }
-    return new Response('Unauthorized', { status: 401 });
-  };
+test('CCTV status reports unauthorized when the Home Assistant API rejects the Bearer token', async () => {
+  const fetchImpl: typeof fetch = async () => new Response('Unauthorized', { status: 401 });
   const oldUrl = process.env.HOME_ASSISTANT_URL;
   const oldToken = process.env.HOME_ASSISTANT_TOKEN;
   process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
