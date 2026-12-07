@@ -91,12 +91,23 @@ test('CCTV inventory endpoint enforces the authenticated Jarvis session', async 
   });
 });
 
-test('CCTV status verifies the Home Assistant API using the configured Bearer credential', async () => {
-  const fetchImpl: typeof fetch = async (_input, init) => {
+test('CCTV status verifies both the Home Assistant API and camera stream with Bearer auth', async () => {
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-token');
-    return new Response(JSON.stringify({ message: 'API running.' }), {
+    if (url.pathname === '/api/') {
+      return new Response(JSON.stringify({ message: 'API running.' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    assert.ok(url.pathname.endsWith('/api/camera_proxy_stream/' + CCTV_CAMERAS[0].entityId));
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('--frameboundary\r\n')); },
+      cancel() {},
+    }), {
       status: 200,
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'multipart/x-mixed-replace; boundary=--frameboundary' },
     });
   };
   const oldUrl = process.env.HOME_ASSISTANT_URL;
@@ -110,6 +121,33 @@ test('CCTV status verifies the Home Assistant API using the configured Bearer cr
       assert.equal(response.status, 200);
       assert.equal(data.configured, true);
       assert.equal(data.haStatus, 'connected');
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
+
+test('CCTV status reports unauthorized when HA API works but Bearer camera streaming is rejected', async () => {
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/api/') {
+      return new Response(JSON.stringify({ message: 'API running.' }), { status: 200 });
+    }
+    return new Response('Unauthorized', { status: 401 });
+  };
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+  try {
+    await withCctvServer({ fetchImpl }, async baseUrl => {
+      const response = await fetch(baseUrl + '/api/cctv/status', { headers: authHeaders });
+      const data = await response.json() as { haStatus: string };
+      assert.equal(response.status, 200);
+      assert.equal(data.haStatus, 'unauthorized');
     });
   } finally {
     if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
