@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { test } from 'node:test';
 import { CCTV_CAMERAS, getCctvCamerasForSite, isAllowedCctvEntity } from '../src/config/cctv.ts';
-import { registerCctvRoutes, resolveCctvMaxConcurrentStreams } from '../server/cctv.ts';
+import { CCTV_SNAPSHOT_TIMEOUT_MS, CCTV_STREAM_STARTUP_TIMEOUT_MS, registerCctvRoutes, resolveCctvMaxConcurrentStreams } from '../server/cctv.ts';
 import { parsePresentWebUiArgs, PRESENT_WEBUI_JSON_SCHEMA } from '../server/agentOrchestrator.ts';
 
 async function withCctvServer(
@@ -37,6 +37,11 @@ test('CCTV catalog contains ten approved cameras grouped as nine Lot 1 and one L
   assert.equal(getCctvCamerasForSite('lot-7').length, 1);
   assert.equal(isAllowedCctvEntity('camera.xmeye_192_168_0_75_lot_1_rinard_side'), true);
   assert.equal(isAllowedCctvEntity('camera.untrusted_entity'), false);
+});
+
+test('CCTV slow-camera timeouts allow delayed Wi-Fi camera responses and bound stream startup', () => {
+  assert.equal(CCTV_SNAPSHOT_TIMEOUT_MS, 30_000);
+  assert.equal(CCTV_STREAM_STARTUP_TIMEOUT_MS, 15_000);
 });
 
 test('CCTV concurrency configuration defaults to ten and clamps to the supported range', () => {
