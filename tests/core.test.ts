@@ -414,6 +414,31 @@ test('JarvisOAuthManager initializes cleanly in temp data dir and protects misma
     const sid = mgr.createSession();
     assert.equal(mgr.hasSession(sid), true);
     assert.deepEqual(mgr.getConnections(sid), []);
+
+    const savedRemote = {
+      id: 'ext-github-test-registration',
+      name: 'GitHub MCP',
+      url: 'https://api.githubcopilot.com/mcp/',
+      transport: 'streamable-http' as const,
+      bearerToken: 'github-pat-secret-value',
+      clientId: 'client-id-secret-value',
+      clientSecret: 'client-secret-value',
+      headerMode: 'custom' as const,
+      customHeaders: { 'X-Test-Api-Key': 'custom-header-secret-value' },
+    };
+    await mgr.saveRemoteMcpServer(savedRemote);
+    const encryptedRegistry = await fs.readFile(path.join(tmpDir, 'mcp-registry.enc'), 'utf8');
+    assert.doesNotMatch(encryptedRegistry, /github-pat-secret-value|client-secret-value|custom-header-secret-value/);
+
+    const reloaded = new JarvisOAuthManager();
+    await reloaded.initialize();
+    assert.deepEqual(reloaded.getRemoteMcpServers(), [savedRemote]);
+    await reloaded.removeRemoteMcpServer(savedRemote.id);
+
+    const afterRemoval = new JarvisOAuthManager();
+    await afterRemoval.initialize();
+    assert.deepEqual(afterRemoval.getRemoteMcpServers(), []);
+
     mgr.logout(sid);
     assert.equal(mgr.hasSession(sid), false);
 
