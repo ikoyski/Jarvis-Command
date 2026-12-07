@@ -61,7 +61,10 @@ function closeCctvHlsSession(streamId: string | null): void {
   }).catch(() => undefined);
 }
 
-function releaseCctvHlsSessionsOnPageHide(): void {
+function releaseCctvHlsSessionsOnPageHide(event: PageTransitionEvent): void {
+  // A page restored from the back-forward cache keeps its viewer mounted; leave its sessions alive.
+  if (event.persisted) return;
+
   for (const streamId of activeCctvHlsSessions) {
     const closeUrl = '/api/cctv/hls/' + encodeURIComponent(streamId) + '/close';
     const beaconQueued = typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function'
