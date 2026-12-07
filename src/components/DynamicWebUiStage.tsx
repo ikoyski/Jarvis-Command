@@ -724,7 +724,7 @@ export function DynamicWebUiStage({
     if (!isVisible) return null;
     return (
       <CctvViewer
-        key={webUi.title + ':' + webUi.subtitle + ':' + webUi.selectedCameras.join(',')}
+        key={webUi.title + ':' + webUi.subtitle + ':' + webUi.displayCount + ':' + webUi.siteFilter + ':' + (webUi.focusedCamera || '') + ':' + webUi.selectedCameras.join(',')}
         title={webUi.title}
         subtitle={webUi.subtitle}
         initialDisplayCount={webUi.displayCount}
