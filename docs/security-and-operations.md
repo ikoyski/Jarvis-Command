@@ -9,18 +9,18 @@ Configure these values for production:
 - `JARVIS_APP_PASSWORD_HASH`: 64-character hexadecimal SHA-256 hash of the shared application password.
 - `JARVIS_SESSION_SECRET`: at least 32 characters; signs the session cookie.
 - `JARVIS_PUBLIC_URL`: exact externally visible scheme, hostname, and port. This also determines the OAuth callback URL.
-- `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted OAuth registry. It also encrypts the built-in Media Stack service configuration.
+- `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted remote MCP/OAuth registry. It also encrypts the built-in Media Stack service configuration.
 - `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).
 
 The server compares password hashes using a timing-safe comparison. Failed sign-in attempts are rate-limited. The `jarvis.sid` cookie is HttpOnly, signed, and valid for 12 hours. HTTPS deployments use Secure and Partitioned cookie attributes with SameSite=None; HTTP LAN deployments use SameSite=Lax. Keep `JARVIS_SESSION_SECRET` stable across restarts, but note that the in-memory authenticated-session registry is not a distributed session store.
 
 State-changing API requests are checked against Origin when the header is present. A request with no Origin header is not rejected by this check, so this is not a substitute for an authenticated API boundary.
 
-## OAuth secrets and persistence
+## Remote MCP and OAuth secrets and persistence
 
 - Use Authorization Code with PKCE S256.
 - Jarvis validates protected-resource and authorization-server metadata and validates the callback state and issuer.
-- MCP access/refresh tokens and connection metadata are stored in `mcp-registry.enc` using AES-256-GCM.
+- Manually configured remote MCP registrations (server name, URL, transport, bearer tokens, client credentials, and custom headers), plus OAuth connection metadata and access/refresh tokens, are stored in `mcp-registry.enc` using AES-256-GCM. Remote registrations are reconnected for each browser session; credentials are not included in server summaries or API responses.
 - Media Stack service URLs and API credentials are stored in `media-stack.enc` using AES-256-GCM, with restrictive file permissions. The Media Stack config API returns only credential-presence flags, never secret values.
 - DCR client metadata is stored separately in `oauth-clients.json`.
 - Back up `JARVIS_TOKEN_ENCRYPTION_KEY` separately from the `jarvis_data` volume. A lost or changed key makes the encrypted registry unreadable.
@@ -61,7 +61,7 @@ The Compose deployment contains:
 
 - `jarvis-command`: Express/React application, published as host port 8087 to container port 3000.
 - `jarvis-playwright`: separate Microsoft Playwright MCP worker. Port 8931 is exposed only on the Compose network and is not published to the host.
-- `jarvis_data`: persistent volume mounted at `/data` for OAuth-related files.
+- `jarvis_data`: persistent volume mounted at `/data` for encrypted remote MCP/OAuth registries, OAuth client registrations, and other application configuration.
 
 Start or update both services:
 
