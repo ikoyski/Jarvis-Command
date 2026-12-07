@@ -201,7 +201,7 @@ function requestHaHlsUrl(
     let streamCommandSent = false;
     const commandId = 1;
     const socket = createWebSocket(socketUrl.toString());
-    const timeout = setTimeout(() => finish(new Error('Timed out starting Home Assistant HLS stream.')), CCTV_STREAM_STARTUP_TIMEOUT_MS);
+    let timeout: ReturnType<typeof setTimeout>;
 
     const finish = (error?: Error, playlistUrl?: string) => {
       if (settled) return;
@@ -216,6 +216,7 @@ function requestHaHlsUrl(
       else reject(new Error('Home Assistant returned no HLS playlist URL.'));
     };
 
+    timeout = setTimeout(() => finish(new Error('Timed out starting Home Assistant HLS stream.')), CCTV_STREAM_STARTUP_TIMEOUT_MS);
     const onError = () => finish(new Error('Could not connect to the Home Assistant WebSocket API.'));
     const onClose = () => {
       if (!settled) finish(new Error('Home Assistant closed the WebSocket before returning an HLS URL.'));
