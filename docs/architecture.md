@@ -44,11 +44,13 @@ Express server
 - `src/components/VoiceStudioView.tsx` manages preset/custom personas and TTS provider selection.
 - `src/components/McpHubView.tsx` manages server connections, tool discovery, direct tool execution, OAuth actions, retry controls, and recent tool logs.
 - `src/components/EngineConfigView.tsx` selects the agent engine and reorders the Auto AI provider priority.
-- `src/components/DynamicWebUiStage.tsx` renders structured WebUI payloads.
+- `src/components/DynamicWebUiStage.tsx` renders structured WebUI payloads, including the interactive CCTV viewer.
+- `src/config/cctv.ts` is the shared, fixed XMEye camera catalog used by the payload validator, browser viewer, and backend proxy.
+- `server/cctv.ts` exposes authenticated camera inventory, HA status, bounded snapshots, and cancellable MJPEG streams. Home Assistant credentials remain server-side; CCTV does not introduce a new MCP server.
 - `src/components/ThemeBackdrop.tsx`, `src/components/LcarsChrome.tsx`, `src/components/StarkHudChrome.tsx`, `src/components/StandardTelemetryChrome.tsx`, `src/components/AnimatedTelemetryChrome.tsx`, `src/components/StarcraftFactionChrome.tsx`, `src/config/themes.ts`, and `src/index.css` provide the visual theme system.
 - `src/types/telemetry.ts` derives a theme-independent system telemetry view-model from the root UI state, provider status, MCP server summaries, and real tool execution logs.
 
-The WebUI stage is collapsed initially. It opens when a new visual payload is presented or when the user toggles it. The application stores non-secret preferences in browser local storage, including the selected theme, engine mode, AI provider order, voice/TTS settings, and selected persona.
+The WebUI stage is collapsed initially. It opens when a new visual payload is presented or when the user toggles it. The CCTV viewer is rendered only while the stage is visible; hiding or closing the stage unmounts its image elements and releases camera streams. The application stores non-secret preferences in browser local storage, including the selected theme, engine mode, AI provider order, voice/TTS settings, and selected persona.
 
 ## System telemetry
 
