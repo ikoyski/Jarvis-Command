@@ -97,23 +97,16 @@ test('CCTV inventory endpoint enforces the authenticated Jarvis session', async 
   });
 });
 
-test('CCTV status verifies both the Home Assistant API and camera stream with Bearer auth', async () => {
+test('CCTV status verifies Home Assistant API authentication without depending on camera snapshots', async () => {
+  let requestCount = 0;
   const fetchImpl: typeof fetch = async (input, init) => {
+    requestCount += 1;
     const url = new URL(String(input));
+    assert.equal(url.pathname, '/api/');
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer test-token');
-    if (url.pathname === '/api/') {
-      return new Response(JSON.stringify({ message: 'API running.' }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    }
-    assert.ok(url.pathname.endsWith('/api/camera_proxy_stream/' + CCTV_CAMERAS[0].entityId));
-    return new Response(new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(new TextEncoder().encode('--frameboundary\r\n')); },
-      cancel() {},
-    }), {
+    return new Response(JSON.stringify({ message: 'API running.' }), {
       status: 200,
-      headers: { 'content-type': 'multipart/x-mixed-replace; boundary=--frameboundary' },
+      headers: { 'content-type': 'application/json' },
     });
   };
   const oldUrl = process.env.HOME_ASSISTANT_URL;
@@ -208,7 +201,7 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
   process.env.HOME_ASSISTANT_TOKEN = 'test-token';
 
   let socketUrl = '';
-  let mockSocket: MockHaWebSocket | null = null;
+  const sockets: MockHaWebSocket[] = [];
   const fetchImpl: typeof fetch = async input => {
     const url = new URL(String(input));
     assert.equal(url.origin, 'http://127.0.0.1:8123');
@@ -238,8 +231,9 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
       fetchImpl,
       createWebSocket: url => {
         socketUrl = url;
-        mockSocket = new MockHaWebSocket(url);
-        return mockSocket as unknown as WebSocket;
+        const socket = new MockHaWebSocket(url);
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
       },
     }, async baseUrl => {
       const started = await fetch(
@@ -251,12 +245,13 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
       assert.match(session.streamId, /^[a-f0-9]{32}$/);
       assert.equal(session.url, '/api/cctv/hls/' + session.streamId + '/master');
       assert.equal(socketUrl, 'ws://127.0.0.1:8123/api/websocket');
+      const mockSocket = sockets[0];
       assert.ok(mockSocket);
-      assert.equal(mockSocket.sentMessages[0].type, 'auth');
-      assert.equal(mockSocket.sentMessages[0].access_token, 'test-token');
-      assert.equal(mockSocket.sentMessages[1].type, 'camera/stream');
-      assert.equal(mockSocket.sentMessages[1].entity_id, CCTV_CAMERAS[1].entityId);
-      assert.equal(mockSocket.sentMessages[1].format, 'hls');
+      assert.equal(mockSocket.sentMessages[0]?.type, 'auth');
+      assert.equal(mockSocket.sentMessages[0]?.access_token, 'test-token');
+      assert.equal(mockSocket.sentMessages[1]?.type, 'camera/stream');
+      assert.equal(mockSocket.sentMessages[1]?.entity_id, CCTV_CAMERAS[1].entityId);
+      assert.equal(mockSocket.sentMessages[1]?.format, 'hls');
 
       const masterResponse = await fetch(baseUrl + session.url, { headers: authHeaders });
       assert.equal(masterResponse.status, 200);
