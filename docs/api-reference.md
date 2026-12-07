@@ -177,3 +177,18 @@ The response includes the execution log, parsed result, current Home Assistant e
 - `/api/status` includes provider readiness, not a guarantee that every upstream provider is currently reachable.
 - The MCP Hub keeps a bounded recent execution log; it is diagnostic UI state, not an immutable audit/compliance log.
 - Express JSON request bodies are limited to 15 MB.
+
+## CCTV Viewer API
+
+All CCTV routes are same-origin Jarvis endpoints and require the existing authenticated Jarvis browser session. The backend uses `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN`; neither credential is returned to the browser.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/cctv/cameras` | Returns the fixed ten-camera allowlist and configured stream limit. |
+| `GET /api/cctv/status` | Checks Home Assistant `GET /api/` with the configured Bearer token and reports connection state plus active stream count. |
+| `GET /api/cctv/cameras/:entityId/snapshot` | Returns a bounded image response (maximum 2 MiB) for an approved camera. |
+| `GET /api/cctv/cameras/:entityId/stream` | Proxies the Home Assistant multipart MJPEG stream without buffering the full stream. |
+
+The stream route accepts only entity IDs in `src/config/cctv.ts`. The default global stream limit is 10 and can be configured with `CCTV_MAX_CONCURRENT_STREAMS` (values are clamped to 1–10). A limit response is HTTP 429 with `Retry-After`. Upstream connections are aborted when the browser disconnects or the viewer unmounts.
+
+The stream route uses the configured Home Assistant Bearer token. The status endpoint checks that token against `GET /api/`; it does not substitute a camera-specific query token. A Home Assistant 401/403 is surfaced as an authentication failure rather than silently changing authentication modes.
