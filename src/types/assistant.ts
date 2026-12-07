@@ -187,6 +187,15 @@ export type WebUiPayload =
       channel?: string;
       autoplay?: boolean;
       inspection?: WebEmbedInspection;
+    }
+  | {
+      kind: 'cctv_viewer';
+      title: string;
+      subtitle: string;
+      displayCount: number;
+      siteFilter: 'all' | 'lot-1' | 'lot-7';
+      focusedCamera?: string;
+      selectedCameras: string[];
     };
 
 export type EngineMode =

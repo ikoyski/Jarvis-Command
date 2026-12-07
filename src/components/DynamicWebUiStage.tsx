@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
+import { CctvViewer } from './CctvViewer.tsx';
 
 interface DynamicWebUiStageProps {
   webUi: WebUiPayload | null;
@@ -30,6 +31,8 @@ interface DynamicWebUiStageProps {
   ) => Promise<void>;
   onActivateScene: (scene: string) => Promise<void>;
   onSendPrompt: (prompt: string) => void;
+  isVisible: boolean;
+  onCloseCctvViewer: () => void;
 }
 
 export function DynamicWebUiStage({
@@ -38,6 +41,8 @@ export function DynamicWebUiStage({
   onControlHomeEntity,
   onActivateScene,
   onSendPrompt,
+  isVisible,
+  onCloseCctvViewer,
 }: DynamicWebUiStageProps) {
   const [mapZoom, setMapZoom] = useState(1);
   const [selectedMarker, setSelectedMarker] = useState<MapMarker | null>(null);
@@ -711,6 +716,23 @@ export function DynamicWebUiStage({
           )}
         </div>
       </div>
+    );
+  }
+
+  if (webUi.kind === 'cctv_viewer') {
+    // Unmount image elements while hidden so their upstream streams are cancelled.
+    if (!isVisible) return null;
+    return (
+      <CctvViewer
+        key={webUi.title + ':' + webUi.subtitle + ':' + webUi.displayCount + ':' + webUi.siteFilter + ':' + (webUi.focusedCamera || '') + ':' + webUi.selectedCameras.join(',')}
+        title={webUi.title}
+        subtitle={webUi.subtitle}
+        initialDisplayCount={webUi.displayCount}
+        initialSiteFilter={webUi.siteFilter}
+        initialSelectedCameras={webUi.selectedCameras}
+        initialFocusedCamera={webUi.focusedCamera}
+        onClose={onCloseCctvViewer}
+      />
     );
   }
 

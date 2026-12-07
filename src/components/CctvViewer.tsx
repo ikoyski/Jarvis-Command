@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Camera, Maximize2, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import {
+  CCTV_CAMERAS,
+  getCctvCamerasForSite,
+  normalizeCctvSelection,
+  type CctvSite,
+} from '../config/cctv.ts';
+
+interface CctvBackendStatus {
+  configured: boolean;
+  haStatus: 'not_configured' | 'connected' | 'unauthorized' | 'unavailable';
+  activeStreams: number;
+  maxConcurrentStreams: number;
+}
+
+interface CctvViewerProps {
+  title: string;
+  subtitle: string;
+  initialDisplayCount: number;
+  initialSiteFilter: CctvSite;
+  initialSelectedCameras: string[];
+  initialFocusedCamera?: string;
+  onClose: () => void;
+}
+
+function clampDisplayCount(count: number, max: number): number {
+  const parsed = Number.isFinite(count) ? Math.floor(count) : 1;
+  return Math.min(max, Math.max(1, parsed));
+}
+
+function streamUrl(entityId: string, retry: number): string {
+  return '/api/cctv/cameras/' + encodeURIComponent(entityId) + '/stream?retry=' + retry;
+}
+
+function snapshotUrl(entityId: string): string {
+  return '/api/cctv/cameras/' + encodeURIComponent(entityId) + '/snapshot';
+}
+
+export function CctvViewer({
+  title,
+  subtitle,
+  initialDisplayCount,
+  initialSiteFilter,
+  initialSelectedCameras,
+  initialFocusedCamera,
+  onClose,
+}: CctvViewerProps) {
+  const [siteFilter, setSiteFilter] = useState<CctvSite>(initialSiteFilter);
+  const [selected, setSelected] = useState<string[]>(() =>
+    normalizeCctvSelection(initialSelectedCameras, initialSiteFilter)
+  );
+  const [displayCount, setDisplayCount] = useState(() =>
+    clampDisplayCount(initialDisplayCount, getCctvCamerasForSite(initialSiteFilter).length)
+  );
+  const [focusedCamera, setFocusedCamera] = useState<string | null>(() =>
+    initialFocusedCamera && normalizeCctvSelection([initialFocusedCamera], initialSiteFilter).includes(initialFocusedCamera)
+      ? initialFocusedCamera
+      : null
+  );
+  const [status, setStatus] = useState<CctvBackendStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [streamErrors, setStreamErrors] = useState<Record<string, boolean>>({});
+  const [retryVersions, setRetryVersions] = useState<Record<string, number>>({});
+  const [snapshotCamera, setSnapshotCamera] = useState<string | null>(null);
+
+  const filteredCameras = useMemo(
+    () => getCctvCamerasForSite(siteFilter),
+    [siteFilter]
+  );
+  const visibleCameras = useMemo(() => {
+    const filteredIds = new Set(filteredCameras.map(camera => camera.entityId));
+    const result: string[] = [];
+    for (const entityId of selected) {
+      if (filteredIds.has(entityId) && !result.includes(entityId)) result.push(entityId);
+    }
+    for (const camera of filteredCameras) {
+      if (!result.includes(camera.entityId)) result.push(camera.entityId);
+    }
+    return result.slice(0, displayCount);
+  }, [selected, filteredCameras, displayCount]);
+
+  const refreshStatus = useCallback(async () => {
+    setStatusLoading(true);
+    setStatusError(null);
+    try {
+      const response = await fetch('/api/cctv/status', { credentials: 'same-origin', cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error(response.status === 401 ? 'Jarvis session authentication is required.' : 'CCTV status request failed.');
+      }
+      const data = await response.json() as CctvBackendStatus;
+      setStatus(data);
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : 'CCTV status is unavailable.');
+      setStatus(null);
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (focusedCamera) {
+        setFocusedCamera(null);
+        setSnapshotCamera(null);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusedCamera, onClose]);
+
+  const changeSite = (nextSite: CctvSite) => {
+    const nextCameras = getCctvCamerasForSite(nextSite);
+    setSiteFilter(nextSite);
+    setSelected(nextCameras.map(camera => camera.entityId));
+    setDisplayCount(nextCameras.length);
+    setFocusedCamera(null);
+    setSnapshotCamera(null);
+    setStreamErrors({});
+  };
+
+  const changeCamera = (slot: number, nextEntityId: string) => {
+    const next = [...visibleCameras];
+    const previous = next[slot];
+    if (!previous || previous === nextEntityId) return;
+    const existingSlot = next.indexOf(nextEntityId);
+    if (existingSlot >= 0) next[existingSlot] = previous;
+    next[slot] = nextEntityId;
+    setSelected(next);
+    setStreamErrors(current => {
+      const copy = { ...current };
+      delete copy[nextEntityId];
+      return copy;
+    });
+  };
+
+  const retryStream = (entityId: string) => {
+    setStreamErrors(current => {
+      const copy = { ...current };
+      delete copy[entityId];
+      return copy;
+    });
+    setRetryVersions(current => ({ ...current, [entityId]: (current[entityId] || 0) + 1 }));
+  };
+
+  const focused = focusedCamera
+    ? CCTV_CAMERAS.find(camera => camera.entityId === focusedCamera) || null
+    : null;
+  const canStream = status?.haStatus === 'connected';
+  const columns = displayCount <= 1 ? 1 : displayCount <= 4 ? 2 : displayCount <= 6 ? 3 : 4;
+  const rows = Math.ceil(displayCount / columns);
+
+  const renderFeed = (entityId: string, name: string, focusedView: boolean) => {
+    const failed = Boolean(streamErrors[entityId]);
+    if (!canStream) {
+      const message = status?.haStatus === 'unauthorized'
+        ? 'Home Assistant rejected the Bearer token'
+        : status?.haStatus === 'not_configured'
+          ? 'Home Assistant URL or token is not configured'
+          : statusLoading
+            ? 'Checking Home Assistant…'
+            : 'Home Assistant is unavailable';
+      return (
+        <div className="flex h-full w-full items-center justify-center gap-2 bg-black/80 p-4 text-center text-xs text-amber-300">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>{message}</span>
+        </div>
+      );
+    }
+    if (failed) {
+      return (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black/80 p-4 text-center text-xs text-red-300">
+          <ShieldAlert className="h-5 w-5" />
+          <span>Live stream unavailable</span>
+          <button type="button" onClick={() => retryStream(entityId)} className="rounded border border-white/20 px-2.5 py-1 text-white hover:bg-white/10">
+            Retry stream
+          </button>
+        </div>
+      );
+    }
+    return (
+      <img
+        key={entityId + ':' + (retryVersions[entityId] || 0)}
+        src={streamUrl(entityId, retryVersions[entityId] || 0)}
+        alt={name + ' live camera stream'}
+        className={focusedView ? 'h-full w-full bg-black object-contain' : 'h-full w-full bg-black object-contain'}
+        onError={() => setStreamErrors(current => ({ ...current, [entityId]: true }))}
+        loading="eager"
+      />
+    );
+  };
+
+  return (
+    <section className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border ui-surface">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b ui-border px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Camera className="h-4 w-4 shrink-0 ui-accent-text" />
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold ui-text-primary">{title || 'CCTV Viewer'}</h2>
+            <p className="truncate text-[11px] ui-text-muted">{subtitle || 'XMEye cameras via Home Assistant'}</p>
+          </div>
+          <span className={'shrink-0 rounded border px-2 py-0.5 text-[10px] ' + (canStream ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-300')}>
+            {canStream ? 'LIVE' : statusLoading ? 'CHECKING' : 'OFFLINE'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" onClick={() => changeSite('all')} aria-pressed={siteFilter === 'all'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'all' ? 'ui-accent-soft' : 'ui-control')}>All</button>
+          <button type="button" onClick={() => changeSite('lot-1')} aria-pressed={siteFilter === 'lot-1'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'lot-1' ? 'ui-accent-soft' : 'ui-control')}>Lot 1</button>
+          <button type="button" onClick={() => changeSite('lot-7')} aria-pressed={siteFilter === 'lot-7'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'lot-7' ? 'ui-accent-soft' : 'ui-control')}>Lot 7</button>
+          <label className="flex items-center gap-1.5 text-xs ui-text-muted">
+            Cameras
+            <select
+              value={displayCount}
+              onChange={event => setDisplayCount(clampDisplayCount(Number(event.target.value), filteredCameras.length))}
+              className="rounded border ui-control px-2 py-1 text-xs ui-text-primary"
+            >
+              {Array.from({ length: filteredCameras.length }, (_, index) => index + 1).map(count => (
+                <option key={count} value={count}>{count}</option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => void refreshStatus()} disabled={statusLoading} title="Refresh Home Assistant status" className="rounded border ui-control p-1.5 disabled:opacity-50">
+            <RefreshCw className={'h-3.5 w-3.5 ' + (statusLoading ? 'animate-spin' : '')} />
+          </button>
+          <button type="button" onClick={onClose} className="flex items-center gap-1 rounded border ui-control px-2.5 py-1 text-xs">
+            <X className="h-3.5 w-3.5" /> Close
+          </button>
+        </div>
+      </header>
+
+      {statusError && (
+        <div role="status" className="shrink-0 border-b border-amber-500/20 bg-amber-500/5 px-4 py-2 text-xs text-amber-200">
+          {statusError}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto bg-black/20 p-2 sm:p-3">
+        {focused ? (
+          <div className="flex h-full min-h-[240px] flex-col overflow-hidden rounded-lg border border-white/15 bg-black">
+            <div className="flex shrink-0 items-center justify-between gap-2 bg-black/70 px-3 py-2 text-xs text-white">
+              <span className="truncate">{focused.name}</span>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setSnapshotCamera(snapshotCamera === focused.entityId ? null : focused.entityId)} className="rounded border border-white/20 px-2 py-1 hover:bg-white/10">
+                  {snapshotCamera === focused.entityId ? 'Live' : 'Snapshot'}
+                </button>
+                <button type="button" onClick={() => { setFocusedCamera(null); setSnapshotCamera(null); }} className="rounded border border-white/20 px-2 py-1 hover:bg-white/10">
+                  Return to grid
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1">
+              {snapshotCamera === focused.entityId
+                ? <img src={snapshotUrl(focused.entityId)} alt={focused.name + ' snapshot'} className="h-full w-full bg-black object-contain" />
+                : renderFeed(focused.entityId, focused.name, true)}
+            </div>
+          </div>
+        ) : (
+          <div
+            className="grid h-full min-h-[240px] gap-2"
+            style={{
+              gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))',
+              gridTemplateRows: 'repeat(' + rows + ', minmax(0, 1fr))',
+            }}
+          >
+            {visibleCameras.map((entityId, index) => {
+              const camera = CCTV_CAMERAS.find(item => item.entityId === entityId);
+              if (!camera) return null;
+              return (
+                <article key={entityId} className="relative flex min-h-[110px] min-w-0 flex-col overflow-hidden rounded-lg border border-white/15 bg-black">
+                  <div className="absolute left-1.5 right-1.5 top-1.5 z-10 flex items-center justify-between gap-2">
+                    <span className="max-w-[65%] truncate rounded bg-black/70 px-2 py-1 text-[10px] font-medium text-white backdrop-blur">{camera.name}</span>
+                    <button type="button" onClick={() => setFocusedCamera(entityId)} className="rounded bg-black/70 p-1.5 text-white hover:bg-white/20" title="Focus camera">
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    {renderFeed(entityId, camera.name, false)}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 border-t border-white/10 bg-black/80 px-2 py-1.5">
+                    <span className="text-[10px] text-white/50">#{index + 1}</span>
+                    <select
+                      aria-label={'Camera in tile ' + (index + 1)}
+                      value={entityId}
+                      onChange={event => changeCamera(index, event.target.value)}
+                      className="min-w-0 flex-1 rounded border border-white/15 bg-black px-1.5 py-1 text-[10px] text-white"
+                    >
+                      {filteredCameras.map(option => <option key={option.entityId} value={option.entityId}>{option.name}</option>)}
+                    </select>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

@@ -11,6 +11,7 @@ import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } f
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
+import { registerCctvRoutes } from './server/cctv.ts';
 import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
 import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
@@ -440,6 +441,9 @@ async function startServer() {
     ensureSessionId(req, res);
     next();
   });
+
+  // Reuse Jarvis's authenticated browser session; HA credentials remain server-side.
+  registerCctvRoutes(app, { isAuthenticated });
 
   // Attach per-session McpHubManager only to endpoints that read or mutate MCP state
   app.use(
