@@ -259,13 +259,13 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
       assert.match(master, new RegExp('/api/cctv/hls/' + session.streamId + '/[a-f0-9]{32}'));
       assert.doesNotMatch(master, /abcdef0123456789/);
 
-      const playlistPath = master.match(/(\\/api\\/cctv\\/hls\\/[^\\s]+)\\n?$/m)?.[1];
+      const playlistPath = master.match(/(\/api\/cctv\/hls\/[^\s]+)\n?$/m)?.[1];
       assert.ok(playlistPath);
       const playlistResponse = await fetch(baseUrl + playlistPath, { headers: authHeaders });
       assert.equal(playlistResponse.status, 200);
       const playlist = await playlistResponse.text();
-      assert.match(playlist, /URI="\\/api\\/cctv\\/hls\\//);
-      assert.match(playlist, /\\n\\/api\\/cctv\\/hls\\//);
+      assert.match(playlist, /URI="\/api\/cctv\/hls\//);
+      assert.match(playlist, /\n\/api\/cctv\/hls\//);
 
       const deleteResponse = await fetch(baseUrl + '/api/cctv/hls/' + session.streamId, {
         method: 'DELETE',
