@@ -1,15 +1,31 @@
+import { randomUUID } from 'node:crypto';
 import type { Application, NextFunction, Request, Response } from 'express';
 import { CCTV_CAMERAS, isAllowedCctvEntity } from '../src/config/cctv.ts';
 
 const DEFAULT_MAX_CONCURRENT_STREAMS = 10;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+const MAX_HLS_PLAYLIST_BYTES = 512 * 1024;
+const MAX_HLS_RESOURCES_PER_SESSION = 1_000;
+const HLS_SESSION_TTL_MS = 120_000;
 export const CCTV_SNAPSHOT_TIMEOUT_MS = 30_000;
 export const CCTV_STREAM_STARTUP_TIMEOUT_MS = 15_000;
 const STREAM_CONTENT_TYPE = 'multipart/x-mixed-replace';
+const HLS_CONTENT_TYPE = 'application/vnd.apple.mpegurl';
 
 interface HaConfig {
   baseUrl: string;
   token: string;
+}
+
+interface CctvHlsSession {
+  id: string;
+  entityId: string;
+  origin: string;
+  masterPlaylistUrl: string;
+  createdAt: number;
+  lastAccessedAt: number;
+  resources: Map<string, string>;
+  resourceIds: Map<string, string>;
 }
 
 type HaStatus = 'not_configured' | 'connected' | 'unauthorized' | 'unavailable';
@@ -108,53 +124,23 @@ async function pipeBody(body: ReadableStream<Uint8Array>, res: Response, signal:
 }
 
 async function verifyHaBearer(fetchImpl: typeof fetch, config: HaConfig): Promise<HaStatus> {
-  const apiController = new AbortController();
-  const apiTimeout = setTimeout(() => apiController.abort(), 5000);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const apiResponse = await fetchImpl(haUrl(config, '/api/'), {
+    const response = await fetchImpl(haUrl(config, '/api/'), {
       method: 'GET',
       headers: { Authorization: 'Bearer ' + config.token, Accept: 'application/json' },
-      signal: apiController.signal,
+      signal: controller.signal,
     });
-    if (apiResponse.status === 401 || apiResponse.status === 403) return 'unauthorized';
-    if (!apiResponse.ok) return 'unavailable';
+    if (response.status === 401 || response.status === 403) return 'unauthorized';
+    return response.ok ? 'connected' : 'unavailable';
   } catch {
     return 'unavailable';
   } finally {
-    clearTimeout(apiTimeout);
-  }
-
-  // /api/ success alone is not enough: verify the camera proxy accepts the same
-  // Bearer token. Cancel immediately after response headers; no frames are relayed.
-  const streamController = new AbortController();
-  const streamTimeout = setTimeout(() => streamController.abort(), 5000);
-  try {
-    const streamResponse = await fetchImpl(
-      haUrl(config, '/api/camera_proxy_stream/' + encodeURIComponent(CCTV_CAMERAS[0].entityId)),
-      {
-        method: 'GET',
-        headers: {
-          Authorization: 'Bearer ' + config.token,
-          Accept: STREAM_CONTENT_TYPE,
-        },
-        signal: streamController.signal,
-      }
-    );
-    if (streamResponse.status === 401 || streamResponse.status === 403) return 'unauthorized';
-    const contentType = streamResponse.headers.get('content-type') || '';
-    if (!streamResponse.ok || !streamResponse.body ||
-        !contentType.toLowerCase().startsWith(STREAM_CONTENT_TYPE)) {
-      return 'unavailable';
-    }
-    try { await streamResponse.body.cancel(); } catch { /* the probe is already closing */ }
-    return 'connected';
-  } catch {
-    return 'unavailable';
-  } finally {
-    streamController.abort();
-    clearTimeout(streamTimeout);
+    clearTimeout(timeout);
   }
 }
+
 async function readSnapshot(
   fetchImpl: typeof fetch,
   config: HaConfig,
@@ -202,20 +188,159 @@ async function readSnapshot(
   return { body: Buffer.concat(chunks, total), contentType };
 }
 
+function requestHaHlsUrl(
+  config: HaConfig,
+  entityId: string,
+  createWebSocket: (url: string) => WebSocket
+): Promise<string> {
+  const socketUrl = new URL('/api/websocket', config.baseUrl);
+  socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let streamCommandSent = false;
+    const commandId = 1;
+    const socket = createWebSocket(socketUrl.toString());
+    const timeout = setTimeout(() => finish(new Error('Timed out starting Home Assistant HLS stream.')), CCTV_STREAM_STARTUP_TIMEOUT_MS);
+
+    const finish = (error?: Error, playlistUrl?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      socket.removeEventListener('message', onMessage);
+      socket.removeEventListener('error', onError);
+      socket.removeEventListener('close', onClose);
+      try { socket.close(); } catch { /* socket may already be closed */ }
+      if (error) reject(error);
+      else if (playlistUrl) resolve(playlistUrl);
+      else reject(new Error('Home Assistant returned no HLS playlist URL.'));
+    };
+
+    const onError = () => finish(new Error('Could not connect to the Home Assistant WebSocket API.'));
+    const onClose = () => {
+      if (!settled) finish(new Error('Home Assistant closed the WebSocket before returning an HLS URL.'));
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      let message: Record<string, unknown>;
+      try {
+        message = JSON.parse(String(event.data)) as Record<string, unknown>;
+      } catch {
+        finish(new Error('Home Assistant returned an invalid WebSocket message.'));
+        return;
+      }
+
+      if (message.type === 'auth_required') {
+        socket.send(JSON.stringify({ type: 'auth', access_token: config.token }));
+        return;
+      }
+      if (message.type === 'auth_invalid') {
+        finish(new Error('Home Assistant rejected the configured access token.'));
+        return;
+      }
+      if (message.type === 'auth_ok') {
+        if (streamCommandSent) return;
+        streamCommandSent = true;
+        socket.send(JSON.stringify({
+          id: commandId,
+          type: 'camera/stream',
+          entity_id: entityId,
+          format: 'hls',
+        }));
+        return;
+      }
+      if (message.type !== 'result' || message.id !== commandId) return;
+
+      if (message.success !== true) {
+        const error = message.error as { message?: string } | undefined;
+        finish(new Error(error?.message || 'Home Assistant could not start the camera HLS stream.'));
+        return;
+      }
+
+      const result = message.result as { url?: unknown } | undefined;
+      if (typeof result?.url !== 'string' || !result.url) {
+        finish(new Error('Home Assistant returned an invalid HLS playlist URL.'));
+        return;
+      }
+
+      try {
+        const playlist = new URL(result.url, config.baseUrl);
+        const base = new URL(config.baseUrl);
+        if (playlist.origin !== base.origin ||
+            !/^\/api\/hls\/[a-f0-9]+\/master_playlist\.m3u8$/i.test(playlist.pathname)) {
+          throw new Error('Home Assistant returned an unexpected HLS playlist URL.');
+        }
+        finish(undefined, playlist.toString());
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error('Invalid HLS playlist URL.'));
+      }
+    };
+
+    socket.addEventListener('message', onMessage);
+    socket.addEventListener('error', onError);
+    socket.addEventListener('close', onClose);
+  });
+}
+
+function pruneHlsSessions(sessions: Map<string, CctvHlsSession>): void {
+  const cutoff = Date.now() - HLS_SESSION_TTL_MS;
+  for (const [id, session] of sessions) {
+    if (session.lastAccessedAt < cutoff) sessions.delete(id);
+  }
+}
+
+function proxyHlsResourceUrl(session: CctvHlsSession, upstreamUrl: string): string {
+  const target = new URL(upstreamUrl);
+  if (target.origin !== session.origin || !target.pathname.startsWith('/api/hls/')) {
+    throw new Error('Home Assistant HLS playlist referenced a resource outside its own HLS endpoint.');
+  }
+
+  const normalizedUrl = target.toString();
+  let resourceId = session.resourceIds.get(normalizedUrl);
+  if (!resourceId) {
+    resourceId = randomUUID().replace(/-/g, '');
+    session.resourceIds.set(normalizedUrl, resourceId);
+    session.resources.set(resourceId, normalizedUrl);
+    while (session.resources.size > MAX_HLS_RESOURCES_PER_SESSION) {
+      const oldest = session.resources.keys().next().value as string | undefined;
+      if (!oldest) break;
+      const oldestUrl = session.resources.get(oldest);
+      session.resources.delete(oldest);
+      if (oldestUrl) session.resourceIds.delete(oldestUrl);
+    }
+  }
+  return '/api/cctv/hls/' + session.id + '/' + resourceId;
+}
+
+function rewriteHlsPlaylist(body: string, baseUrl: string, session: CctvHlsSession): string {
+  return body.split(/\r?\n/).map(line => {
+    if (!line) return line;
+
+    const rewriteUri = (uri: string) => proxyHlsResourceUrl(session, new URL(uri, baseUrl).toString());
+    if (line.startsWith('#')) {
+      return line.replace(/URI="([^"]+)"/g, (_match, uri: string) => 'URI="' + rewriteUri(uri) + '"');
+    }
+    return rewriteUri(line.trim());
+  }).join('\n');
+}
+
 export interface CctvDeps {
   isAuthenticated: (req: Request) => boolean;
   fetchImpl?: typeof fetch;
   maxConcurrentStreams?: number;
   log?: (message: string) => void;
+  createWebSocket?: (url: string) => WebSocket;
 }
 
 export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
   const fetchImpl = deps.fetchImpl || fetch;
+  const createWebSocket = deps.createWebSocket || ((url: string) => new WebSocket(url));
   const maxConcurrentStreams = deps.maxConcurrentStreams === undefined
     ? resolveCctvMaxConcurrentStreams()
     : Math.min(10, Math.max(1, Math.floor(deps.maxConcurrentStreams)));
   const log = deps.log || (() => undefined);
   let activeStreams = 0;
+  const hlsSessions = new Map<string, CctvHlsSession>();
   const gate = requireAuthenticated(deps.isAuthenticated);
 
   app.get('/api/cctv/cameras', gate, (_req, res) => {
@@ -231,12 +356,175 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     res.setHeader('Cache-Control', 'no-store');
     const config = readHaConfig();
     const haStatus: HaStatus = config ? await verifyHaBearer(fetchImpl, config) : 'not_configured';
+    pruneHlsSessions(hlsSessions);
     res.json({
       configured: config !== null,
       haStatus,
-      activeStreams,
+      activeStreams: activeStreams + hlsSessions.size,
       maxConcurrentStreams,
     });
+  });
+
+  app.post('/api/cctv/cameras/:entityId/hls', gate, async (req, res) => {
+    const entityId = String(req.params.entityId || '');
+    if (!isAllowedCctvEntity(entityId)) {
+      res.status(404).json({ error: 'Unknown or disallowed camera.' });
+      return;
+    }
+    const config = readHaConfig();
+    if (!config) {
+      res.status(503).json({ error: 'Home Assistant is not configured.', unavailable: true });
+      return;
+    }
+
+    pruneHlsSessions(hlsSessions);
+    if (activeStreams + hlsSessions.size >= maxConcurrentStreams) {
+      res.setHeader('Retry-After', '2');
+      res.status(429).json({ error: 'CCTV stream limit reached. Close another camera and retry.', unavailable: true });
+      return;
+    }
+
+    try {
+      const masterPlaylistUrl = await requestHaHlsUrl(config, entityId, createWebSocket);
+      const id = randomUUID().replace(/-/g, '');
+      const now = Date.now();
+      hlsSessions.set(id, {
+        id,
+        entityId,
+        origin: new URL(config.baseUrl).origin,
+        masterPlaylistUrl,
+        createdAt: now,
+        lastAccessedAt: now,
+        resources: new Map(),
+        resourceIds: new Map(),
+      });
+      log('[cctv] HLS session opened: ' + entityId + ' (' + hlsSessions.size + '/' + maxConcurrentStreams + ')');
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        streamId: id,
+        url: '/api/cctv/hls/' + id + '/master',
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to start Home Assistant HLS stream.';
+      const unauthorized = message.toLowerCase().includes('rejected the configured access token');
+      res.status(502).json({
+        error: unauthorized ? message : 'Home Assistant could not start the camera HLS stream: ' + message,
+        unavailable: true,
+      });
+      log('[cctv] HLS session start failed: ' + entityId + ' (' + message + ')');
+    }
+  });
+
+  app.get('/api/cctv/hls/:sessionId/:resourceId', gate, async (req, res) => {
+    const session = hlsSessions.get(String(req.params.sessionId || ''));
+    if (!session) {
+      res.status(404).json({ error: 'CCTV HLS session expired. Retry the camera.' });
+      return;
+    }
+
+    const resourceId = String(req.params.resourceId || '');
+    let upstreamUrl = resourceId === 'master'
+      ? session.masterPlaylistUrl
+      : session.resources.get(resourceId);
+    if (!upstreamUrl) {
+      res.status(404).json({ error: 'Unknown CCTV HLS resource.' });
+      return;
+    }
+
+    session.lastAccessedAt = Date.now();
+    const target = new URL(upstreamUrl);
+    for (const [key, rawValue] of Object.entries(req.query)) {
+      if (target.searchParams.has(key)) continue;
+      const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+      if (typeof value === 'string') target.searchParams.set(key, value);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30_000);
+    const abortForDisconnect = () => {
+      if (!res.writableEnded) controller.abort();
+    };
+    req.once('aborted', abortForDisconnect);
+    res.once('close', abortForDisconnect);
+
+    try {
+      const upstream = await fetchImpl(target.toString(), {
+        method: 'GET',
+        headers: {
+          Accept: 'application/vnd.apple.mpegurl, video/mp4, application/octet-stream',
+          ...(req.header('range') ? { Range: req.header('range') as string } : {}),
+        },
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+
+      if (upstream.status >= 300 && upstream.status < 400) {
+        try { await upstream.body?.cancel(); } catch { /* ignore */ }
+        if (!res.destroyed) res.status(502).json({ error: 'Home Assistant redirected an HLS resource unexpectedly.' });
+        return;
+      }
+      if (!upstream.ok || !upstream.body) {
+        try { await upstream.body?.cancel(); } catch { /* ignore */ }
+        if (!res.destroyed) res.status(upstream.status || 502).json({ error: 'Home Assistant HLS resource is unavailable.' });
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || '';
+      const isPlaylist = contentType.toLowerCase().includes('mpegurl') ||
+        new URL(upstreamUrl).pathname.toLowerCase().endsWith('.m3u8');
+
+      res.status(upstream.status);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (isPlaylist) {
+        const body = await upstream.text();
+        if (Buffer.byteLength(body, 'utf8') > MAX_HLS_PLAYLIST_BYTES) {
+          res.status(502).json({ error: 'Home Assistant returned an unexpectedly large HLS playlist.' });
+          return;
+        }
+        const rewritten = rewriteHlsPlaylist(body, upstream.url || upstreamUrl, session);
+        res.setHeader('Content-Type', contentType || HLS_CONTENT_TYPE);
+        res.setHeader('Content-Length', String(Buffer.byteLength(rewritten, 'utf8')));
+        res.end(rewritten);
+      } else {
+        if (contentType) res.setHeader('Content-Type', contentType);
+        const contentLength = upstream.headers.get('content-length');
+        if (contentLength) res.setHeader('Content-Length', contentLength);
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.flushHeaders();
+        await pipeBody(upstream.body, res, controller.signal);
+        if (!res.destroyed && !res.writableEnded) res.end();
+      }
+    } catch (error) {
+      if (!res.headersSent && !res.destroyed) {
+        res.status(502).json({
+          error: controller.signal.aborted
+            ? 'Home Assistant HLS resource request timed out.'
+            : 'Home Assistant HLS proxy failed.',
+          unavailable: true,
+        });
+      } else if (!res.destroyed && !res.writableEnded) {
+        res.end();
+      }
+      if (error instanceof Error && error.name !== 'AbortError') {
+        log('[cctv] HLS resource failed: ' + session.entityId + ' (' + error.name + ')');
+      }
+    } finally {
+      clearTimeout(timeout);
+      req.off('aborted', abortForDisconnect);
+      res.off('close', abortForDisconnect);
+    }
+  });
+
+  app.delete('/api/cctv/hls/:sessionId', gate, (req, res) => {
+    const id = String(req.params.sessionId || '');
+    const session = hlsSessions.get(id);
+    if (session) {
+      hlsSessions.delete(id);
+      log('[cctv] HLS session closed: ' + session.entityId + ' (' + hlsSessions.size + '/' + maxConcurrentStreams + ')');
+    }
+    res.status(204).end();
   });
 
   app.get('/api/cctv/cameras/:entityId/snapshot', gate, async (req, res) => {
@@ -299,7 +587,8 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       res.status(503).json({ error: 'Home Assistant is not configured.', unavailable: true });
       return;
     }
-    if (activeStreams >= maxConcurrentStreams) {
+    pruneHlsSessions(hlsSessions);
+    if (activeStreams + hlsSessions.size >= maxConcurrentStreams) {
       res.setHeader('Retry-After', '2');
       res.status(429).json({ error: 'CCTV stream limit reached. Close another camera and retry.', unavailable: true });
       return;
@@ -318,7 +607,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       startupTimedOut = true;
       controller.abort();
     }, CCTV_STREAM_STARTUP_TIMEOUT_MS);
-    log('[cctv] stream opened: ' + entityId + ' (' + activeStreams + '/' + maxConcurrentStreams + ')');
+    log('[cctv] stream opened: ' + entityId + ' (' + (activeStreams + hlsSessions.size) + '/' + maxConcurrentStreams + ')');
 
     try {
       const upstream = await fetchImpl(haUrl(config, '/api/camera_proxy_stream/' + encodeURIComponent(entityId)), {
@@ -379,7 +668,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       req.off('aborted', abortForDisconnect);
       res.off('close', abortForDisconnect);
       activeStreams = Math.max(0, activeStreams - 1);
-      log('[cctv] stream closed: ' + entityId + ' after ' + (Date.now() - startedAt) + 'ms (' + activeStreams + '/' + maxConcurrentStreams + ')');
+      log('[cctv] stream closed: ' + entityId + ' after ' + (Date.now() - startedAt) + 'ms (' + (activeStreams + hlsSessions.size) + '/' + maxConcurrentStreams + ')');
     }
   });
 }
