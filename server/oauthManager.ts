@@ -16,6 +16,18 @@ export interface OAuthMcpConnection {
   clientId?: string;
 }
 
+export interface PersistedRemoteMcpServer {
+  id: string;
+  name: string;
+  url: string;
+  transport: OAuthMcpTransport;
+  bearerToken?: string;
+  clientId?: string;
+  clientSecret?: string;
+  headerMode?: 'auto' | 'cloudflare-access' | 'custom';
+  customHeaders?: Record<string, string>;
+}
+
 interface ProtectedResourceMetadata {
   resource?: string;
   authorization_servers?: string[];
@@ -175,6 +187,7 @@ export class JarvisOAuthManager {
   private readonly persistRegistryEnabled: boolean;
   private readonly sessions = new Map<string, JarvisSession>();
   private readonly connections = new Map<string, OAuthMcpConnection>();
+  private readonly remoteServers = new Map<string, PersistedRemoteMcpServer>();
   private readonly tokens = new Map<string, OAuthTokenSet>();
   private readonly clients = new Map<string, RegisteredClient>();
   private readonly metadata = new Map<string, AuthorizationServerMetadata>();
@@ -269,7 +282,7 @@ export class JarvisOAuthManager {
       const decipher = crypto.createDecipheriv('aes-256-gcm', this.encryptionKey, Buffer.from(envelope.iv, 'base64'));
       decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
       const plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final()]).toString('utf8');
-      const stored = JSON.parse(plaintext) as { connections?: OAuthMcpConnection[]; tokens?: Record<string, OAuthTokenSet> };
+      const stored = JSON.parse(plaintext) as { connections?: OAuthMcpConnection[]; tokens?: Record<string, OAuthTokenSet>; remoteServers?: PersistedRemoteMcpServer[] };
       if (!Array.isArray(stored.connections) || !stored.tokens || typeof stored.tokens !== 'object') {
         throw new Error('Encrypted MCP registry payload has an invalid shape.');
       }
@@ -281,6 +294,35 @@ export class JarvisOAuthManager {
       for (const [id, token] of Object.entries(stored.tokens)) {
         if (this.connections.has(id) && token && typeof token.accessToken === 'string' &&
             typeof token.expiresAt === 'number' && typeof token.scope === 'string') this.tokens.set(id, token);
+      }
+      for (const item of Array.isArray(stored.remoteServers) ? stored.remoteServers : []) {
+        if (!item || typeof item.id !== 'string' || !/^ext-[a-z0-9-]+$/.test(item.id) ||
+            typeof item.name !== 'string' || !item.name.trim() || typeof item.url !== 'string' ||
+            !['streamable-http', 'stateless-http', 'sse'].includes(item.transport)) continue;
+        let url: string;
+        try {
+          url = validateExternalUrl(item.url).toString();
+        } catch {
+          continue;
+        }
+        const customHeaders = item.customHeaders && typeof item.customHeaders === 'object'
+          ? Object.fromEntries(Object.entries(item.customHeaders).filter(([key, value]) =>
+              /^[a-zA-Z0-9-]+$/.test(key) && typeof value === 'string' && value.length > 0 && !/[\\r\\n]/.test(value)
+            ))
+          : undefined;
+        this.remoteServers.set(item.id, {
+          id: item.id,
+          name: item.name.trim(),
+          url,
+          transport: item.transport,
+          ...(typeof item.bearerToken === 'string' && item.bearerToken ? { bearerToken: item.bearerToken } : {}),
+          ...(typeof item.clientId === 'string' && item.clientId ? { clientId: item.clientId } : {}),
+          ...(typeof item.clientSecret === 'string' && item.clientSecret ? { clientSecret: item.clientSecret } : {}),
+          ...(item.headerMode === 'cloudflare-access' || item.headerMode === 'custom' || item.headerMode === 'auto'
+            ? { headerMode: item.headerMode }
+            : {}),
+          ...(customHeaders && Object.keys(customHeaders).length ? { customHeaders } : {}),
+        });
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -309,6 +351,65 @@ export class JarvisOAuthManager {
   getConnections(sessionId: string): OAuthMcpConnection[] {
     this.requireSession(sessionId);
     return [...this.connections.values()];
+  }
+
+  getRemoteMcpServers(): PersistedRemoteMcpServer[] {
+    return [...this.remoteServers.values()].map((server) => ({
+      ...server,
+      ...(server.customHeaders ? { customHeaders: { ...server.customHeaders } } : {}),
+    }));
+  }
+
+  async saveRemoteMcpServer(input: PersistedRemoteMcpServer): Promise<void> {
+    if (!this.persistRegistryEnabled || !this.encryptionKey) {
+      throw new Error('Persistent remote MCP registrations require JARVIS_TOKEN_ENCRYPTION_KEY.');
+    }
+    const id = input.id.trim();
+    const name = input.name.trim();
+    if (!/^ext-[a-z0-9-]+$/.test(id)) throw new Error('Invalid remote MCP registration ID.');
+    if (!name || name.length > 100) throw new Error('MCP server name must contain 1 to 100 characters.');
+    if (!['streamable-http', 'stateless-http', 'sse'].includes(input.transport)) {
+      throw new Error('Unsupported remote MCP transport.');
+    }
+    const url = validateExternalUrl(input.url).toString();
+    const customHeaders = input.customHeaders
+      ? Object.fromEntries(Object.entries(input.customHeaders).filter(([key, value]) =>
+          /^[a-zA-Z0-9-]+$/.test(key.trim()) && typeof value === 'string' &&
+          value.length > 0 && !/[\\r\\n]/.test(value)
+        ).map(([key, value]) => [key.trim(), value]))
+      : undefined;
+    const saved: PersistedRemoteMcpServer = {
+      id,
+      name,
+      url,
+      transport: input.transport,
+      ...(input.bearerToken?.trim() ? { bearerToken: input.bearerToken.trim() } : {}),
+      ...(input.clientId?.trim() ? { clientId: input.clientId.trim() } : {}),
+      ...(input.clientSecret?.trim() ? { clientSecret: input.clientSecret.trim() } : {}),
+      ...(input.headerMode ? { headerMode: input.headerMode } : {}),
+      ...(customHeaders && Object.keys(customHeaders).length ? { customHeaders } : {}),
+    };
+    const previous = this.remoteServers.get(id);
+    this.remoteServers.set(id, saved);
+    try {
+      await this.persistRegistry();
+    } catch (error) {
+      if (previous) this.remoteServers.set(id, previous);
+      else this.remoteServers.delete(id);
+      throw error;
+    }
+  }
+
+  async removeRemoteMcpServer(id: string): Promise<void> {
+    const existing = this.remoteServers.get(id);
+    if (!existing) return;
+    this.remoteServers.delete(id);
+    try {
+      await this.persistRegistry();
+    } catch (error) {
+      this.remoteServers.set(id, existing);
+      throw error;
+    }
   }
 
   getStatus(sessionId: string): OAuthConnectionStatus[] {
@@ -831,20 +932,21 @@ export class JarvisOAuthManager {
     if (!this.persistRegistryEnabled || !this.encryptionKey) {
       return;
     }
-    const snapshot = JSON.stringify({
-      connections: [...this.connections.values()],
-      tokens: Object.fromEntries(this.tokens.entries()),
-    });
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey, iv);
-    const ciphertext = Buffer.concat([cipher.update(snapshot, 'utf8'), cipher.final()]);
-    const envelope = JSON.stringify({
-      version: 1,
-      iv: iv.toString('base64'),
-      tag: cipher.getAuthTag().toString('base64'),
-      ciphertext: ciphertext.toString('base64'),
-    }, null, 2);
     this.persistenceQueue = this.persistenceQueue.catch(() => undefined).then(async () => {
+      const snapshot = JSON.stringify({
+        connections: [...this.connections.values()],
+        tokens: Object.fromEntries(this.tokens.entries()),
+        remoteServers: [...this.remoteServers.values()],
+      });
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey!, iv);
+      const ciphertext = Buffer.concat([cipher.update(snapshot, 'utf8'), cipher.final()]);
+      const envelope = JSON.stringify({
+        version: 1,
+        iv: iv.toString('base64'),
+        tag: cipher.getAuthTag().toString('base64'),
+        ciphertext: ciphertext.toString('base64'),
+      }, null, 2);
       const directory = path.dirname(this.registryFile);
       await fs.mkdir(directory, { recursive: true, mode: 0o700 });
       const temporary = this.registryFile + '.' + crypto.randomBytes(6).toString('hex') + '.tmp';
