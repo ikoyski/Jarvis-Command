@@ -389,8 +389,11 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       return;
     }
 
+    activeStreams += 1;
     try {
       const masterPlaylistUrl = await requestHaHlsUrl(config, entityId, createWebSocket);
+      if (req.aborted || res.destroyed) return;
+
       const id = randomUUID().replace(/-/g, '');
       const now = Date.now();
       hlsSessions.set(id, {
@@ -412,11 +415,15 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to start Home Assistant HLS stream.';
       const unauthorized = message.toLowerCase().includes('rejected the configured access token');
-      res.status(502).json({
-        error: unauthorized ? message : 'Home Assistant could not start the camera HLS stream: ' + message,
-        unavailable: true,
-      });
+      if (!res.destroyed) {
+        res.status(502).json({
+          error: unauthorized ? message : 'Home Assistant could not start the camera HLS stream: ' + message,
+          unavailable: true,
+        });
+      }
       log('[cctv] HLS session start failed: ' + entityId + ' (' + message + ')');
+    } finally {
+      activeStreams = Math.max(0, activeStreams - 1);
     }
   });
 
