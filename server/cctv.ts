@@ -6,7 +6,7 @@ const DEFAULT_MAX_CONCURRENT_STREAMS = 10;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 const MAX_HLS_PLAYLIST_BYTES = 512 * 1024;
 const MAX_HLS_RESOURCES_PER_SESSION = 1_000;
-const HLS_SESSION_TTL_MS = 120_000;
+export const CCTV_HLS_SESSION_TTL_MS = 30_000;
 export const CCTV_SNAPSHOT_TIMEOUT_MS = 30_000;
 export const CCTV_STREAM_STARTUP_TIMEOUT_MS = 15_000;
 const STREAM_CONTENT_TYPE = 'multipart/x-mixed-replace';
@@ -288,7 +288,7 @@ function requestHaHlsUrl(
 }
 
 function pruneHlsSessions(sessions: Map<string, CctvHlsSession>): void {
-  const cutoff = Date.now() - HLS_SESSION_TTL_MS;
+  const cutoff = Date.now() - CCTV_HLS_SESSION_TTL_MS;
   for (const [id, session] of sessions) {
     if (session.lastAccessedAt < cutoff) sessions.delete(id);
   }
@@ -529,13 +529,21 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     }
   });
 
-  app.delete('/api/cctv/hls/:sessionId', gate, (req, res) => {
-    const id = String(req.params.sessionId || '');
+  const closeHlsSession = (id: string): void => {
     const session = hlsSessions.get(id);
-    if (session) {
-      hlsSessions.delete(id);
-      log('[cctv] HLS session closed: ' + session.entityId + ' (' + hlsSessions.size + '/' + maxConcurrentStreams + ')');
-    }
+    if (!session) return;
+    hlsSessions.delete(id);
+    log('[cctv] HLS session closed: ' + session.entityId + ' (' + hlsSessions.size + '/' + maxConcurrentStreams + ')');
+  };
+
+  // sendBeacon only supports POST, so expose a small close endpoint for pagehide cleanup.
+  app.post('/api/cctv/hls/:sessionId/close', gate, (req, res) => {
+    closeHlsSession(String(req.params.sessionId || ''));
+    res.status(204).end();
+  });
+
+  app.delete('/api/cctv/hls/:sessionId', gate, (req, res) => {
+    closeHlsSession(String(req.params.sessionId || ''));
     res.status(204).end();
   });
 
