@@ -1164,6 +1164,7 @@ export class McpHubManager {
   }
 
   async addRemoteMcpServer(input: {
+    id?: string;
     name: string;
     transport: 'streamable-http' | 'stateless-http' | 'sse';
     url: string;
@@ -1174,10 +1175,14 @@ export class McpHubManager {
     customHeaders?: Record<string, string>;
   }): Promise<McpServerSummary> {
     const validatedUrl = await validateExternalUrlWithDns(input.url);
-    const id = `ext-${input.name
+    const generatedId = `ext-${input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')}-${Date.now().toString(36)}`;
+    const id = input.id?.trim() || generatedId;
+    if (!/^ext-[a-z0-9-]+$/.test(id) || this.servers.has(id)) {
+      throw new Error('Invalid or duplicate remote MCP server registration ID.');
+    }
 
     const headers: Record<string, string> = {};
     if (input.bearerToken && input.bearerToken.trim()) {
