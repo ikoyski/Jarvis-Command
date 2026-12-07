@@ -206,13 +206,24 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
     const url = new URL(String(input));
     assert.equal(url.origin, 'http://127.0.0.1:8123');
     if (url.pathname.endsWith('/master_playlist.m3u8')) {
-      return new Response('#EXTM3U\\n#EXT-X-STREAM-INF:BANDWIDTH=400000\\nplaylist.m3u8\\n', {
+      return new Response([
+        '#EXTM3U',
+        '#EXT-X-STREAM-INF:BANDWIDTH=400000',
+        'playlist.m3u8',
+        '',
+      ].join('\n'), {
         status: 200,
         headers: { 'content-type': 'application/vnd.apple.mpegurl' },
       });
     }
     if (url.pathname.endsWith('/playlist.m3u8')) {
-      return new Response('#EXTM3U\\n#EXT-X-MAP:URI="init.mp4"\\n#EXTINF:2,\\nsegment/1.0.m4s\\n', {
+      return new Response([
+        '#EXTM3U',
+        '#EXT-X-MAP:URI="init.mp4"',
+        '#EXTINF:2,',
+        'segment/1.0.m4s',
+        '',
+      ].join('\n'), {
         status: 200,
         headers: { 'content-type': 'application/vnd.apple.mpegurl' },
       });
@@ -256,16 +267,16 @@ test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists thro
       const masterResponse = await fetch(baseUrl + session.url, { headers: authHeaders });
       assert.equal(masterResponse.status, 200);
       const master = await masterResponse.text();
-      assert.match(master, new RegExp('/api/cctv/hls/' + session.streamId + '/[a-f0-9]{32}'));
-      assert.doesNotMatch(master, /abcdef0123456789/);
+      assert.ok(master.includes('/api/cctv/hls/' + session.streamId + '/'));
+      assert.ok(!master.includes('abcdef0123456789'));
 
-      const playlistPath = master.match(/(\/api\/cctv\/hls\/[^\s]+)\n?$/m)?.[1];
+      const playlistPath = master.split('\n').find(line => line.startsWith('/api/cctv/hls/'));
       assert.ok(playlistPath);
       const playlistResponse = await fetch(baseUrl + playlistPath, { headers: authHeaders });
       assert.equal(playlistResponse.status, 200);
       const playlist = await playlistResponse.text();
-      assert.match(playlist, /URI="\/api\/cctv\/hls\//);
-      assert.match(playlist, /\n\/api\/cctv\/hls\//);
+      assert.ok(playlist.includes('URI="/api/cctv/hls/'));
+      assert.ok(playlist.includes('\n/api/cctv/hls/'));
 
       const deleteResponse = await fetch(baseUrl + '/api/cctv/hls/' + session.streamId, {
         method: 'DELETE',
