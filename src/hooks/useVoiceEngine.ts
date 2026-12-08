@@ -886,7 +886,7 @@ export function useVoiceEngine({
             throw new Error(data.error || 'Voice transcription failed.');
           }
           const cleaned = (data.transcript || '').trim();
-          const isNoiseArtifact = /^(\\[.*?\\]|\\(.*?\\)|[.…,!?\\s]+)$/.test(cleaned);
+          const isNoiseArtifact = /^(\[.*?\]|\(.*?\)|[.…,!?\s]+)$/.test(cleaned);
           if (cleaned && !isNoiseArtifact) {
             let transcriptForAgent = cleaned;
             const wakeSettings = wakePhraseSettingsRef.current;
