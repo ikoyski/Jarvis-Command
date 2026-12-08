@@ -11,6 +11,7 @@ import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
+import { fetchHomeAssistantRegistries, normalizeHomeAssistantStates, resolveHomeAssistantControl, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
   MapMarker,
@@ -289,6 +290,7 @@ export class McpHubManager {
     ...e,
     attributes: { ...e.attributes },
   }));
+  private homeEntitiesLoaded = false;
   private recentLogs: ToolExecutionLog[] = [];
   private initialized = false;
 
@@ -305,10 +307,11 @@ export class McpHubManager {
   }
 
   isLiveHomeAssistantConfigured(): boolean {
-    return Boolean(process.env.HOME_ASSISTANT_URL && process.env.HOME_ASSISTANT_TOKEN);
+    return Boolean(process.env.HOME_ASSISTANT_URL?.trim() && process.env.HOME_ASSISTANT_TOKEN?.trim());
   }
 
   getHomeEntitiesSnapshot(): HomeEntity[] {
+    if (this.isLiveHomeAssistantConfigured() && !this.homeEntitiesLoaded) return [];
     return this.homeEntities.map((e) => ({ ...e, attributes: { ...e.attributes } }));
   }
 
@@ -386,77 +389,64 @@ export class McpHubManager {
       'ha_list_entities',
       {
         description:
-          'List Home Assistant devices and sensors (lights, climate thermostat, locks, switches, media). Optionally filter by room or domain.',
+          'Discover all current Home Assistant entities, including dynamically added Smart Life switches, lights, plugs, power sensors, and their assigned Areas. Returns safe state and sensor metadata. Optionally filter by Area/room or exact entity domain.',
         inputSchema: {
-          room: z.string().optional().describe('Optional room filter, e.g. Living Room, Workshop'),
-          domain: z.string().optional().describe('Optional domain: light, climate, lock, switch, media_player'),
+          room: z.string().optional().describe('Optional Home Assistant Area name filter, e.g. First Floor or Office / Laundry'),
+          domain: z.string().optional().describe('Optional exact entity domain filter, e.g. switch, light, sensor, binary_sensor'),
         },
       },
       async ({ room, domain }) => {
-        let entities = this.homeEntities;
+        let entities: HomeEntity[];
+        let scenes: string[] = [];
+        let registryWarning: string | undefined;
+
         if (this.isLiveHomeAssistantConfigured()) {
+          const rawStates = (await this.fetchLiveHa('/api/states')) as HomeAssistantState[];
+          const baseUrl = process.env.HOME_ASSISTANT_URL!.trim();
+          const token = process.env.HOME_ASSISTANT_TOKEN!.trim();
+          let registries = {};
           try {
-            const rawStates = (await this.fetchLiveHa('/api/states')) as Array<{
-              entity_id: string;
-              state: string;
-              attributes: Record<string, unknown>;
-            }>;
-            entities = rawStates.slice(0, 40).map((s) => {
-              const dom = s.entity_id.split('.')[0] as HomeEntity['domain'];
-              return {
-                entityId: s.entity_id,
-                name: String(s.attributes?.friendly_name || s.entity_id),
-                room: String(s.attributes?.area_id || 'Home'),
-                domain: ['light', 'climate', 'lock', 'switch', 'media_player'].includes(dom)
-                  ? dom
-                  : 'sensor',
-                state: s.state,
-                attributes: {
-                  brightness:
-                    typeof s.attributes?.brightness === 'number'
-                      ? Math.round((s.attributes.brightness / 255) * 100)
-                      : undefined,
-                  temperature:
-                    typeof s.attributes?.current_temperature === 'number'
-                      ? s.attributes.current_temperature
-                      : undefined,
-                  targetTemperature:
-                    typeof s.attributes?.temperature === 'number'
-                      ? s.attributes.temperature
-                      : undefined,
-                },
-              };
-            });
-          } catch {
-            // Fallback to local MCP state if live endpoint fails transiently
+            registries = await fetchHomeAssistantRegistries(baseUrl, token);
+          } catch (error) {
+            registryWarning = error instanceof Error
+              ? `Area metadata could not be loaded: ${error.message}`
+              : 'Area metadata could not be loaded.';
           }
+
+          entities = normalizeHomeAssistantStates(rawStates, registries);
+          this.homeEntities = entities;
+          this.homeEntitiesLoaded = true;
+          scenes = rawStates
+            .filter((state) => state.entity_id.startsWith('scene.'))
+            .map((state) => String(state.attributes?.friendly_name || state.entity_id))
+            .sort((a, b) => a.localeCompare(b));
+        } else {
+          entities = this.homeEntities;
+          scenes = ['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright'];
         }
 
-        const filtered = entities.filter((e) => {
-          if (room && !e.room.toLowerCase().includes(room.toLowerCase())) return false;
-          if (domain && e.domain !== domain) return false;
+        const filtered = entities.filter((entity) => {
+          if (room && !entity.room.toLowerCase().includes(room.toLowerCase())) return false;
+          if (domain && entity.domain !== domain) return false;
           return true;
         });
-
         const totalPowerWatts = filtered.reduce(
-          (sum, e) => sum + (e.attributes.powerWatts || 0),
+          (sum, entity) => sum + (entity.attributes.powerWatts || 0),
           0
         );
 
         return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                connectionMode: this.isLiveHomeAssistantConfigured()
-                  ? 'live-ha'
-                  : 'local-mcp-bridge',
-                count: filtered.length,
-                totalPowerWatts,
-                entities: filtered,
-              }),
-            },
-          ],
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              connectionMode: this.isLiveHomeAssistantConfigured() ? 'live-ha' : 'local-mcp-bridge',
+              count: filtered.length,
+              totalPowerWatts,
+              scenes,
+              ...(registryWarning ? { registryWarning } : {}),
+              entities: filtered,
+            }),
+          }],
         };
       }
     );
@@ -465,37 +455,59 @@ export class McpHubManager {
       'ha_control_device',
       {
         description:
-          'Control a Home Assistant entity: turn lights/switches on or off, set brightness (0-100), set thermostat targetTemperature, or lock/unlock doors.',
+          'Control a live Home Assistant light or switch (including each Smart Life gang and smart plug), set a climate target temperature, or lock/unlock a lock. Sensor entities are read-only.',
         inputSchema: {
-          entityId: z.string().describe('Target entity ID, e.g. light.living_room_main'),
-          action: z
-            .enum(['turn_on', 'turn_off', 'toggle', 'set_temperature', 'lock', 'unlock'])
-            .describe('Device action to execute'),
-          brightness: z.number().min(0).max(100).optional().describe('Brightness percentage 0-100'),
-          targetTemperature: z.number().min(10).max(32).optional().describe('Target temperature in Celsius'),
+          entityId: z.string().describe('Exact Home Assistant entity ID returned by ha_list_entities'),
+          action: z.enum(['turn_on', 'turn_off', 'toggle', 'set_temperature', 'lock', 'unlock']),
+          brightness: z.number().min(0).max(100).optional().describe('Brightness percentage 0-100; light entities only'),
+          targetTemperature: z.number().min(10).max(32).optional().describe('Target temperature in Celsius; climate entities only'),
         },
       },
       async ({ entityId, action, brightness, targetTemperature }) => {
         if (this.isLiveHomeAssistantConfigured()) {
-          const domain = entityId.split('.')[0];
-          const serviceMap: Record<string, string> = {
-            turn_on: 'turn_on',
-            turn_off: 'turn_off',
-            toggle: 'toggle',
-            set_temperature: 'set_temperature',
-            lock: 'lock',
-            unlock: 'unlock',
-          };
-          const body: Record<string, unknown> = { entity_id: entityId };
-          if (brightness !== undefined) body.brightness_pct = brightness;
-          if (targetTemperature !== undefined) body.temperature = targetTemperature;
-          await this.fetchLiveHa(`/api/services/${domain}/${serviceMap[action]}`, {
-            method: 'POST',
-            body: JSON.stringify(body),
+          const currentState = (await this.fetchLiveHa(
+            `/api/states/${encodeURIComponent(entityId)}`
+          )) as HomeAssistantState;
+          if (currentState.entity_id !== entityId) {
+            throw new Error('Home Assistant returned a different entity than the requested target.');
+          }
+
+          const serviceCall = resolveHomeAssistantControl(entityId, action, {
+            ...(brightness !== undefined ? { brightness } : {}),
+            ...(targetTemperature !== undefined ? { targetTemperature } : {}),
           });
+          await this.fetchLiveHa(`/api/services/${serviceCall.domain}/${serviceCall.service}`, {
+            method: 'POST',
+            body: JSON.stringify(serviceCall.serviceData),
+          });
+
+          const refreshedState = (await this.fetchLiveHa(
+            `/api/states/${encodeURIComponent(entityId)}`
+          )) as HomeAssistantState;
+          const [normalized] = normalizeHomeAssistantStates([refreshedState]);
+          if (!normalized) throw new Error('Home Assistant did not return the updated entity state.');
+
+          const previous = this.homeEntities.find((entity) => entity.entityId === entityId);
+          const updated: HomeEntity = {
+            ...normalized,
+            ...(previous?.areaId ? { areaId: previous.areaId } : {}),
+            room: previous?.room || normalized.room,
+          };
+          this.homeEntities = [
+            ...this.homeEntities.filter((entity) => entity.entityId !== entityId),
+            updated,
+          ].sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
+          this.homeEntitiesLoaded = true;
+
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({ updated, allEntities: this.homeEntities }),
+            }],
+          };
         }
 
-        const entity = this.homeEntities.find((e) => e.entityId === entityId);
+        const entity = this.homeEntities.find((item) => item.entityId === entityId);
         if (!entity) {
           return {
             isError: true,
@@ -537,15 +549,10 @@ export class McpHubManager {
         }
 
         return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                updated: entity,
-                allEntities: this.homeEntities,
-              }),
-            },
-          ],
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ updated: entity, allEntities: this.homeEntities }),
+          }],
         };
       }
     );
@@ -554,12 +561,50 @@ export class McpHubManager {
       'ha_activate_scene',
       {
         description:
-          'Activate a smart home scene: Movie Night, Morning Focus, Away Lockup, or Workshop Bright.',
+          'Activate a real Home Assistant scene by its exact entity ID or friendly name. Live mode only activates scenes discovered from Home Assistant; local demo scenes remain available when no live HA connection is configured.',
         inputSchema: {
-          scene: z.enum(['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright']),
+          scene: z.string().min(1).describe('Exact scene entity ID or unique friendly name returned by ha_list_entities'),
         },
       },
       async ({ scene }) => {
+        if (this.isLiveHomeAssistantConfigured()) {
+          const states = (await this.fetchLiveHa('/api/states')) as HomeAssistantState[];
+          const requested = scene.trim().toLocaleLowerCase();
+          const matches = states.filter((state) => {
+            if (!state.entity_id.startsWith('scene.')) return false;
+            const friendlyName = String(state.attributes?.friendly_name || '').trim().toLocaleLowerCase();
+            return state.entity_id.toLocaleLowerCase() === requested || friendlyName === requested;
+          });
+          if (matches.length === 0) {
+            throw new Error(`Home Assistant scene "${scene}" was not found. Call ha_list_entities to discover available scenes.`);
+          }
+          if (matches.length > 1) {
+            throw new Error(`Scene name "${scene}" is ambiguous. Use an exact scene entity ID instead.`);
+          }
+          const target = matches[0]!;
+          await this.fetchLiveHa('/api/services/scene/turn_on', {
+            method: 'POST',
+            body: JSON.stringify({ entity_id: target.entity_id }),
+          });
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                sceneActivated: String(target.attributes?.friendly_name || target.entity_id),
+                entityId: target.entity_id,
+                connectionMode: 'live-ha',
+              }),
+            }],
+          };
+        }
+
+        const supportedScenes = ['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright'];
+        if (!supportedScenes.includes(scene)) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: `Unknown local demo scene "${scene}".` }],
+          };
+        }
         for (const entity of this.homeEntities) {
           if (scene === 'Movie Night') {
             if (entity.entityId === 'light.living_room_main') {
@@ -602,15 +647,10 @@ export class McpHubManager {
         }
 
         return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                sceneActivated: scene,
-                entities: this.homeEntities,
-              }),
-            },
-          ],
+          content: [{
+            type: 'text',
+            text: JSON.stringify({ sceneActivated: scene, entities: this.homeEntities }),
+          }],
         };
       }
     );
