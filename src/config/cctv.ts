@@ -27,15 +27,21 @@ export function isValidCctvEntityId(entityId: string): boolean {
   return /^camera\.[a-z0-9_]+$/.test(entityId);
 }
 
+function normalizeCameraName(name: string): string {
+  return name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/\b[a-z]/g, character => character.toUpperCase());
+}
+
 function inferSite(name: string): Exclude<CctvSite, 'all'> {
-  if (/^lot\s*1\b/i.test(name)) return 'lot-1';
-  if (/^lot\s*7\b/i.test(name)) return 'lot-7';
+  // HA may expose a Generic Camera's friendly_name as a slug, e.g. "lot_1_garage_outside".
+  const normalizedName = name.replace(/[_-]+/g, ' ').trim();
+  if (/^lot\s*1(?:\s|$)/i.test(normalizedName)) return 'lot-1';
+  if (/^lot\s*7(?:\s|$)/i.test(normalizedName)) return 'lot-7';
   return 'other';
 }
 
 function fallbackName(entityId: string): string {
-  return entityId.slice('camera.'.length).replace(/_/g, ' ')
-    .replace(/\b[a-z]/g, character => character.toUpperCase());
+  return normalizeCameraName(entityId.slice('camera.'.length));
 }
 
 export function buildCctvCameraInventory(states: unknown): CctvCamera[] {
@@ -48,7 +54,7 @@ export function buildCctvCameraInventory(states: unknown): CctvCamera[] {
     if (!isValidCctvEntityId(entityId)) continue;
     const friendlyName = typeof state.attributes?.friendly_name === 'string' ? state.attributes.friendly_name.trim() : '';
     const override = OVERRIDE_BY_ID.get(entityId);
-    const name = override?.name || friendlyName || fallbackName(entityId);
+    const name = override?.name || (friendlyName ? normalizeCameraName(friendlyName) : fallbackName(entityId));
     discovered.set(entityId, { entityId, name, site: override?.site || inferSite(name) });
   }
   return [...discovered.values()].sort((left, right) => {
