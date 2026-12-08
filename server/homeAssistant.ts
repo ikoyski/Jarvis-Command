@@ -44,6 +44,9 @@ export interface HomeAssistantServiceCall {
 }
 
 const DEFAULT_ROOM = 'Unassigned';
+const SUPPORTED_ENTITY_DOMAINS = new Set([
+  'light', 'switch', 'sensor', 'binary_sensor', 'climate', 'lock', 'media_player',
+]);
 
 function finiteNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
