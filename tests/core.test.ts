@@ -336,6 +336,36 @@ test('present_webui preflight blocks unchecked webpages and permits verified or 
   assert.equal(allowed.webUi.inspection?.httpStatus, 200);
 });
 
+
+test('present_webui preserves exact Home Assistant Area and entity type filters', () => {
+  const filtered = parsePresentWebUiArgs({
+    kind: 'home_dashboard',
+    title: 'First Floor Switches',
+    subtitle: 'Smart Home',
+    payloadJson: JSON.stringify({
+      entities: [],
+      scenes: [],
+      totalPowerWatts: 0,
+      areaFilter: 'First Floor',
+      entityTypeFilter: 'switches',
+    }),
+  });
+
+  assert.ok(filtered && filtered.kind === 'home_dashboard');
+  assert.equal(filtered.areaFilter, 'First Floor');
+  assert.equal(filtered.entityTypeFilter, 'switches');
+
+  const unfiltered = parsePresentWebUiArgs({
+    kind: 'home_dashboard',
+    title: 'All Devices',
+    subtitle: 'Smart Home',
+    payloadJson: JSON.stringify({ entities: [], scenes: [], totalPowerWatts: 0 }),
+  });
+  assert.ok(unfiltered && unfiltered.kind === 'home_dashboard');
+  assert.equal(unfiltered.entityTypeFilter, 'all');
+  assert.equal(unfiltered.areaFilter, undefined);
+});
+
 test('AppAuthGate verifies passwords, HMAC-signed cookies, and same-origin mutation checks', () => {
   const prevHash = process.env.JARVIS_APP_PASSWORD_HASH;
   const prevSecret = process.env.JARVIS_SESSION_SECRET;

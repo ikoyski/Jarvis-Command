@@ -1,9 +1,6 @@
 import {
   Activity,
   AlertTriangle,
-  Camera,
-  Code2,
-  Compass,
   ExternalLink,
   FileText,
   Globe,
@@ -21,7 +18,9 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
+import { filterHomeEntitiesForView } from '../webui/homeFilters.ts';
 import { CctvViewer } from './CctvViewer.tsx';
+import { WebUiHomepage } from './WebUiHomepage.tsx';
 
 interface SmartPlugPowerOffConfirmation {
   confirmationId: string;
@@ -128,166 +127,18 @@ export function DynamicWebUiStage({
 
 
   if (!webUi) {
-    return (
-      <div className="h-full min-h-0 flex flex-col justify-between p-6 ui-surface border rounded-xl overflow-y-auto">
-        <div>
-          <div className="flex items-center justify-between gap-4 pb-4 border-b ui-border">
-            <div>
-              <h2 className="text-lg font-semibold ui-text-primary">Dynamic WebUI Canvas</h2>
-              <p className="text-sm ui-text-muted mt-0.5">
-                When you ask for a dashboard, map, code review, YouTube video, or webpage, the assistant renders an interactive view here.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'Open the Jarvis CCTV Viewer and display all available cameras discovered by Home Assistant.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Camera className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Open CCTV Surveillance</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                View live feeds from every camera discovered in Home Assistant in the CCTV Viewer.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'Check Home Assistant devices and display the smart home dashboard.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Home className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Open Home Assistant Dashboard</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                Inspect live lights, HVAC climate, locks, and power draw via the Home Assistant MCP server.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'Plot a tactical map from San Francisco to Tokyo and check weather conditions at both hubs.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Compass className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Launch Spatial Route Map</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                Compute waypoint distances and pull live Open-Meteo weather telemetry on an interactive map.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'Run system runtime diagnostics and display an analytics dashboard.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Activity className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Inspect Host Telemetry Dashboard</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                Query real host CPU, memory, and MCP execution metrics and chart them with tabular precision.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'List files in this project, inspect package.json, and open a code workspace view.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Code2 className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Inspect Project Codebase</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                Read repository files through the Workspace MCP server and preview them side-by-side.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'Find and open a YouTube video about building smart home dashboards with Home Assistant.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Youtube className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Play YouTube Video in WebUI</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                Search YouTube via MCP and embed playable video or live webpages directly in the stage.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                onSendPrompt(
-                  'Open https://en.wikipedia.org/wiki/Model_Context_Protocol in the WebUI browser.'
-                )
-              }
-              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-            >
-              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-                <Globe className="w-4 h-4 ui-accent-text shrink-0" />
-                <span>Open Live Webpage</span>
-              </div>
-              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                Inspect public URLs and load documentation, dashboards, or reference pages inline.
-              </p>
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-6 pt-4 border-t ui-border flex flex-wrap items-center justify-between gap-4 text-xs ui-text-muted">
-          <span>
-            Active Home Entities:{' '}
-            <strong className="ui-text-primary tabular-nums">{homeEntities.length}</strong>
-          </span>
-          <span>Use voice or type commands on the left to summon any custom view.</span>
-        </div>
-      </div>
-    );
+    return <WebUiHomepage homeEntityCount={homeEntities.length} onSendPrompt={onSendPrompt} />;
   }
 
   if (webUi.kind === 'home_dashboard') {
     const liveEntities = homeEntities.length > 0 ? homeEntities : webUi.entities;
-    const totalWatts = liveEntities.reduce((sum, entity) => sum + (entity.attributes.powerWatts || 0), 0);
-    const controllableCount = liveEntities.filter((entity) => entity.domain === 'light' || entity.domain === 'switch').length;
-    const activeCount = liveEntities.filter(
+    const visibleEntities = filterHomeEntitiesForView(liveEntities, webUi.areaFilter, webUi.entityTypeFilter);
+    const totalWatts = visibleEntities.reduce((sum, entity) => sum + (entity.attributes.powerWatts || 0), 0);
+    const controllableCount = visibleEntities.filter((entity) => entity.domain === 'light' || entity.domain === 'switch').length;
+    const activeCount = visibleEntities.filter(
       (entity) => (entity.domain === 'light' || entity.domain === 'switch') && entity.state === 'on'
     ).length;
-    const roomGroups = liveEntities.reduce<Record<string, HomeEntity[]>>((groups, entity) => {
+    const roomGroups = visibleEntities.reduce<Record<string, HomeEntity[]>>((groups, entity) => {
       const room = entity.room || 'Unassigned';
       (groups[room] ||= []).push(entity);
       return groups;
@@ -303,6 +154,8 @@ export function DynamicWebUiStage({
               <span>{webUi.subtitle || 'Home Assistant Smart Home Control'}</span>
               <span aria-hidden="true">·</span>
               <span>{webUi.connectionMode === 'live-ha' ? 'Live Home Assistant' : 'Local MCP Demo'}</span>
+              {webUi.areaFilter && <><span aria-hidden="true">·</span><span>Area: {webUi.areaFilter}</span></>}
+              {webUi.entityTypeFilter && webUi.entityTypeFilter !== 'all' && <><span aria-hidden="true">·</span><span className="capitalize">{webUi.entityTypeFilter}</span></>}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -350,11 +203,11 @@ export function DynamicWebUiStage({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-6">
-          {liveEntities.length === 0 ? (
+          {visibleEntities.length === 0 ? (
             <div className="h-full min-h-40 flex flex-col items-center justify-center text-center gap-2">
               <Home className="w-8 h-8 ui-text-muted" />
-              <div className="text-sm font-medium ui-text-primary">No Home Assistant entities loaded</div>
-              <div className="text-xs ui-text-muted max-w-sm">Check the Home Assistant connection, then refresh the dashboard to discover your devices.</div>
+              <div className="text-sm font-medium ui-text-primary">{liveEntities.length === 0 ? 'No Home Assistant entities loaded' : 'No matching Home Assistant entities'}</div>
+              <div className="text-xs ui-text-muted max-w-sm">{liveEntities.length === 0 ? 'Check the Home Assistant connection, then refresh the dashboard to discover your devices.' : 'Try a different Area or entity filter.'}</div>
             </div>
           ) : sortedRooms.map(([room, entities]) => (
             <section key={room} className="space-y-3">

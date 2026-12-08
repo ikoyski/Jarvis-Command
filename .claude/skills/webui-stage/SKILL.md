@@ -12,6 +12,10 @@ Read [System Architecture](../../../docs/architecture.md) and [Security and Oper
 ## Key files
 
 - `src/types/assistant.ts` — `WebUiPayload` discriminated union and child data contracts.
+- `src/webui/registry.ts` — shared view catalog and metadata.
+- `src/webui/tabs.ts` — pinned homepage, stable tab identity, limits, and close behavior.
+- `src/webui/homeFilters.ts` — pure Home Assistant Area/domain filtering.
+- `src/components/WebUiHomepage.tsx` and `WebUiTabBar.tsx` — homepage and tab strip.
 - `server/agentOrchestrator.ts` — `PRESENT_WEBUI_JSON_SCHEMA`, `parsePresentWebUiArgs()`, `recordWebInspection()`, `prepareWebUiPresentation()`.
 - `src/components/ConsoleWorkspace.tsx` — Collapsible right column (collapsed by default; auto-opens for new WebUI payloads).
 - `src/components/DynamicWebUiStage.tsx` — React renderers and local interaction state for each payload kind.
@@ -27,7 +31,9 @@ Read [System Architecture](../../../docs/architecture.md) and [Security and Oper
 6. `web_embed` — YouTube video embed or external webpage viewer.
 7. `cctv_viewer` — Authenticated XMEye camera grid using same-origin Jarvis MJPEG proxy routes.
 
-Use the exact schemas in `src/types/assistant.ts`. Validate payloads in the orchestrator before returning them to the client.
+All providers use the same registry, tab manager, and stage renderer. Use `analytics_dashboard` for Proxmox, Docker/container, host telemetry, and Media Stack dashboards; do not create per-agent dashboard frontends. Home Assistant supports exact Area filters and a lights/switches domain filter.
+
+Use the exact schemas in `src/types/assistant.ts`. Validate payloads in the orchestrator before returning them to the client. Keep the homepage pinned as the first, non-closable tab. Open/focus view tabs by stable identity and close the active view to the nearest remaining tab. Keep pure tab/filter helpers outside React components and cover them with unit tests.
 
 ## Browser feature boundaries
 

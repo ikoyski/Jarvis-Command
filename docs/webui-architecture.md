@@ -1,0 +1,46 @@
+# WebUI Architecture
+
+Jarvis uses one shared WebUI renderer for every agent provider and MCP integration. Agents select a typed view and provide verified, tool-backed data; the frontend owns layout, styling, interactions, tab lifecycle, and resource cleanup.
+
+## Responsibilities
+
+- `src/types/assistant.ts` defines the discriminated `WebUiPayload` contract.
+- `server/agentOrchestrator.ts` publishes the `present_webui` tool schema and validates incoming payloads before they reach the browser.
+- `src/webui/registry.ts` is the catalog of supported view kinds and their metadata.
+- `src/webui/tabs.ts` owns stable tab identity, the pinned homepage invariant, de-duplication, tab limits, and close-selection behavior.
+- `src/webui/homeFilters.ts` owns pure Home Assistant Area/domain filtering.
+- `src/components/WebUiHomepage.tsx` defines the default landing page and its task shortcuts.
+- `src/components/WebUiTabBar.tsx` renders the pinned homepage and closable view tabs.
+- `src/components/DynamicWebUiStage.tsx` is the shared rendering entry point. Specialized views such as CCTV can delegate to focused components, but should remain inside the same stage and visual token system.
+
+## View selection
+
+Use the existing typed view contracts rather than creating an agent-specific page:
+
+| User intent | Shared view |
+| --- | --- |
+| Cameras and live surveillance | `cctv_viewer` |
+| Lights, switches, sensors, and Area controls | `home_dashboard` |
+| Proxmox, Docker/container inventory, host telemetry, or Media Stack summaries | `analytics_dashboard` |
+| Routes and geographic context | `tactical_map` |
+| Repository files | `code_workspace` |
+| Structured reports | `briefing_page` |
+| YouTube and preflight-checked webpages | `web_embed` |
+
+For infrastructure dashboards, provide live KPIs and an inventory table in `analytics_dashboard`. Do not invent resource names, statuses, capacities, measurements, or counts. The view title should identify the subject (for example, Proxmox Dashboard or Docker Dashboard).
+
+For Home Assistant, obtain the live entity list first. `areaFilter` must match an exact Area name returned by Home Assistant; `entityTypeFilter` is `all`, `lights`, or `switches`. Filtering is case-insensitive and read-only. Device controls and smart-plug confirmation remain server-validated.
+
+## Tab lifecycle
+
+The homepage is always the first tab and cannot be closed. View tabs are opened or focused by stable identity; repeated requests refresh an existing tab rather than creating duplicates. Closing an active tab selects the closest remaining tab, falling back to the homepage. The collection is bounded to avoid unbounded UI growth. Hiding the WebUI does not discard its tabs.
+
+CCTV streams are resource-bearing: the viewer must unmount when its tab is inactive or the stage is hidden so stream sessions are released. A view's own close action closes its tab rather than hiding the entire WebUI.
+
+## Maintenance rules
+
+1. Add new view kinds to the payload type, registry, server schema/parser, renderer, and tests together.
+2. Keep parsing/validation on the server and rendering/state transitions on the client.
+3. Put reusable transformations in pure modules under `src/webui/`; test those without React.
+4. Keep presentation components focused and data-driven. Avoid adding another parallel tab history or provider-specific dashboard implementation.
+5. Update this document and the Dynamic WebUI skill whenever the contract or lifecycle changes.

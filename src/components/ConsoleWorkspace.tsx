@@ -18,6 +18,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/themes.ts';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
+import type { WebUiTab } from '../webui/tabs.ts';
+import { WebUiTabBar } from './WebUiTabBar.tsx';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
 
@@ -113,8 +115,12 @@ interface ConsoleWorkspaceProps {
   onUnlockAudio: () => void;
   onSpeakMessage: (text: string) => void;
   activeWebUi: WebUiPayload | null;
-  webUiHistory: WebUiPayload[];
+  webUiTabs: WebUiTab[];
+  activeWebUiTabId: string;
+  onSelectWebUiTab: (tabId: string) => void;
+  onCloseWebUiTab: (tabId: string) => void;
   onSelectWebUi: (payload: WebUiPayload, openStage?: boolean) => void;
+  onCloseActiveWebUi: () => void;
   homeEntities: HomeEntity[];
   onControlHomeEntity: (
     entityId: string,
@@ -157,8 +163,12 @@ export function ConsoleWorkspace({
   onUnlockAudio,
   onSpeakMessage,
   activeWebUi,
-  webUiHistory,
+  webUiTabs,
+  activeWebUiTabId,
+  onSelectWebUiTab,
+  onCloseWebUiTab,
   onSelectWebUi,
+  onCloseActiveWebUi,
   homeEntities,
   onControlHomeEntity,
   onConfirmHomeEntityControl,
@@ -508,24 +518,12 @@ export function ConsoleWorkspace({
         inert={!isWebUiOpen}
         className={"min-w-0 flex flex-col gap-3 min-h-0 h-[78dvh] lg:h-full overflow-hidden webui-stage " + (isWebUiOpen ? 'opacity-100 translate-x-0 max-h-[78dvh] lg:max-h-full' : 'opacity-0 translate-x-3 max-h-0 pointer-events-none')}
       >
-          {webUiHistory.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0 shrink-0">
-              {webUiHistory.map((item, idx) => (
-                <button
-                  key={`${item.title}-${idx}`}
-                  type="button"
-                  onClick={() => onSelectWebUi(item)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                    activeWebUi === item
-                      ? 'ui-accent-soft'
-                      : 'ui-surface ui-text-muted hover:ui-text-primary'
-                  }`}
-                >
-                  {item.title}
-                </button>
-              ))}
-            </div>
-          )}
+          <WebUiTabBar
+            tabs={webUiTabs}
+            activeTabId={activeWebUiTabId}
+            onSelect={onSelectWebUiTab}
+            onClose={onCloseWebUiTab}
+          />
 
           <div className="flex-1 min-h-0 overflow-hidden rounded-xl theme-panel-frame">
             <DynamicWebUiStage
@@ -536,7 +534,7 @@ export function ConsoleWorkspace({
               onActivateScene={onActivateScene}
               onSendPrompt={onSendPrompt}
               isVisible={isWebUiOpen}
-              onCloseCctvViewer={onToggleWebUi}
+              onCloseCctvViewer={onCloseActiveWebUi}
             />
           </div>
       </section>
