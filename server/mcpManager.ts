@@ -11,7 +11,7 @@ import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
-import { fetchHomeAssistantRegistries, normalizeHomeAssistantStates, resolveHomeAssistantControl, type HomeAssistantState } from './homeAssistant.ts';
+import { fetchHomeAssistantRegistries, normalizeHomeAssistantStates, resolveHomeAssistantControl, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
   MapMarker,
@@ -351,6 +351,35 @@ export class McpHubManager {
     return res.json();
   }
 
+  private async discoverLiveHomeEntities(): Promise<{
+    entities: HomeEntity[];
+    scenes: string[];
+    registryWarning?: string;
+  }> {
+    const rawStates = (await this.fetchLiveHa('/api/states')) as HomeAssistantState[];
+    const baseUrl = process.env.HOME_ASSISTANT_URL!.trim();
+    const token = process.env.HOME_ASSISTANT_TOKEN!.trim();
+    let registries: HomeAssistantRegistries = {};
+    let registryWarning: string | undefined;
+    try {
+      registries = await fetchHomeAssistantRegistries(baseUrl, token);
+    } catch (error) {
+      registryWarning = error instanceof Error
+        ? `Area metadata could not be loaded: ${error.message}`
+        : 'Area metadata could not be loaded.';
+    }
+
+    const entities = normalizeHomeAssistantStates(rawStates, registries);
+    const scenes = rawStates
+      .filter((state) => state.entity_id.startsWith('scene.'))
+      .map((state) => String(state.attributes?.friendly_name || state.entity_id))
+      .sort((a, b) => a.localeCompare(b));
+    this.homeEntities = entities;
+    this.homeEntitiesLoaded = true;
+    return { entities, scenes, ...(registryWarning ? { registryWarning } : {}) };
+  }
+
+
   private async connectInMemoryMcp(
     id: string,
     name: string,
@@ -401,25 +430,10 @@ export class McpHubManager {
         let registryWarning: string | undefined;
 
         if (this.isLiveHomeAssistantConfigured()) {
-          const rawStates = (await this.fetchLiveHa('/api/states')) as HomeAssistantState[];
-          const baseUrl = process.env.HOME_ASSISTANT_URL!.trim();
-          const token = process.env.HOME_ASSISTANT_TOKEN!.trim();
-          let registries = {};
-          try {
-            registries = await fetchHomeAssistantRegistries(baseUrl, token);
-          } catch (error) {
-            registryWarning = error instanceof Error
-              ? `Area metadata could not be loaded: ${error.message}`
-              : 'Area metadata could not be loaded.';
-          }
-
-          entities = normalizeHomeAssistantStates(rawStates, registries);
-          this.homeEntities = entities;
-          this.homeEntitiesLoaded = true;
-          scenes = rawStates
-            .filter((state) => state.entity_id.startsWith('scene.'))
-            .map((state) => String(state.attributes?.friendly_name || state.entity_id))
-            .sort((a, b) => a.localeCompare(b));
+          const liveInventory = await this.discoverLiveHomeEntities();
+          entities = liveInventory.entities;
+          scenes = liveInventory.scenes;
+          registryWarning = liveInventory.registryWarning;
         } else {
           entities = this.homeEntities;
           scenes = ['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright'];
@@ -487,16 +501,27 @@ export class McpHubManager {
           if (!normalized) throw new Error('Home Assistant did not return the updated entity state.');
 
           const previous = this.homeEntities.find((entity) => entity.entityId === entityId);
+          if (!this.homeEntitiesLoaded || !previous) {
+            await this.discoverLiveHomeEntities();
+            const refreshed = this.homeEntities.find((entity) => entity.entityId === entityId);
+            if (!refreshed) throw new Error('The controlled entity is missing from the refreshed Home Assistant inventory.');
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify({ updated: refreshed, allEntities: this.homeEntities }),
+              }],
+            };
+          }
+
           const updated: HomeEntity = {
             ...normalized,
-            ...(previous?.areaId ? { areaId: previous.areaId } : {}),
-            room: previous?.room || normalized.room,
+            ...(previous.areaId ? { areaId: previous.areaId } : {}),
+            room: previous.room || normalized.room,
           };
           this.homeEntities = [
             ...this.homeEntities.filter((entity) => entity.entityId !== entityId),
             updated,
           ].sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
-          this.homeEntitiesLoaded = true;
 
           return {
             content: [{
@@ -585,12 +610,14 @@ export class McpHubManager {
             method: 'POST',
             body: JSON.stringify({ entity_id: target.entity_id }),
           });
+          const refreshedInventory = await this.discoverLiveHomeEntities();
           return {
             content: [{
               type: 'text',
               text: JSON.stringify({
                 sceneActivated: String(target.attributes?.friendly_name || target.entity_id),
                 entityId: target.entity_id,
+                entityCount: refreshedInventory.entities.length,
                 connectionMode: 'live-ha',
               }),
             }],
