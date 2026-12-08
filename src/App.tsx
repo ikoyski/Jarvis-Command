@@ -351,6 +351,9 @@ export default function App() {
             setWebUiLayout('hidden');
           } else if (action.action === 'toggle_webui') {
             setWebUiLayout((current) => current === 'hidden' ? 'split' : 'hidden');
+          } else if (action.action === 'set_webui_layout' && action.layout) {
+            setWebUiLayout(action.layout);
+            setIsWideJarvisExpanded(false);
           } else if (action.action === 'open_url' && action.url) {
             try {
               const parsed = new URL(action.url);
