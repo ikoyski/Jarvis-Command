@@ -12,6 +12,7 @@ Read [Provider Routing](../../../docs/provider-routing.md) and [System Architect
 ## Key files
 
 - `src/config/voices.ts` — `VOICE_PERSONAS`, the 11 built-in voice personas.
+- `src/config/voicePreferences.ts` — Validated browser persistence for the selected voice persona.
 - `src/config/wakePhrase.ts` — Wake-phrase settings normalization and pure transcript matching.
 - `src/components/VoiceStudioView.tsx` — Persona gallery, Custom Voice Designer, TTS provider mode/priority controls, ElevenLabs voice selector/catalog.
 - `src/types/providers.ts` — TTS provider IDs, routing mode, defaults, provider catalog types.
@@ -38,6 +39,15 @@ There are 11 built-in personas:
 - Tariq (Middle Eastern Accent)
 
 The Custom Voice Designer selects a prebuilt Gemini voice and accepts a free-form style prompt. Persona style is independent from the AI provider that generated the answer.
+
+## Selected voice persistence
+
+The selected voice persona is stored per browser profile using the `jarvis-selected-voice` key.
+
+- `src/config/voicePreferences.ts` owns storage-key naming, known-persona validation, default fallback, and safe read/write helpers.
+- `src/App.tsx` hydrates the selected persona before initializing the voice engine and persists every selection change, including changes made from the console voice control.
+- Keep persona validation centralized against `VOICE_PERSONAS`; stale or unknown IDs must fall back to `DEFAULT_VOICE_ID`.
+- Browser storage failures must not interrupt app startup or voice playback.
 
 ## Text-to-speech provider routing
 
