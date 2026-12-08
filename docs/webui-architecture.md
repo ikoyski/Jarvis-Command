@@ -21,7 +21,7 @@ Jarvis uses one shared WebUI renderer for every agent provider and MCP integrati
 - Proxmox, Docker, and Media Stack remain agent-powered because their live data aggregation depends on the connected Homelab and Media Stack MCP tool contracts. Do not replace this with guessed tool names or incomplete dashboard data.
 - Voice and chat remain fully supported. The Agent Engine receives the same dashboard registry names and view kinds, gathers live data, and uses the existing `present_webui` contract.
 
-Direct navigation is an efficiency path, not a change to Jarvis's voice-first command-console identity.
+Direct navigation is an efficiency path, not a change to Jarvis's voice-first command-console identity. Voice and chat commands such as "go wide" are layout commands for the overall WebUI and must not be interpreted as CCTV camera-grid settings; the agent uses `browser_control` with `set_webui_layout` for those requests.
 
 ## View selection
 
