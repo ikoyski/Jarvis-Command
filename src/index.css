@@ -602,13 +602,77 @@
 
 /* Reversible WebUI stage transitions. Hidden content cannot intercept pointer input. */
 .webui-grid {
-  transition: grid-template-columns 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    grid-template-columns 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    grid-template-rows 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.webui-grid-wide {
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-rows: var(--jarvis-panel-height, 56px) minmax(0, 1fr);
+  column-gap: 0 !important;
+  row-gap: 12px;
+}
+.webui-grid-wide .webui-console-panel {
+  grid-column: 1;
+  grid-row: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.webui-grid-wide .webui-stage {
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.webui-grid-wide .webui-console-header {
+  min-height: 54px;
+}
+.webui-grid-wide[data-jarvis-panel-expanded="false"] .webui-toolbar-settings,
+.webui-grid-wide[data-jarvis-panel-expanded="false"] .webui-toolbar-actions {
+  display: none;
+}
+.webui-grid-wide[data-jarvis-panel-expanded="false"] .webui-wide-title {
+  display: flex;
+}
+.webui-console-body {
+  min-height: 0;
+  transition: opacity 180ms ease, visibility 180ms ease;
+}
+.webui-console-body-collapsed {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.webui-layout-controls {
+  flex: 0 0 auto;
+}
+.webui-layout-button {
+  border-color: transparent;
+  line-height: 1.2;
 }
 .webui-stage {
   transition:
     opacity 260ms ease,
     transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
     max-height 320ms ease;
+}
+
+/* Wide mode uses the entire theme workspace instead of its centered desktop width cap. */
+[data-webui-layout="wide"] > main,
+[data-webui-layout="wide"] .standard-telemetry-frame,
+[data-webui-layout="wide"] .themed-telemetry-frame,
+[data-webui-layout="wide"] .lcars-frame,
+[data-webui-layout="wide"] .stark-hud-frame,
+[data-webui-layout="wide"] .faction-frame {
+  width: 100%;
+  max-width: none;
 }
 
 /* MCP tool and configuration accordions use the same reversible motion language as WebUI. */
@@ -641,8 +705,23 @@
 @media (prefers-reduced-motion: reduce) {
   .webui-grid,
   .webui-stage,
+  .webui-console-body,
   .mcp-collapse-panel {
     transition: none !important;
+  }
+}
+
+@media (max-width: 639px) {
+  .webui-grid-wide {
+    row-gap: 8px;
+  }
+  .webui-grid-wide .webui-console-header {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .webui-layout-button {
+    padding-left: 6px;
+    padding-right: 6px;
   }
 }
 
