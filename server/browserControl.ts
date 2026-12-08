@@ -28,8 +28,8 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
 
   // Match layout commands by their WebUI target. Keep generic camera-grid wording out
   // of this shortcut; camera requests must continue through the CCTV view workflow.
-  const webUiTarget = '(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)';
-  const wideLayout = '(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?';
+  const webUiTarget = '(?:(?:the|your)\\s+)?(?:jarvis\\s+)?(?:web\\s*ui|webui|web interface|interface|stage)';
+  const wideLayout = '(?:wide(?:\\s*screen)?|full(?:[- ]width)?)(?:\\s+(?:mode|layout|view|screen))?';
   const explicitlyTargetsWebUiLayout = new RegExp(
     '^(?:please\s+)?(?:' +
       '(?:show|open|display|bring up)\s+' + webUiTarget + '\s+(?:in\s+)?' + wideLayout + '|' +
