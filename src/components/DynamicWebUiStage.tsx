@@ -1,9 +1,6 @@
 import {
   Activity,
   AlertTriangle,
-  Camera,
-  Code2,
-  Compass,
   ExternalLink,
   FileText,
   Globe,
