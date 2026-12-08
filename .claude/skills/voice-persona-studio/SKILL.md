@@ -12,11 +12,13 @@ Read [Provider Routing](../../../docs/provider-routing.md) and [System Architect
 ## Key files
 
 - `src/config/voices.ts` — `VOICE_PERSONAS`, the 11 built-in voice personas.
+- `src/config/wakePhrase.ts` — Wake-phrase settings normalization and pure transcript matching.
 - `src/components/VoiceStudioView.tsx` — Persona gallery, Custom Voice Designer, TTS provider mode/priority controls, ElevenLabs voice selector/catalog.
 - `src/types/providers.ts` — TTS provider IDs, routing mode, defaults, provider catalog types.
 - `server/ttsRouter.ts` — ElevenLabs/Gemini provider catalog and Auto/manual synthesis selection.
 - `server/geminiClient.ts` — Gemini TTS and transcription clients, backoff and model fallbacks.
-- `src/hooks/useVoiceEngine.ts` — AudioContext setup, microphone recording, Open Convo VAD, playback, DSP and Web Speech fallback.
+- `src/hooks/useVoiceEngine.ts` — AudioContext setup, microphone recording, Open Convo VAD, wake-phrase gate, playback, DSP and Web Speech fallback.
+- `docs/voice-wake-phrase.md` — Wake phrase configuration, session rules, and browser limitations.
 - `src/components/AcousticCore.tsx` — Voice activity visualization.
 
 ## Personas and customization
@@ -84,3 +86,17 @@ Fallback model order:
 - Keep tracks active only during Open Convo; stop tracks and cancel animation frames/timers when the session ends or the hook unmounts.
 - Preserve adaptive RMS noise-floor tracking and end-of-turn pause detection when adjusting Open Convo behavior.
 - Preserve persona-specific DSP only where configured; Terran Adjutant and Battlecruiser Comms have distinct effects.
+
+
+## Configurable voice wake phrase
+
+Voice Studio can require a configured assistant name before voice transcripts reach the AI Agent Engine.
+
+- Default is disabled for backwards compatibility.
+- The primary name and up to five aliases are matched only at the start of the transcript.
+- Optional “Hey” and “Okay” prefixes are handled by the pure matcher in `src/config/wakePhrase.ts`.
+- Push-to-Talk requires the name on each recording. Open Convo requires it on the first utterance, then permits follow-up turns without repeating it.
+- Unmatched transcripts are discarded in `useVoiceEngine` before invoking the app's AI callback.
+- This is not an idle-state wake-word detector. Voice capture must already have been started; see [Voice Wake Phrase](../../../docs/voice-wake-phrase.md).
+
+Keep the settings parser and transcript matcher independent of React and browser APIs so the behavior remains easy to unit test.
