@@ -125,6 +125,7 @@ GitHub Actions currently uses Bun with `bun.lock` and runs the typecheck, tests,
 - [LAN Docker deployment skill](.claude/skills/lan-docker-deploy/SKILL.md) — Homelab deployment and provider configuration.
 - [Voice Persona Studio skill](.claude/skills/voice-persona-studio/SKILL.md) — Personas, TTS providers, STT, and audio behavior.
 - [Dynamic WebUI skill](.claude/skills/webui-stage/SKILL.md) — WebUI schemas, rendering, preflight, and security rules.
+- [WebUI Architecture](docs/webui-architecture.md) — Shared view registry, tab lifecycle, and cross-agent dashboard conventions.
 
 When changing behavior, update the relevant documentation in the same change. Treat code and tests as authoritative if a document disagrees with the current implementation.
 
