@@ -31,13 +31,13 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
   const webUiTarget = '(?:(?:the|your)\\s+)?(?:jarvis\\s+)?(?:web\\s*ui|webui|web interface|interface|stage)';
   const wideLayout = '(?:wide(?:\\s*screen)?|full(?:[- ]width)?)(?:\\s+(?:mode|layout|view|screen))?';
   const explicitlyTargetsWebUiLayout = new RegExp(
-    '^(?:please\s+)?(?:' +
-      '(?:show|open|display|bring up)\s+' + webUiTarget + '\s+(?:in\s+)?' + wideLayout + '|' +
-      '(?:switch|change)\s+' + webUiTarget + '\s+(?:to\s+)?' + wideLayout + '|' +
-      'set\s+' + webUiTarget + '\s+(?:layout\s+)?to\s+' + wideLayout + '|' +
-      'make\s+' + webUiTarget + '\s+' + wideLayout + '|' +
-      'put\s+' + webUiTarget + '\s+in\s+' + wideLayout + '|' +
-      wideLayout + '\s+' + webUiTarget +
+    '^(?:please\\s+)?(?:' +
+      '(?:show|open|display|bring up)\\s+' + webUiTarget + '\\s+(?:in\\s+)?' + wideLayout + '|' +
+      '(?:switch|change)\\s+' + webUiTarget + '\\s+(?:to\\s+)?' + wideLayout + '|' +
+      'set\\s+' + webUiTarget + '\\s+(?:layout\\s+)?to\\s+' + wideLayout + '|' +
+      'make\\s+' + webUiTarget + '\\s+' + wideLayout + '|' +
+      'put\\s+' + webUiTarget + '\\s+in\\s+' + wideLayout + '|' +
+      wideLayout + '\\s+' + webUiTarget
     ')$',
     'i'
   );
