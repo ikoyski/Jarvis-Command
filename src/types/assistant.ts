@@ -55,6 +55,8 @@ export interface HomeEntity {
   name: string;
   room: string;
   areaId?: string;
+  deviceName?: string;
+  safetyClass?: 'smart_plug';
   /** Home Assistant entity domain, including read-only sensor and diagnostic domains. */
   domain: string;
   state: string;
