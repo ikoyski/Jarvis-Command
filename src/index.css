@@ -739,6 +739,16 @@
   container-type: inline-size;
 }
 
+/* Wait until the sidebar is genuinely wide enough for conversation history and input. */
+@container webui-workspace (min-width: 1440px) {
+  .webui-grid-wide .webui-chat-history {
+    display: block;
+  }
+  .webui-grid-wide .webui-chat-input {
+    display: flex;
+  }
+}
+
 @container webui-workspace (min-width: 1200px) {
   .webui-grid-wide {
     grid-template-columns: minmax(260px, 20%) minmax(0, 1fr) !important;
@@ -769,13 +779,6 @@
     opacity: 1;
     visibility: visible;
     pointer-events: auto;
-  }
-  /* The persistent desktop sidebar has room for the full Jarvis conversation. */
-  .webui-grid-wide .webui-chat-history {
-    display: block;
-  }
-  .webui-grid-wide .webui-chat-input {
-    display: flex;
   }
   .webui-grid-wide .webui-wide-panel-toggle {
     display: none;
