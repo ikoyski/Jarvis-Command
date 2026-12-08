@@ -54,6 +54,7 @@ export interface HomeEntity {
   entityId: string;
   name: string;
   room: string;
+  areaId?: string;
   /** Home Assistant entity domain, including read-only sensor and diagnostic domains. */
   domain: string;
   state: string;
