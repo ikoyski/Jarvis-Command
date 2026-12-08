@@ -234,7 +234,7 @@ export function DynamicWebUiStage({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-sm font-medium ui-text-primary break-words">{entity.name}</div>
-                          {entity.safetyClass === 'smart_plug' && (
+                          {entity.requiresPowerOffConfirmation && (
                             <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold uppercase tracking-wide ui-status-warn">
                               <AlertTriangle className="w-3 h-3" /> Power-off confirmation required
                             </span>
@@ -253,7 +253,7 @@ export function DynamicWebUiStage({
                             aria-pressed={isOn}
                             onClick={() => void requestHomeEntityControl(
                               entity,
-                              entity.safetyClass === 'smart_plug'
+                              entity.requiresPowerOffConfirmation
                                 ? (isOn ? 'turn_off' : 'turn_on')
                                 : 'toggle'
                             )}

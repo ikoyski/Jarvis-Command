@@ -57,6 +57,8 @@ export interface HomeEntity {
   areaId?: string;
   deviceName?: string;
   safetyClass?: 'smart_plug';
+  /** Only Smart Plug - Server requires an explicit power-off confirmation. */
+  requiresPowerOffConfirmation?: boolean;
   /** Home Assistant entity domain, including read-only sensor and diagnostic domains. */
   domain: string;
   state: string;

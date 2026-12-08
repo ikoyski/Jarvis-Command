@@ -80,15 +80,16 @@ export function isHomeAssistantSmartPlug(identity: HomeAssistantSmartPlugIdentit
     || /\b(smart[\s_-]*plug|plug|outlet|socket)\b/i.test(context);
 }
 
+export function isHomeAssistantServerPowerPlug(identity: HomeAssistantSmartPlugIdentity): boolean {
+  const entityName = identity.entityId.split('.').pop() || '';
+  const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
+  return [identity.name, identity.deviceName || '', entityName]
+    .some((value) => normalize(value) === 'smartplugserver');
+}
+
 export function getHomeAssistantPowerOffWarning(identity: HomeAssistantSmartPlugIdentity): string {
-  const context = [identity.entityId, identity.name, identity.deviceName || '']
-    .join(' ')
-    .toLocaleLowerCase();
-  if (isHomeAssistantSmartPlug(identity) && /\bserver\b/.test(context)) {
+  if (isHomeAssistantServerPowerPlug(identity)) {
     return 'Turning off Smart Plug - Server will cut electrical power to the homelab Proxmox host. This is not a graceful shutdown: Proxmox and the VMs and containers running on that host may stop immediately, risking service interruption or data loss.';
-  }
-  if (isHomeAssistantSmartPlug(identity) && /\bnvr\b/.test(context)) {
-    return 'Turning off Smart Plug - NVR will cut electrical power to the NVR and interrupt CCTV recording and camera availability.';
   }
   return 'Turning off this smart plug will cut power to the connected equipment. Confirm that the equipment can safely be powered off.';
 }
@@ -122,12 +123,14 @@ export function normalizeHomeAssistantStates(
         : undefined;
       const deviceName = textValue(device?.name_by_user) || textValue(device?.name);
       const deviceClass = textValue(attributes.device_class);
-      const isSmartPlug = isHomeAssistantSmartPlug({
+      const smartPlugIdentity = {
         entityId: item.entity_id,
         name: textValue(attributes.friendly_name) || item.entity_id,
         deviceName,
         deviceClass,
-      });
+      };
+      const isSmartPlug = isHomeAssistantSmartPlug(smartPlugIdentity);
+      const requiresPowerOffConfirmation = isHomeAssistantServerPowerPlug(smartPlugIdentity);
       const rawValue = item.state;
       const numericValue = finiteNumber(rawValue);
       const unit = textValue(attributes.unit_of_measurement);
@@ -148,6 +151,7 @@ export function normalizeHomeAssistantStates(
         areaId: areaId || undefined,
         ...(deviceName ? { deviceName } : {}),
         ...(isSmartPlug ? { safetyClass: 'smart_plug' as const } : {}),
+        ...(requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
         domain,
         state: String(rawValue ?? 'unknown'),
         attributes: {
