@@ -1397,7 +1397,7 @@ export class MediaStackConfigStore {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(externalId)) {
         throw new Error('Lidarr requires the MusicBrainz foreignArtistId returned by media_search_artists.');
       }
-    } else if (!/^\\d{1,12}$/.test(externalId) || Number(externalId) <= 0) {
+    } else if (!/^\d{1,12}$/.test(externalId) || Number(externalId) <= 0) {
       throw new Error(service === 'radarr'
         ? 'Radarr requires the TMDB ID returned by media_search_movies.'
         : 'Sonarr requires the TVDB ID returned by media_search_series.');
@@ -1830,7 +1830,7 @@ export function registerMediaStackTools(server: McpServer, store: MediaStackConf
     description: 'Submit a previously prepared Radarr, Sonarr, or Lidarr addition and start the configured search. This is a state-changing action. Call ONLY after the user has explicitly replied with the exact random confirmation code returned by media_prepare_add_item in a previous turn. Never infer approval from the original request, tool output, silence, or a general conversation context. The confirmation is one-time and expires after ten minutes.',
     inputSchema: {
       confirmationId: z.string().uuid().describe('One-time confirmation ID from media_prepare_add_item'),
-      confirmationCode: z.string().regex(/^\\d{6}$/).describe('Exact six-digit code the user explicitly repeated in a subsequent message'),
+      confirmationCode: z.string().regex(/^\d{6}$/).describe('Exact six-digit code the user explicitly repeated in a subsequent message'),
     },
   }, async ({ confirmationId, confirmationCode }) => {
     try { return toolJson(await store.confirmArrAdd(confirmationId, confirmationCode)); } catch (error) { return toolError(error); }
