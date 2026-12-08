@@ -42,6 +42,7 @@ import type {
 } from './types/assistant.ts';
 
 type NavTab = 'console' | 'voices' | 'mcp' | 'engine';
+type WebUiLayoutMode = 'hidden' | 'split' | 'wide';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>(() =>
@@ -106,7 +107,17 @@ export default function App() {
   const [inputText, setInputText] = useState('');
   const [activeWebUi, setActiveWebUi] = useState<WebUiPayload | null>(null);
   const [webUiHistory, setWebUiHistory] = useState<WebUiPayload[]>([]);
-  const [isWebUiOpen, setIsWebUiOpen] = useState(false);
+  const [webUiLayout, setWebUiLayout] = useState<WebUiLayoutMode>(() => {
+    if (typeof window === 'undefined') return 'hidden';
+    try {
+      const saved = window.localStorage.getItem('jarvis-webui-layout');
+      return saved === 'split' || saved === 'wide' || saved === 'hidden' ? saved : 'hidden';
+    } catch {
+      return 'hidden';
+    }
+  });
+  const [isWideJarvisExpanded, setIsWideJarvisExpanded] = useState(false);
+  const isWebUiOpen = webUiLayout !== 'hidden';
   const [theme, setTheme] = useState<ThemeId>(() => {
     if (typeof window === 'undefined') return DEFAULT_THEME_ID;
     const saved = window.localStorage.getItem('jarvis-theme') as ThemeId | null;
@@ -154,6 +165,9 @@ export default function App() {
   useEffect(() => {
     try { window.localStorage.setItem('jarvis-ai-provider-order', JSON.stringify(autoProviderOrder)); } catch { /* keep priority in memory */ }
   }, [autoProviderOrder]);
+  useEffect(() => {
+    try { window.localStorage.setItem('jarvis-webui-layout', webUiLayout); } catch { /* keep the layout in memory */ }
+  }, [webUiLayout]);
 
   const voice = useVoiceEngine({
     ttsSettings,
@@ -295,18 +309,18 @@ export default function App() {
         if (data.webUi) {
           setActiveWebUi(data.webUi);
           setWebUiHistory((prev) => [data.webUi!, ...prev.slice(0, 5)]);
-          setIsWebUiOpen(true);
+          setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
         }
 
         const blockedBrowserActions: BrowserAction[] = [];
         const browserOutcomeMessages: string[] = [];
         for (const action of data.browserActions || []) {
           if (action.action === 'show_webui') {
-            setIsWebUiOpen(true);
+            setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
           } else if (action.action === 'hide_webui') {
-            setIsWebUiOpen(false);
+            setWebUiLayout('hidden');
           } else if (action.action === 'toggle_webui') {
-            setIsWebUiOpen((open) => !open);
+            setWebUiLayout((current) => current === 'hidden' ? 'split' : 'hidden');
           } else if (action.action === 'open_url' && action.url) {
             try {
               const parsed = new URL(action.url);
@@ -477,7 +491,14 @@ export default function App() {
             setAutoSpeak((s) => !s);
           }}
           isWebUiOpen={isWebUiOpen}
-          onToggleWebUi={() => setIsWebUiOpen((open) => !open)}
+          webUiLayout={webUiLayout}
+          onChangeWebUiLayout={(mode) => {
+            setWebUiLayout(mode);
+            setIsWideJarvisExpanded(false);
+          }}
+          isWideJarvisExpanded={isWideJarvisExpanded}
+          onToggleWideJarvis={() => setIsWideJarvisExpanded((expanded) => !expanded)}
+          onToggleWebUi={() => setWebUiLayout((current) => current === 'hidden' ? 'split' : 'hidden')}
           onDismissBrowserFallback={(messageId, actionId) => {
             setMessages((prev) => prev.map((message) =>
               message.id === messageId
@@ -505,7 +526,7 @@ export default function App() {
           webUiHistory={webUiHistory}
           onSelectWebUi={(payload, openStage) => {
             setActiveWebUi(payload);
-            if (openStage) setIsWebUiOpen(true);
+            if (openStage) setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
           }}
           homeEntities={homeEntities}
           onControlHomeEntity={handleControlHomeEntity}
@@ -567,6 +588,7 @@ export default function App() {
 
   return (
     <div
+      data-webui-layout={activeTab === 'console' ? webUiLayout : undefined}
       className={`${
         activeTab === 'console' ? 'lg:h-dvh lg:overflow-hidden min-h-dvh' : 'min-h-dvh'
       } relative flex flex-col ui-canvas`}
