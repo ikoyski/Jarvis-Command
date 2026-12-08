@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Check, Play, RefreshCw, Sliders, Volume2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { VOICE_PERSONAS } from '../config/voices.ts';
+import type { WakePhraseSettings } from '../config/wakePhrase.ts';
 import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
 import type { TtsProviderCatalog, TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
 
@@ -18,6 +19,8 @@ interface VoiceStudioViewProps {
     stylePrompt?: string;
     ttsProvider?: TtsProviderId;
   }) => Promise<void>;
+  wakePhraseSettings: WakePhraseSettings;
+  onChangeWakePhraseSettings: (settings: WakePhraseSettings) => void;
   ttsSettings: TtsRouterSettings;
   onChangeTtsSettings: (settings: TtsRouterSettings) => void;
 }
@@ -38,6 +41,8 @@ export function VoiceStudioView({
   onSelectPreset,
   onApplyCustomVoice,
   onAuditionVoice,
+  wakePhraseSettings,
+  onChangeWakePhraseSettings,
   ttsSettings,
   onChangeTtsSettings,
 }: VoiceStudioViewProps) {
@@ -116,6 +121,100 @@ export function VoiceStudioView({
             <p className="text-[10px] ui-text-muted">Model: {providerCatalog?.elevenLabsModelId || 'eleven_multilingual_v2'} · Key stays on server as ELEVENLABS_API_KEY.</p><button type="button" disabled={auditioningId === 'provider-elevenlabs' || !providerCatalog?.providers.some(item => item.id === 'elevenlabs' && item.configured)} onClick={() => void handleAudition('provider-elevenlabs', draftSample, draftPrebuilt, draftStyle, 'elevenlabs')} className="px-3 py-2 text-xs rounded-lg border ui-control disabled:opacity-40">{auditioningId === 'provider-elevenlabs' ? 'Testing…' : 'Test ElevenLabs'}</button></div>
           <div className="rounded-lg border ui-border p-4 space-y-3"><div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold ui-text-primary">Gemini TTS</h3><span className={providerCatalog?.providers.find(item => item.id === 'gemini')?.configured ? 'text-[10px] ui-status-ok' : 'text-[10px] ui-text-muted'}>{providerCatalog?.providers.find(item => item.id === 'gemini')?.configured ? 'Configured' : 'Not configured'}</span></div><p className="text-xs ui-text-muted">Uses GEMINI_TTS_API_KEY independently from GEMINI_API_KEY. Existing Gemini persona and style controls apply.</p><p className="text-[10px] ui-text-muted">Gemini voice selection is in persona cards and Custom Voice Designer below.</p><button type="button" disabled={auditioningId === 'provider-gemini' || !providerCatalog?.providers.some(item => item.id === 'gemini' && item.configured)} onClick={() => void handleAudition('provider-gemini', draftSample, draftPrebuilt, draftStyle, 'gemini')} className="px-3 py-2 text-xs rounded-lg border ui-control disabled:opacity-40">{auditioningId === 'provider-gemini' ? 'Testing…' : 'Test Gemini TTS'}</button></div></div>
         {catalogError && <p className="text-xs ui-status-warn">{catalogError}</p>}<p className="text-[11px] ui-text-muted">Provider preferences are saved in this browser; credentials and API requests stay server-side. Additional providers can be registered through the TTS adapter contract.</p>
+      </section>
+
+      <section className="p-6 rounded-xl border ui-surface space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold ui-text-primary">Voice Activation & Wake Phrase</h2>
+            <p className="text-xs ui-text-muted mt-1">
+              Choose the name users say before the assistant processes a new voice conversation.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-medium ui-text-secondary">
+            <input
+              type="checkbox"
+              checked={wakePhraseSettings.enabled}
+              onChange={(event) => onChangeWakePhraseSettings({
+                ...wakePhraseSettings,
+                enabled: event.target.checked,
+              })}
+              className="accent-current"
+            />
+            Require wake phrase
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="assistant-wake-name" className="block text-xs font-medium ui-text-secondary mb-2">
+              Assistant name
+            </label>
+            <input
+              id="assistant-wake-name"
+              type="text"
+              value={wakePhraseSettings.assistantName}
+              maxLength={40}
+              onChange={(event) => onChangeWakePhraseSettings({
+                ...wakePhraseSettings,
+                assistantName: event.target.value,
+              })}
+              placeholder="e.g. Jarvis, Bob, Computer, Optimus"
+              className="w-full px-3 py-2.5 text-sm rounded-lg border ui-control"
+            />
+          </div>
+          <div>
+            <label htmlFor="assistant-wake-aliases" className="block text-xs font-medium ui-text-secondary mb-2">
+              Additional accepted names (optional)
+            </label>
+            <input
+              id="assistant-wake-aliases"
+              type="text"
+              value={wakePhraseSettings.aliases.join(', ')}
+              maxLength={220}
+              onChange={(event) => onChangeWakePhraseSettings({
+                ...wakePhraseSettings,
+                aliases: event.target.value.split(',').map((name) => name.trim()).filter(Boolean).slice(0, 5),
+              })}
+              placeholder="e.g. Friday, Alfred"
+              className="w-full px-3 py-2.5 text-sm rounded-lg border ui-control"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-x-6 gap-y-3">
+          <label className="inline-flex items-center gap-2 text-xs ui-text-secondary">
+            <input
+              type="checkbox"
+              checked={wakePhraseSettings.allowHeyPrefix}
+              onChange={(event) => onChangeWakePhraseSettings({
+                ...wakePhraseSettings,
+                allowHeyPrefix: event.target.checked,
+              })}
+              className="accent-current"
+            />
+            Accept “Hey {wakePhraseSettings.assistantName}”
+          </label>
+          <label className="inline-flex items-center gap-2 text-xs ui-text-secondary">
+            <input
+              type="checkbox"
+              checked={wakePhraseSettings.allowOkayPrefix}
+              onChange={(event) => onChangeWakePhraseSettings({
+                ...wakePhraseSettings,
+                allowOkayPrefix: event.target.checked,
+              })}
+              className="accent-current"
+            />
+            Accept “Okay {wakePhraseSettings.assistantName}”
+          </label>
+        </div>
+
+        <p className="text-[11px] ui-text-muted leading-relaxed">
+          With this enabled, the first utterance in an Open Convo session and every Push-to-Talk turn must begin with the assistant name.
+          Later turns in the same Open Convo session can omit it. Speech is still transcribed while the microphone is active;
+          unrelated transcripts are discarded before reaching the AI agent. This is transcript filtering, not hands-free wake-word
+          detection from an idle microphone — start voice capture or Open Convo first.
+        </p>
       </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

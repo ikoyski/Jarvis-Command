@@ -19,6 +19,8 @@ import {
   type ThemeId,
 } from './config/themes.ts';
 import { DEFAULT_VOICE_ID, VOICE_PERSONAS } from './config/voices.ts';
+import { DEFAULT_WAKE_PHRASE_SETTINGS, normalizeWakePhraseSettings } from './config/wakePhrase.ts';
+import type { WakePhraseSettings } from './config/wakePhrase.ts';
 import { useVoiceEngine } from './hooks/useVoiceEngine.ts';
 import {
   DEFAULT_AUTO_AI_PROVIDER_ORDER,
@@ -60,6 +62,16 @@ export default function App() {
   const [customPrebuiltVoice, setCustomPrebuiltVoice] = useState<PrebuiltVoiceName>('Charon');
   const [customStylePrompt, setCustomStylePrompt] = useState('');
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [wakePhraseSettings, setWakePhraseSettings] = useState<WakePhraseSettings>(() => {
+    if (typeof window === 'undefined') return DEFAULT_WAKE_PHRASE_SETTINGS;
+    try {
+      return normalizeWakePhraseSettings(
+        JSON.parse(window.localStorage.getItem('jarvis-wake-phrase') || 'null')
+      );
+    } catch {
+      return DEFAULT_WAKE_PHRASE_SETTINGS;
+    }
+  });
   const [ttsSettings, setTtsSettings] = useState<TtsRouterSettings>(() => {
     if (typeof window === 'undefined') return DEFAULT_TTS_ROUTER_SETTINGS;
     try { const saved = JSON.parse(window.localStorage.getItem('jarvis-tts-router') || 'null') as Partial<TtsRouterSettings> | null;
@@ -167,6 +179,9 @@ export default function App() {
     try { window.localStorage.setItem('jarvis-tts-router', JSON.stringify(ttsSettings)); } catch { /* keep settings in memory */ }
   }, [ttsSettings]);
   useEffect(() => {
+    try { window.localStorage.setItem('jarvis-wake-phrase', JSON.stringify(wakePhraseSettings)); } catch { /* keep settings in memory */ }
+  }, [wakePhraseSettings]);
+  useEffect(() => {
     try { window.localStorage.setItem('jarvis-ai-provider-order', JSON.stringify(autoProviderOrder)); } catch { /* keep priority in memory */ }
   }, [autoProviderOrder]);
   useEffect(() => {
@@ -175,6 +190,7 @@ export default function App() {
 
   const voice = useVoiceEngine({
     ttsSettings,
+    wakePhraseSettings,
     selectedVoiceId,
     useCustomVoice,
     customPrebuiltVoice,
@@ -687,6 +703,8 @@ export default function App() {
             setUseCustomVoice(true);
           }}
           onAuditionVoice={voice.playTtsAudio}
+          wakePhraseSettings={wakePhraseSettings}
+          onChangeWakePhraseSettings={setWakePhraseSettings}
           ttsSettings={ttsSettings}
           onChangeTtsSettings={setTtsSettings}
         />

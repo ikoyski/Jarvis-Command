@@ -4,8 +4,8 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 
 ## Capabilities
 
-- **Voice console** — Push-to-Talk and Open Convo hands-free interaction, adaptive voice-activity detection, 11 voice personas, and a Custom Voice Designer.
-- **Independent speech routing** — Voice Studio supports Auto or manual ElevenLabs/Gemini TTS selection with configurable priority and fallback. Speech recognition currently uses Gemini; browser speech synthesis is the playback fallback.
+- **Voice console** — Push-to-Talk and Open Convo interaction, adaptive voice-activity detection, optional configurable wake-phrase filtering (custom assistant name and aliases), 11 voice personas, and a Custom Voice Designer. Wake-phrase filtering applies while voice capture is active; it is not an idle-state wake-word detector.
+- **Independent speech routing** — Voice Studio supports Auto or manual ElevenLabs/Gemini TTS selection with configurable priority and fallback. Speech recognition currently uses Gemini; browser speech synthesis is the playback fallback. Wake-phrase filtering runs after transcription and before the AI Agent Engine.
 - **AI Agent Engine** — Auto or manual selection across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent. Auto priority is configurable independently of TTS.
 - **MCP Hub** — Six built-in MCP services, including dynamic Home Assistant entity discovery and controls, a grouped Smart Home WebUI dashboard, and Media Stack MCP for Jellyfin, Sonarr, Radarr, Lidarr, Prowlarr, and qBittorrent. Home Assistant discovery resolves live states and Areas, exposes safe controls for lights/switches, climate and locks, and keeps sensors read-only. Recognized smart plugs require an explicit one-time confirmation before power-off; the Server plug warns that it cuts power to the Proxmox host. Media Stack supports movie/TV/music discovery, Jellyfin client discovery and playback controls, Radarr movie additions, Sonarr series additions, and Lidarr artist additions. Arr additions use the configured root folders and profiles, perform a duplicate check, and require a one-time confirmation code before adding an item and triggering its missing-media search. Download/import queues can be inspected across Sonarr, Radarr, Lidarr, and qBittorrent. The hub also supports user-configured remote MCP connections, OAuth 2.1 + PKCE, direct tool execution, per-server tool discovery, retry controls, and recent tool logs.
 - **Playwright Browser Automation** — Operates websites in a separate managed headless Chromium browser. It is distinct from desktop Browser Control, Web Search, and Web Research.
@@ -92,7 +92,7 @@ server/
 src/
   App.tsx                          Root UI state and navigation
   components/                      Console, WebUI, voice, MCP and engine views
-  config/                          Theme and voice catalogs
+  config/                          Theme, voice and wake-phrase configuration
   hooks/useVoiceEngine.ts           Microphone, VAD and audio playback pipeline
   types/                           Shared assistant and provider contracts
 tests/core.test.ts                 Unit and security-oriented tests
@@ -124,6 +124,7 @@ GitHub Actions currently uses Bun with `bun.lock` and runs the typecheck, tests,
 - [MCP Integration skill](.claude/skills/mcp-integration/SKILL.md) — Built-in/remote MCP and OAuth implementation guidance.
 - [LAN Docker deployment skill](.claude/skills/lan-docker-deploy/SKILL.md) — Homelab deployment and provider configuration.
 - [Voice Persona Studio skill](.claude/skills/voice-persona-studio/SKILL.md) — Personas, TTS providers, STT, and audio behavior.
+- [Voice Wake Phrase](docs/voice-wake-phrase.md) — Configurable assistant names, transcript gating, session behavior, and idle-state detection limitations.
 - [Dynamic WebUI skill](.claude/skills/webui-stage/SKILL.md) — WebUI schemas, rendering, preflight, and security rules.
 - [WebUI Architecture](docs/webui-architecture.md) — Shared view registry, tab lifecycle, and cross-agent dashboard conventions.
 
