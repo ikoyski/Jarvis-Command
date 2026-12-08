@@ -77,17 +77,17 @@ export function isHomeAssistantSmartPlug(identity: HomeAssistantSmartPlugIdentit
     .join(' ')
     .toLocaleLowerCase();
   return identity.deviceClass?.toLocaleLowerCase() === 'outlet'
-    || /\\b(smart[\\s_-]*plug|plug|outlet|socket)\\b/i.test(context);
+    || /\b(smart[\s_-]*plug|plug|outlet|socket)\b/i.test(context);
 }
 
 export function getHomeAssistantPowerOffWarning(identity: HomeAssistantSmartPlugIdentity): string {
   const context = [identity.entityId, identity.name, identity.deviceName || '']
     .join(' ')
     .toLocaleLowerCase();
-  if (isHomeAssistantSmartPlug(identity) && /\\bserver\\b/.test(context)) {
+  if (isHomeAssistantSmartPlug(identity) && /\bserver\b/.test(context)) {
     return 'Turning off Smart Plug - Server will cut electrical power to the homelab Proxmox host. This is not a graceful shutdown: Proxmox and the VMs and containers running on that host may stop immediately, risking service interruption or data loss.';
   }
-  if (isHomeAssistantSmartPlug(identity) && /\\bnvr\\b/.test(context)) {
+  if (isHomeAssistantSmartPlug(identity) && /\bnvr\b/.test(context)) {
     return 'Turning off Smart Plug - NVR will cut electrical power to the NVR and interrupt CCTV recording and camera availability.';
   }
   return 'Turning off this smart plug will cut power to the connected equipment. Confirm that the equipment can safely be powered off.';
