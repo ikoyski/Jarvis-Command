@@ -602,16 +602,45 @@ export class McpHubManager {
       },
       async ({ entityId, action, brightness, targetTemperature }) => {
         if (this.isLiveHomeAssistantConfigured()) {
-          const serviceCall = resolveHomeAssistantControl(entityId, action, {
+          resolveHomeAssistantControl(entityId, action, {
             ...(brightness !== undefined ? { brightness } : {}),
             ...(targetTemperature !== undefined ? { targetTemperature } : {}),
           });
+          if (!this.homeEntitiesLoaded) await this.discoverLiveHomeEntities();
+
           const currentState = (await this.fetchLiveHa(
             `/api/states/${encodeURIComponent(entityId)}`
           )) as HomeAssistantState;
           if (currentState.entity_id !== entityId) {
             throw new Error('Home Assistant returned a different entity than the requested target.');
           }
+
+          let previous = this.homeEntities.find((entity) => entity.entityId === entityId);
+          if (!previous) {
+            await this.discoverLiveHomeEntities();
+            previous = this.homeEntities.find((entity) => entity.entityId === entityId);
+          }
+          if (!previous) {
+            throw new Error('The target entity is not in the supported Home Assistant inventory. Call ha_list_entities and use an exact returned entity ID.');
+          }
+
+          const effectiveAction = action === 'toggle'
+            ? currentState.state === 'on' ? 'turn_off' : 'turn_on'
+            : action;
+          if (effectiveAction === 'turn_off' && previous.safetyClass === 'smart_plug') {
+            const pending = this.createPendingHomeAssistantControl(previous);
+            return {
+              content: [{
+                type: 'text',
+                text: JSON.stringify(pending),
+              }],
+            };
+          }
+
+          const serviceCall = resolveHomeAssistantControl(entityId, effectiveAction, {
+            ...(brightness !== undefined ? { brightness } : {}),
+            ...(targetTemperature !== undefined ? { targetTemperature } : {}),
+          });
           await this.fetchLiveHa(`/api/services/${serviceCall.domain}/${serviceCall.service}`, {
             method: 'POST',
             body: JSON.stringify(serviceCall.serviceData),
@@ -623,22 +652,11 @@ export class McpHubManager {
           const [normalized] = normalizeHomeAssistantStates([refreshedState]);
           if (!normalized) throw new Error('Home Assistant did not return the updated entity state.');
 
-          const previous = this.homeEntities.find((entity) => entity.entityId === entityId);
-          if (!this.homeEntitiesLoaded || !previous) {
-            await this.discoverLiveHomeEntities();
-            const refreshed = this.homeEntities.find((entity) => entity.entityId === entityId);
-            if (!refreshed) throw new Error('The controlled entity is missing from the refreshed Home Assistant inventory.');
-            return {
-              content: [{
-                type: 'text',
-                text: JSON.stringify({ updated: refreshed, allEntities: this.homeEntities }),
-              }],
-            };
-          }
-
           const updated: HomeEntity = {
             ...normalized,
             ...(previous.areaId ? { areaId: previous.areaId } : {}),
+            ...(previous.deviceName ? { deviceName: previous.deviceName } : {}),
+            ...(previous.safetyClass ? { safetyClass: previous.safetyClass } : {}),
             room: previous.room || normalized.room,
           };
           this.homeEntities = [
@@ -701,6 +719,29 @@ export class McpHubManager {
             text: JSON.stringify({ updated: entity, allEntities: this.homeEntities }),
           }],
         };
+      }
+    );
+
+    server.registerTool(
+      'ha_confirm_device_control',
+      {
+        description:
+          'Confirm a previously prepared smart-plug power-off request. Call ONLY after the user has explicitly replied in a later turn with the exact six-digit confirmation code returned by ha_control_device. Never infer approval from the original request, a general yes, or silence. The code expires after ten minutes and can be used once.',
+        inputSchema: {
+          confirmationId: z.string().uuid().describe('One-time confirmation ID returned by the protected ha_control_device request'),
+          confirmationCode: z.string().regex(/^\\d{6}$/).describe('Exact six-digit code the user explicitly repeated in a subsequent message'),
+        },
+      },
+      async ({ confirmationId, confirmationCode }) => {
+        try {
+          const result = await this.confirmHomeAssistantControl(confirmationId, confirmationCode);
+          return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        } catch (error) {
+          return {
+            isError: true,
+            content: [{ type: 'text', text: error instanceof Error ? error.message : 'Home Assistant confirmation failed.' }],
+          };
+        }
       }
     );
 
