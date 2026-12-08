@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import crypto from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -11,7 +12,7 @@ import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
-import { fetchHomeAssistantRegistries, normalizeHomeAssistantStates, resolveHomeAssistantControl, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
+import { fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, resolveHomeAssistantControl, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
   MapMarker,
@@ -22,6 +23,15 @@ import type {
 } from '../src/types/assistant.ts';
 
 const WORKSPACE_ROOT = path.resolve(process.cwd());
+
+interface PendingHomeAssistantControl {
+  entityId: string;
+  entityName: string;
+  confirmationCode: string;
+  warning: string;
+  expiresAt: number;
+  confirming: boolean;
+}
 
 interface ManagedMcpServer {
   id: string;
@@ -291,6 +301,7 @@ export class McpHubManager {
     attributes: { ...e.attributes },
   }));
   private homeEntitiesLoaded = false;
+  private pendingHomeAssistantControls = new Map<string, PendingHomeAssistantControl>();
   private recentLogs: ToolExecutionLog[] = [];
   private initialized = false;
 
@@ -349,6 +360,118 @@ export class McpHubManager {
       throw new Error(`Home Assistant API error (${res.status}): ${await res.text()}`);
     }
     return res.json();
+  }
+
+  private createPendingHomeAssistantControl(entity: HomeEntity): {
+    confirmationRequired: true;
+    confirmationId: string;
+    confirmationCode: string;
+    entityId: string;
+    entityName: string;
+    warning: string;
+    expiresInSeconds: number;
+    instruction: string;
+  } {
+    const now = Date.now();
+    for (const [id, pending] of this.pendingHomeAssistantControls) {
+      if (pending.expiresAt <= now) this.pendingHomeAssistantControls.delete(id);
+    }
+    if (this.pendingHomeAssistantControls.size >= 50) {
+      const oldest = this.pendingHomeAssistantControls.keys().next().value as string | undefined;
+      if (oldest) this.pendingHomeAssistantControls.delete(oldest);
+    }
+    const confirmationId = crypto.randomUUID();
+    const confirmationCode = String(crypto.randomInt(100000, 1000000));
+    const warning = getHomeAssistantPowerOffWarning({
+      entityId: entity.entityId,
+      name: entity.name,
+      deviceName: entity.deviceName,
+      deviceClass: 'outlet',
+    });
+    this.pendingHomeAssistantControls.set(confirmationId, {
+      entityId: entity.entityId,
+      entityName: entity.name,
+      confirmationCode,
+      warning,
+      expiresAt: now + 10 * 60 * 1000,
+      confirming: false,
+    });
+    return {
+      confirmationRequired: true,
+      confirmationId,
+      confirmationCode,
+      entityId: entity.entityId,
+      entityName: entity.name,
+      warning,
+      expiresInSeconds: 600,
+      instruction: 'No power has been cut. Ask the user to explicitly confirm this shutdown. For conversational approval, present the exact six-digit code and call ha_confirm_device_control only after a later user message explicitly repeats that exact code. Never treat the original request, a general yes, or silence as confirmation.',
+    };
+  }
+
+  private async confirmHomeAssistantControl(
+    confirmationId: string,
+    confirmationCode: string
+  ): Promise<unknown> {
+    const id = confirmationId.trim();
+    const code = confirmationCode.trim();
+    const pending = this.pendingHomeAssistantControls.get(id);
+    if (!pending) throw new Error('That Home Assistant power-off confirmation is missing, expired, or already used. Request the operation again.');
+    if (pending.expiresAt <= Date.now()) {
+      this.pendingHomeAssistantControls.delete(id);
+      throw new Error('That Home Assistant power-off confirmation expired. Request the operation again.');
+    }
+    if (code !== pending.confirmationCode) {
+      throw new Error('The confirmation code does not match. No power was cut.');
+    }
+    if (pending.confirming) throw new Error('That Home Assistant power-off request is already being processed.');
+    if (!this.isLiveHomeAssistantConfigured()) {
+      this.pendingHomeAssistantControls.delete(id);
+      throw new Error('Live Home Assistant is no longer configured. No power was cut.');
+    }
+
+    pending.confirming = true;
+    try {
+      await this.discoverLiveHomeEntities();
+      const entity = this.homeEntities.find((item) => item.entityId === pending.entityId);
+      if (!entity || entity.safetyClass !== 'smart_plug') {
+        throw new Error('The target is no longer identified as a smart plug. No power was cut.');
+      }
+      const currentState = (await this.fetchLiveHa(
+        `/api/states/${encodeURIComponent(pending.entityId)}`
+      )) as HomeAssistantState;
+      if (currentState.entity_id !== pending.entityId) {
+        throw new Error('Home Assistant returned a different entity than the confirmed target. No power was cut.');
+      }
+      if (currentState.state !== 'on') {
+        this.pendingHomeAssistantControls.delete(id);
+        const [normalized] = normalizeHomeAssistantStates([currentState]);
+        return {
+          confirmed: true,
+          alreadyOff: true,
+          message: `${pending.entityName} is already off; no power command was sent.`,
+          ...(normalized ? { updated: normalized } : {}),
+        };
+      }
+
+      const serviceCall = resolveHomeAssistantControl(pending.entityId, 'turn_off');
+      await this.fetchLiveHa(`/api/services/${serviceCall.domain}/${serviceCall.service}`, {
+        method: 'POST',
+        body: JSON.stringify(serviceCall.serviceData),
+      });
+      const refreshed = await this.discoverLiveHomeEntities();
+      const updated = this.homeEntities.find((item) => item.entityId === pending.entityId);
+      this.pendingHomeAssistantControls.delete(id);
+      return {
+        confirmed: true,
+        turnedOff: true,
+        warning: pending.warning,
+        updated,
+        entityCount: refreshed.entities.length,
+      };
+    } catch (error) {
+      pending.confirming = false;
+      throw error;
+    }
   }
 
   private async discoverLiveHomeEntities(): Promise<{
