@@ -465,17 +465,16 @@ export class McpHubManager {
       },
       async ({ entityId, action, brightness, targetTemperature }) => {
         if (this.isLiveHomeAssistantConfigured()) {
+          const serviceCall = resolveHomeAssistantControl(entityId, action, {
+            ...(brightness !== undefined ? { brightness } : {}),
+            ...(targetTemperature !== undefined ? { targetTemperature } : {}),
+          });
           const currentState = (await this.fetchLiveHa(
             `/api/states/${encodeURIComponent(entityId)}`
           )) as HomeAssistantState;
           if (currentState.entity_id !== entityId) {
             throw new Error('Home Assistant returned a different entity than the requested target.');
           }
-
-          const serviceCall = resolveHomeAssistantControl(entityId, action, {
-            ...(brightness !== undefined ? { brightness } : {}),
-            ...(targetTemperature !== undefined ? { targetTemperature } : {}),
-          });
           await this.fetchLiveHa(`/api/services/${serviceCall.domain}/${serviceCall.service}`, {
             method: 'POST',
             body: JSON.stringify(serviceCall.serviceData),
