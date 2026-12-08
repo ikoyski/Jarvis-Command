@@ -29,7 +29,7 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
   // Match layout commands by their WebUI target. Keep generic camera-grid wording out
   // of this shortcut; camera requests must continue through the CCTV view workflow.
   const webUiTarget = '(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)';
-  const wideLayout = '(?:wide(?:screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?';
+  const wideLayout = '(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?';
   const explicitlyTargetsWebUiLayout = new RegExp(
     '^(?:please\s+)?(?:' +
       '(?:show|open|display|bring up)\s+' + webUiTarget + '\s+(?:in\s+)?' + wideLayout + '|' +
@@ -41,7 +41,7 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
     ')$',
     'i'
   );
-  const conciseWideCommand = /^(?:please\s+)?(?:go\s+(?:wide|widescreen)|(?:switch|change)\s+to\s+(?:wide|widescreen)(?:\s+mode)?|(?:wide|widescreen)\s+mode)$/i;
+  const conciseWideCommand = /^(?:please\s+)?(?:go\s+wide(?:\s*screen)?|(?:switch|change)\s+to\s+wide(?:\s*screen)?(?:\s+mode)?|wide(?:\s*screen)?\s+mode)$/i;
   if (explicitlyTargetsWebUiLayout.test(command) || conciseWideCommand.test(command)) {
     return { action: 'set_webui_layout', layout: 'wide', label: 'WebUI wide layout' };
   }
