@@ -1,11 +1,14 @@
 import {
   AlertCircle,
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+  Columns2,
   ExternalLink,
   Mic,
   MicOff,
   PanelRightClose,
-  PanelRightOpen,
+  PanelTop,
   Radio,
   Send,
   Volume2,
@@ -17,6 +20,43 @@ import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
+
+type WebUiLayoutMode = 'hidden' | 'split' | 'wide';
+
+function WebUiLayoutControls({
+  mode,
+  onChange,
+}: {
+  mode: WebUiLayoutMode;
+  onChange: (mode: WebUiLayoutMode) => void;
+}) {
+  const options = [
+    { value: 'hidden' as const, label: 'Hidden', Icon: PanelRightClose },
+    { value: 'split' as const, label: 'Split', Icon: Columns2 },
+    { value: 'wide' as const, label: 'Wide', Icon: PanelTop },
+  ];
+
+  return (
+    <div role="group" aria-label="WebUI layout" className="webui-layout-controls inline-flex items-center gap-0.5 rounded-lg border ui-border ui-subsurface p-0.5">
+      {options.map(({ value, label, Icon }) => (
+        <button
+          key={value}
+          type="button"
+          aria-label={`${label} WebUI layout`}
+          aria-pressed={mode === value}
+          title={`${label} WebUI`}
+          onClick={() => onChange(value)}
+          className={`webui-layout-button inline-flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors ${
+            mode === value ? 'ui-accent-soft' : 'ui-control border-transparent'
+          }`}
+        >
+          <Icon className="h-3.5 w-3.5 shrink-0" />
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function renderMessageText(text: string) {
   const parts = text.split(/(https?:\/\/[^\s<>"']+)/gi);
@@ -55,6 +95,10 @@ interface ConsoleWorkspaceProps {
   autoSpeak: boolean;
   onToggleAutoSpeak: () => void;
   isWebUiOpen: boolean;
+  webUiLayout: WebUiLayoutMode;
+  onChangeWebUiLayout: (mode: WebUiLayoutMode) => void;
+  isWideJarvisExpanded: boolean;
+  onToggleWideJarvis: () => void;
   onToggleWebUi: () => void;
   onDismissBrowserFallback: (messageId: string, actionId: string) => void;
   activityState: AssistantActivityState;
@@ -94,6 +138,10 @@ export function ConsoleWorkspace({
   autoSpeak,
   onToggleAutoSpeak,
   isWebUiOpen,
+  webUiLayout,
+  onChangeWebUiLayout,
+  isWideJarvisExpanded,
+  onToggleWideJarvis,
   onToggleWebUi,
   onDismissBrowserFallback,
   activityState,
@@ -136,15 +184,22 @@ export function ConsoleWorkspace({
 
   return (
     <div
-      className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--console-main-fr))_minmax(0,var(--webui-stage-fr))] ${isWebUiOpen ? "gap-5" : "gap-0"} items-stretch webui-grid`}
+      data-jarvis-panel-expanded={webUiLayout === 'wide' ? String(isWideJarvisExpanded) : undefined}
+      className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--console-main-fr))_minmax(0,var(--webui-stage-fr))] ${webUiLayout === 'split' ? 'gap-5' : 'gap-0'} items-stretch webui-grid ${webUiLayout === 'wide' ? 'webui-grid-wide' : ''}`}
       style={{
-        '--console-main-fr': isWebUiOpen ? '5fr' : '1fr',
-        '--webui-stage-fr': isWebUiOpen ? '7fr' : '0fr',
+        '--console-main-fr': webUiLayout === 'hidden' ? '1fr' : '2fr',
+        '--webui-stage-fr': webUiLayout === 'hidden' ? '0fr' : '3fr',
+        '--jarvis-panel-height': isWideJarvisExpanded ? 'min(48dvh, 520px)' : '56px',
       } as React.CSSProperties}
     >
-      <section className="min-w-0 flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-300 ease-in-out theme-panel-frame">
-        <div className="px-3 sm:px-5 pt-3.5 pb-3 border-b ui-border flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 shrink-0">
-          <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
+      <section className={`min-w-0 flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-300 ease-in-out theme-panel-frame ${webUiLayout === 'wide' ? 'webui-console-panel' : ''}`}>
+        <div className="webui-console-header px-3 sm:px-5 py-2.5 border-b ui-border flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="webui-wide-title hidden min-w-0 items-center gap-2.5">
+            <span className="text-xs font-semibold tracking-[0.14em] ui-accent-text whitespace-nowrap">JARVIS COMMAND</span>
+            <span className="h-1.5 w-1.5 rounded-full ui-accent-btn" aria-hidden="true" />
+            <span className="text-[10px] uppercase tracking-wider ui-text-muted whitespace-nowrap">{activityState}</span>
+          </div>
+          <div className="webui-toolbar-settings flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
             <label htmlFor="quick-voice-select" className="sr-only">
               Active Voice Persona
             </label>
@@ -188,7 +243,8 @@ export function ConsoleWorkspace({
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="webui-console-header-actions flex flex-wrap items-center gap-2 shrink-0">
+            <div className="webui-toolbar-actions flex flex-wrap items-center gap-2">
             <button
               type="button"
               aria-pressed={continuousVoice}
@@ -217,26 +273,31 @@ export function ConsoleWorkspace({
               <span>{autoSpeak ? 'Voice On' : 'Muted'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onToggleWebUi}
-              className="px-2.5 py-1.5 text-xs rounded-md border ui-control flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              {isWebUiOpen ? (
-                <>
-                  <PanelRightClose className="w-3.5 h-3.5 ui-accent-text" />
-                  <span>Hide WebUI</span>
-                </>
-              ) : (
-                <>
-                  <PanelRightOpen className="w-3.5 h-3.5 ui-accent-text" />
-                  <span>Show WebUI</span>
-                </>
-              )}
-            </button>
+            </div>
+            <WebUiLayoutControls mode={webUiLayout} onChange={onChangeWebUiLayout} />
+            {webUiLayout === 'wide' && (
+              <button
+                type="button"
+                onClick={onToggleWideJarvis}
+                aria-expanded={isWideJarvisExpanded}
+                aria-controls="jarvis-wide-panel-body"
+                aria-label={isWideJarvisExpanded ? 'Collapse Jarvis panel' : 'Expand Jarvis panel'}
+                title={isWideJarvisExpanded ? 'Collapse Jarvis panel' : 'Expand Jarvis panel'}
+                className="webui-wide-panel-toggle inline-flex items-center gap-1.5 rounded-md border ui-control px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
+              >
+                {isWideJarvisExpanded ? <ChevronUp className="h-3.5 w-3.5 ui-accent-text" /> : <ChevronDown className="h-3.5 w-3.5 ui-accent-text" />}
+                <span>{isWideJarvisExpanded ? 'Collapse' : 'Expand'}</span>
+              </button>
+            )}
           </div>
         </div>
 
+        <div
+          id="jarvis-wide-panel-body"
+          className={`webui-console-body flex min-h-0 flex-1 flex-col overflow-hidden ${webUiLayout === 'wide' && !isWideJarvisExpanded ? 'webui-console-body-collapsed' : ''}`}
+          aria-hidden={webUiLayout === 'wide' && !isWideJarvisExpanded}
+          inert={webUiLayout === 'wide' && !isWideJarvisExpanded}
+        >
         <div className="border-b ui-border ui-subsurface shrink-0">
           <AcousticCore
             state={activityState}
@@ -251,7 +312,7 @@ export function ConsoleWorkspace({
           />
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+        <div className="webui-chat-history flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {messages.length === 0 ? (
             <div className="text-xs ui-text-muted space-y-2 py-4 max-w-2xl">
               <p className="ui-text-secondary font-medium">Ready for voice or text directives.</p>
@@ -366,7 +427,7 @@ export function ConsoleWorkspace({
 
         <form
           onSubmit={handleFormSubmit}
-          className="p-4 border-t ui-border ui-subsurface flex items-center gap-2 shrink-0"
+          className="webui-chat-input p-4 border-t ui-border ui-subsurface flex items-center gap-2 shrink-0"
         >
           <button
             type="button"
@@ -419,6 +480,7 @@ export function ConsoleWorkspace({
             <span>Send</span>
           </button>
         </form>
+        </div>
       </section>
 
       <section
