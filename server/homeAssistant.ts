@@ -15,6 +15,10 @@ export interface HomeAssistantEntityRegistryEntry {
 export interface HomeAssistantDeviceRegistryEntry {
   id: string;
   area_id?: string | null;
+  name?: string | null;
+  name_by_user?: string | null;
+  manufacturer?: string | null;
+  model?: string | null;
 }
 
 export interface HomeAssistantAreaRegistryEntry {
@@ -61,6 +65,34 @@ function textValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+export interface HomeAssistantSmartPlugIdentity {
+  entityId: string;
+  name: string;
+  deviceName?: string;
+  deviceClass?: string;
+}
+
+export function isHomeAssistantSmartPlug(identity: HomeAssistantSmartPlugIdentity): boolean {
+  const context = [identity.entityId, identity.name, identity.deviceName || '']
+    .join(' ')
+    .toLocaleLowerCase();
+  return identity.deviceClass?.toLocaleLowerCase() === 'outlet'
+    || /\\b(smart[\\s_-]*plug|plug|outlet|socket)\\b/i.test(context);
+}
+
+export function getHomeAssistantPowerOffWarning(identity: HomeAssistantSmartPlugIdentity): string {
+  const context = [identity.entityId, identity.name, identity.deviceName || '']
+    .join(' ')
+    .toLocaleLowerCase();
+  if (isHomeAssistantSmartPlug(identity) && /\\bserver\\b/.test(context)) {
+    return 'Turning off Smart Plug - Server will cut electrical power to the homelab Proxmox host. This is not a graceful shutdown: Proxmox and the VMs and containers running on that host may stop immediately, risking service interruption or data loss.';
+  }
+  if (isHomeAssistantSmartPlug(identity) && /\\bnvr\\b/.test(context)) {
+    return 'Turning off Smart Plug - NVR will cut electrical power to the NVR and interrupt CCTV recording and camera availability.';
+  }
+  return 'Turning off this smart plug will cut power to the connected equipment. Confirm that the equipment can safely be powered off.';
+}
+
 export function normalizeHomeAssistantStates(
   states: HomeAssistantState[],
   registries: HomeAssistantRegistries = {}
@@ -85,7 +117,17 @@ export function normalizeHomeAssistantStates(
       const entry = entityRegistry.get(item.entity_id);
       const areaId = entry?.area_id || (entry?.device_id ? deviceAreas.get(entry.device_id) : undefined);
       const room = areaId ? areaNames.get(areaId) || DEFAULT_ROOM : DEFAULT_ROOM;
+      const device = entry?.device_id
+        ? registries.devices?.find((candidate) => candidate.id === entry.device_id)
+        : undefined;
+      const deviceName = textValue(device?.name_by_user) || textValue(device?.name);
       const deviceClass = textValue(attributes.device_class);
+      const isSmartPlug = isHomeAssistantSmartPlug({
+        entityId: item.entity_id,
+        name: textValue(attributes.friendly_name) || item.entity_id,
+        deviceName,
+        deviceClass,
+      });
       const rawValue = item.state;
       const numericValue = finiteNumber(rawValue);
       const unit = textValue(attributes.unit_of_measurement);
@@ -104,6 +146,8 @@ export function normalizeHomeAssistantStates(
         name: textValue(attributes.friendly_name) || item.entity_id,
         room,
         areaId: areaId || undefined,
+        ...(deviceName ? { deviceName } : {}),
+        ...(isSmartPlug ? { safetyClass: 'smart_plug' as const } : {}),
         domain,
         state: String(rawValue ?? 'unknown'),
         attributes: {
