@@ -6,7 +6,7 @@ import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
-export const MEDIA_STACK_SERVICES = ['jellyfin', 'sonarr', 'radarr', 'prowlarr', 'qbittorrent'] as const;
+export const MEDIA_STACK_SERVICES = ['jellyfin', 'sonarr', 'radarr', 'lidarr', 'prowlarr', 'qbittorrent'] as const;
 export type MediaStackServiceId = (typeof MEDIA_STACK_SERVICES)[number];
 
 interface MediaServiceConfig {
@@ -46,6 +46,17 @@ interface StoreOptions {
   fetchImpl?: typeof fetch;
 }
 
+type ArrServiceId = 'radarr' | 'sonarr' | 'lidarr';
+interface PendingArrAdd {
+  service: ArrServiceId;
+  title: string;
+  year?: number;
+  externalId: string;
+  confirmationCode: string;
+  expiresAt: number;
+  payload: Record<string, unknown>;
+  confirming: boolean;
+}
 type JellyfinPlayCommand = 'PlayNow' | 'PlayNext' | 'PlayLast';
 type JellyfinPlaystateCommand =
   | 'Stop' | 'Pause' | 'Unpause' | 'NextTrack' | 'PreviousTrack'
@@ -61,12 +72,12 @@ const VIDEO_JELLYFIN_ITEM_TYPES = new Set(['Movie', 'Episode', 'MusicVideo']);
 const AUDIO_JELLYFIN_ITEM_TYPES = new Set(['Audio', 'MusicAlbum']);
 
 const SERVICE_NAMES: Record<MediaStackServiceId, string> = {
-  jellyfin: 'Jellyfin', sonarr: 'Sonarr', radarr: 'Radarr', prowlarr: 'Prowlarr', qbittorrent: 'qBittorrent',
+  jellyfin: 'Jellyfin', sonarr: 'Sonarr', radarr: 'Radarr', lidarr: 'Lidarr', prowlarr: 'Prowlarr', qbittorrent: 'qBittorrent',
 };
 function emptyConfig(): MediaStackConfig {
   return {
     jellyfin: { baseUrl: '' }, sonarr: { baseUrl: '' }, radarr: { baseUrl: '' },
-    prowlarr: { baseUrl: '' }, qbittorrent: { baseUrl: '' },
+    lidarr: { baseUrl: '' }, prowlarr: { baseUrl: '' }, qbittorrent: { baseUrl: '' },
   };
 }
 
@@ -289,6 +300,7 @@ export class MediaStackConfigStore {
   private readonly fetchImpl: typeof fetch;
   private initialized = false;
   private persistenceQueue: Promise<void> = Promise.resolve();
+  private readonly pendingArrAdds = new Map<string, PendingArrAdd>();
 
   constructor(options: StoreOptions = {}) {
     const dir = path.resolve(options.dataDir || process.env.JARVIS_DATA_DIR?.trim() || path.join(process.cwd(), 'data'));
@@ -567,6 +579,9 @@ export class MediaStackConfigStore {
     } else if (id === 'sonarr' || id === 'radarr') {
       const data = await this.requestJson(id, 'api/v3/system/status', this.apiHeaders(id));
       detail = SERVICE_NAMES[id] + ' ' + String(data.version || 'server') + ' is reachable.';
+    } else if (id === 'lidarr') {
+      const data = await this.requestJson(id, 'api/v1/system/status', this.apiHeaders(id));
+      detail = 'Lidarr ' + String(data.version || 'server') + ' is reachable.';
     } else if (id === 'prowlarr') {
       const data = await this.requestJson(id, 'api/v1/system/status', this.apiHeaders(id));
       detail = 'Prowlarr ' + String(data.version || 'server') + ' is reachable.';
