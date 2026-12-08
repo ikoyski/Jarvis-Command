@@ -126,9 +126,10 @@ export interface BriefingAction {
 
 export interface BrowserAction {
   id: string;
-  action: 'open_url' | 'show_webui' | 'hide_webui' | 'toggle_webui';
+  action: 'open_url' | 'show_webui' | 'hide_webui' | 'toggle_webui' | 'set_webui_layout';
   url?: string;
   label?: string;
+  layout?: 'hidden' | 'split' | 'wide';
 }
 
 export interface WebEmbedInspection {
