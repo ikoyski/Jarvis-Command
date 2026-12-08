@@ -26,22 +26,12 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
       /^(?:please\s+)?show\s+yourself$/i.test(command)) return { action: 'show_webui', label: 'WebUI' };
   if (/^(?:please\s+)?toggle\s+(?:(?:the|your)\s+)?(?:web\s*ui|interface|stage)$/i.test(command)) return { action: 'toggle_webui', label: 'WebUI' };
 
-  // Match layout commands by their WebUI target. Keep generic camera-grid wording out
-  // of this shortcut; camera requests must continue through the CCTV view workflow.
-  const webUiTarget = '(?:(?:the|your)\\s+)?(?:jarvis\\s+)?(?:web\\s*ui|webui|web interface|interface|stage)';
-  const wideLayout = '(?:wide(?:\\s*screen)?|full(?:[- ]width)?)(?:\\s+(?:mode|layout|view|screen))?';
-  const explicitlyTargetsWebUiLayout = new RegExp(
-    '^(?:please\\s+)?(?:' +
-      wideLayout + '\\s+' + webUiTarget +
-      '(?:switch|change)\\s+' + webUiTarget + '\\s+(?:to\\s+)?' + wideLayout + '|' +
-      'set\\s+' + webUiTarget + '\\s+(?:layout\\s+)?to\\s+' + wideLayout + '|' +
-      'make\\s+' + webUiTarget + '\\s+' + wideLayout + '|' +
-      'put\\s+' + webUiTarget + '\\s+in\\s+' + wideLayout + '|' +
-      wideLayout + '\\s+' + webUiTarget
-    ')$',
-    'i'
-  );
-  const conciseWideCommand = /^(?:please\s+)?(?:go\s+wide(?:\s*screen)?|(?:switch|change)\s+to\s+wide(?:\s*screen)?(?:\s+mode)?|wide(?:\s*screen)?\s+mode)$/i;
+  // Match layout commands by their WebUI target. Keep camera-grid wording out
+  // of this shortcut so CCTV requests continue through the camera-view workflow.
+  const explicitlyTargetsWebUiLayout =
+    /^(?:please\s+)?(?:(?:show|open|display|bring up)\s+(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)\s+(?:in\s+)?(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?|(?:switch|change)\s+(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)\s+(?:to\s+)?(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?|set\s+(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)\s+(?:layout\s+)?to\s+(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?|make\s+(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)\s+(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?|put\s+(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)\s+in\s+(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?|(?:wide(?:\s*screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?\s+(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage))$/i;
+  const conciseWideCommand =
+    /^(?:please\s+)?(?:go\s+wide(?:\s*screen)?|(?:switch|change)\s+to\s+wide(?:\s*screen)?(?:\s+mode)?|wide(?:\s*screen)?\s+mode)$/i;
   if (explicitlyTargetsWebUiLayout.test(command) || conciseWideCommand.test(command)) {
     return { action: 'set_webui_layout', layout: 'wide', label: 'WebUI wide layout' };
   }
