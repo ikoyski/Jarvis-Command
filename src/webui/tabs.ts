@@ -23,7 +23,7 @@ export const HOME_WEBUI_TAB: WebUiTab = {
 function getViewIdentity(payload: WebUiPayload): string {
   switch (payload.kind) {
     case 'home_dashboard':
-      return [payload.areaFilter || 'all-areas', payload.entityTypeFilter || 'all-types'].join(':');
+      return [payload.areaFilter?.trim().toLocaleLowerCase() || 'all-areas', payload.entityTypeFilter || 'all-types'].join(':');
     case 'cctv_viewer':
       return [payload.siteFilter, payload.focusedCamera || '', ...payload.selectedCameras].join(':');
     case 'web_embed':
