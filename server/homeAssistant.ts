@@ -78,7 +78,7 @@ export function normalizeHomeAssistantStates(
   const entityRegistry = new Map((registries.entities || []).map((entry) => [entry.entity_id, entry]));
 
   return states
-    .filter((item) => item && typeof item.entity_id === 'string' && /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(item.entity_id))
+    .filter((item) => item && typeof item.entity_id === 'string' && /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(item.entity_id) && SUPPORTED_ENTITY_DOMAINS.has(item.entity_id.split('.')[0]))
     .map((item) => {
       const attributes = item.attributes || {};
       const domain = item.entity_id.split('.')[0];
@@ -199,15 +199,17 @@ export async function fetchHomeAssistantRegistries(
       else resolve(value || {});
     };
 
+    let activeSocket: WebSocket;
     try {
-      socket = webSocketFactory(wsUrl.toString());
+      activeSocket = webSocketFactory(wsUrl.toString());
+      socket = activeSocket;
     } catch (error) {
       finish(error instanceof Error ? error : new Error('Unable to open Home Assistant WebSocket.'));
       return;
     }
 
     const sendRegistryRequests = () => {
-      if (authenticated || !socket) return;
+      if (authenticated) return;
       authenticated = true;
       const requests = [
         { type: 'config/entity_registry/list', key: 'entities' },
@@ -217,18 +219,18 @@ export async function fetchHomeAssistantRegistries(
       for (const request of requests) {
         const id = nextId++;
         requestIds.set(id, request.key);
-        socket.send(JSON.stringify({ id, type: request.type }));
+        activeSocket.send(JSON.stringify({ id, type: request.type }));
       }
     };
 
-    socket.addEventListener('message', (event: WebSocketMessageEvent) => {
-      if (settled || typeof event.data !== 'string' || !socket) return;
+    activeSocket.addEventListener('message', (event: WebSocketMessageEvent) => {
+      if (settled || typeof event.data !== 'string') return;
       let message: Record<string, unknown>;
       try { message = JSON.parse(event.data) as Record<string, unknown>; }
       catch { finish(new Error('Home Assistant returned an invalid WebSocket message.')); return; }
 
       if (message.type === 'auth_required') {
-        socket.send(JSON.stringify({ type: 'auth', access_token: token }));
+        activeSocket.send(JSON.stringify({ type: 'auth', access_token: token }));
         return;
       }
       if (message.type === 'auth_invalid') {
@@ -256,8 +258,8 @@ export async function fetchHomeAssistantRegistries(
         }
       }
     });
-    socket.addEventListener('error', () => finish(new Error('Home Assistant WebSocket connection failed.')));
-    socket.addEventListener('close', () => {
+    activeSocket.addEventListener('error', () => finish(new Error('Home Assistant WebSocket connection failed.')));
+    activeSocket.addEventListener('close', () => {
       if (!settled) finish(new Error('Home Assistant WebSocket closed before registry lookup completed.'));
     });
   });
