@@ -390,7 +390,7 @@ export class McpHubManager {
     });
     this.pendingHomeAssistantControls.set(confirmationId, {
       entityId: entity.entityId,
-      entityName: entity.name,
+      entityName: entity.deviceName || entity.name,
       confirmationCode,
       warning,
       expiresAt: now + 10 * 60 * 1000,
