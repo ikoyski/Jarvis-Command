@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, ChevronDown, CircleAlert, RefreshCw, Save, ShieldCheck, SlidersHorizontal, Trash2, Wifi } from 'lucide-react';
 
-type MediaServiceId = 'jellyfin' | 'sonarr' | 'radarr' | 'prowlarr' | 'qbittorrent';
+type MediaServiceId = 'jellyfin' | 'sonarr' | 'radarr' | 'lidarr' | 'prowlarr' | 'qbittorrent';
 interface ServiceConfig {
   id: MediaServiceId;
   name: string;
@@ -20,8 +20,9 @@ const SERVICES: Array<{
   id: MediaServiceId; name: string; description: string; placeholder: string;
 }> = [
   { id: 'jellyfin', name: 'Jellyfin', description: 'Search your media library and inspect active playback sessions.', placeholder: 'http://media-pve:8096' },
-  { id: 'sonarr', name: 'Sonarr', description: 'Search TV series metadata and inspect episode download/import queues.', placeholder: 'http://media-pve:8989' },
-  { id: 'radarr', name: 'Radarr', description: 'Search movie metadata and inspect movie download/import queues.', placeholder: 'http://media-pve:7878' },
+  { id: 'sonarr', name: 'Sonarr', description: 'Search, add, monitor and search for TV series; inspect episode download/import queues.', placeholder: 'http://media-pve:8989' },
+  { id: 'radarr', name: 'Radarr', description: 'Search, add, monitor and search for movies; inspect download/import queues.', placeholder: 'http://media-pve:7878' },
+  { id: 'lidarr', name: 'Lidarr', description: 'Search, add, monitor and search for artists and missing albums; inspect download/import queues.', placeholder: 'http://media-pve:8686' },
   { id: 'prowlarr', name: 'Prowlarr', description: 'Inspect configured indexers and their enabled state.', placeholder: 'http://media-pve:9696' },
   { id: 'qbittorrent', name: 'qBittorrent', description: 'Inspect torrent names, states, progress, speeds, and estimated time remaining.', placeholder: 'http://media-pve:8080' },
 ];
@@ -31,7 +32,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [drafts, setDrafts] = useState<Record<MediaServiceId, ServiceDraft>>({
-    jellyfin: emptyDraft(), sonarr: emptyDraft(), radarr: emptyDraft(),
+    jellyfin: emptyDraft(), sonarr: emptyDraft(), radarr: emptyDraft(), lidarr: emptyDraft(),
     prowlarr: emptyDraft(), qbittorrent: emptyDraft(),
   });
   const [loading, setLoading] = useState(true);
@@ -153,7 +154,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
         </span>
         <span className="flex items-center gap-2 shrink-0">
           <span className="text-xs ui-text-muted tabular-nums">
-            {loading ? 'Loading…' : configuredCount + ' of 5 configured'}
+            {loading ? 'Loading…' : configuredCount + ' of 6 configured'}
           </span>
           <ChevronDown className={'h-4 w-4 ui-text-muted transition-transform duration-300 ease-in-out ' + (expanded ? 'rotate-180' : '')} aria-hidden="true" />
         </span>
@@ -312,7 +313,7 @@ export function MediaStackConfigPanel({ onRefresh }: MediaStackConfigPanelProps)
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] ui-text-muted">
-          <span>Tools are read-only in this release. No downloads, deletions, or playback controls are exposed.</span>
+          <span>Radarr, Sonarr and Lidarr additions require a one-time confirmation code in chat. Deletion controls are not exposed.</span>
           <button type="button" onClick={() => void loadConfig()} disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 ui-control disabled:opacity-50">
             <RefreshCw className="w-3.5 h-3.5" /> Refresh settings
