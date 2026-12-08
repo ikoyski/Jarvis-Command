@@ -433,8 +433,8 @@ export class McpHubManager {
     try {
       await this.discoverLiveHomeEntities();
       const entity = this.homeEntities.find((item) => item.entityId === pending.entityId);
-      if (!entity || entity.safetyClass !== 'smart_plug') {
-        throw new Error('The target is no longer identified as a smart plug. No power was cut.');
+      if (!entity || entity.requiresPowerOffConfirmation !== true) {
+        throw new Error('The target is no longer identified as Smart Plug - Server. No power was cut.');
       }
       const currentState = (await this.fetchLiveHa(
         `/api/states/${encodeURIComponent(pending.entityId)}`
@@ -592,7 +592,7 @@ export class McpHubManager {
       'ha_control_device',
       {
         description:
-          'Control a live Home Assistant light or switch (including each Smart Life gang and smart plug), set a climate target temperature, or lock/unlock a lock. Sensor entities are read-only. Turning off a recognized smart plug never executes immediately: it returns a one-time confirmation ID/code and a device-specific safety warning. Confirm only through ha_confirm_device_control after the user repeats the exact code in a later turn.',
+          'Control a live Home Assistant light or switch (including each Smart Life gang and smart plug), set a climate target temperature, or lock/unlock a lock. Sensor entities are read-only. Only turning off the device identified as Smart Plug - Server requires a one-time confirmation ID/code and safety warning; other smart plugs execute normally. Confirm the Server plug only through ha_confirm_device_control after the user repeats the exact code in a later turn.',
         inputSchema: {
           entityId: z.string().describe('Exact Home Assistant entity ID returned by ha_list_entities'),
           action: z.enum(['turn_on', 'turn_off', 'toggle', 'set_temperature', 'lock', 'unlock']),
@@ -627,7 +627,7 @@ export class McpHubManager {
           const effectiveAction = action === 'toggle'
             ? currentState.state === 'on' ? 'turn_off' : 'turn_on'
             : action;
-          if (effectiveAction === 'turn_off' && previous.safetyClass === 'smart_plug') {
+          if (effectiveAction === 'turn_off' && previous.requiresPowerOffConfirmation === true) {
             const pending = this.createPendingHomeAssistantControl(previous);
             return {
               content: [{
@@ -657,6 +657,7 @@ export class McpHubManager {
             ...(previous.areaId ? { areaId: previous.areaId } : {}),
             ...(previous.deviceName ? { deviceName: previous.deviceName } : {}),
             ...(previous.safetyClass ? { safetyClass: previous.safetyClass } : {}),
+            ...(previous.requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
             room: previous.room || normalized.room,
           };
           this.homeEntities = [
@@ -726,7 +727,7 @@ export class McpHubManager {
       'ha_confirm_device_control',
       {
         description:
-          'Confirm a previously prepared smart-plug power-off request. Call ONLY after the user has explicitly replied in a later turn with the exact six-digit confirmation code returned by ha_control_device. Never infer approval from the original request, a general yes, or silence. The code expires after ten minutes and can be used once.',
+          'Confirm a previously prepared Smart Plug - Server power-off request. Call ONLY after the user has explicitly replied in a later turn with the exact six-digit confirmation code returned by ha_control_device. Never infer approval from the original request, a general yes, or silence. The code expires after ten minutes and can be used once.',
         inputSchema: {
           confirmationId: z.string().uuid().describe('One-time confirmation ID returned by the protected ha_control_device request'),
           confirmationCode: z.string().regex(/^\d{6}$/).describe('Exact six-digit code the user explicitly repeated in a subsequent message'),
