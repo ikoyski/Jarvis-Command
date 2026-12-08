@@ -729,7 +729,7 @@ export class McpHubManager {
           'Confirm a previously prepared smart-plug power-off request. Call ONLY after the user has explicitly replied in a later turn with the exact six-digit confirmation code returned by ha_control_device. Never infer approval from the original request, a general yes, or silence. The code expires after ten minutes and can be used once.',
         inputSchema: {
           confirmationId: z.string().uuid().describe('One-time confirmation ID returned by the protected ha_control_device request'),
-          confirmationCode: z.string().regex(/^\\d{6}$/).describe('Exact six-digit code the user explicitly repeated in a subsequent message'),
+          confirmationCode: z.string().regex(/^\d{6}$/).describe('Exact six-digit code the user explicitly repeated in a subsequent message'),
         },
       },
       async ({ confirmationId, confirmationCode }) => {
