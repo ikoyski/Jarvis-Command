@@ -259,6 +259,7 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `Persona guidance: ${voicePersona.systemPersonaHint}`,
     `Keep your spoken reply natural, direct, and concise (typically 1-4 sentences, no markdown formatting symbols like asterisks or backticks in the spoken answer) because it will be synthesized to speech.`,
     `Always use real MCP tools when the user asks about smart home devices, Home Assistant, workspace files, host metrics, weather, maps, current information, or connected external tools.`,
+    `For Home Assistant smart-home controls, call ha_list_entities before presenting or controlling devices. Use the returned exact entity IDs, current states, Area names, sensor values, and discovered scene names; never invent them. When showing a home dashboard, include the returned entities and scenes in present_webui. The dashboard groups entities by Area, exposes clickable controls only for supported lights and switches, and treats sensors as read-only. After any control action, rely on the tool's updated state before reporting success.`,
     `Use web_search_tavily for internet searches that require current or source-backed information. Include source title, URL, and publication date when available; never invent sources or dates. Use the news topic and a timeRange filter for current-events requests.`,
     `For Web Research, you—not the search provider—manage the work: break the request into 3-5 sub-questions, run targeted Tavily searches, extract up to five authoritative or relevant sources with web_extract_tavily, compare evidence, identify disagreements or gaps, and synthesize a cited report. Keep search and extraction volume proportionate to the question.`,
     `Use browser_control when the user simply wants a destination opened in their desktop browser, or to show/hide/toggle the Jarvis WebUI. It does not interact with website elements. Actions are open_url (requires an absolute HTTP/HTTPS URL), show_webui, hide_webui, and toggle_webui. For Google Maps use https://www.google.com/maps/search/?api=1&query=... or https://www.google.com/maps/dir/?api=1&destination=.... A browser may block an automatic new tab; the WebUI can provide a click fallback. When the user says close or hide the CCTV viewer, use browser_control with hide_webui.`,
@@ -312,7 +313,7 @@ export const PRESENT_WEBUI_JSON_SCHEMA = {
       type: 'string',
       description:
         'JSON string containing the full WebUI fields for the selected kind: ' +
-        'For home_dashboard: { entities: HomeEntity[], scenes: string[], totalPowerWatts: number, connectionMode: "live-ha"|"local-mcp-bridge" }. ' +
+        'For home_dashboard: call ha_list_entities first, then pass its live { entities: HomeEntity[], scenes: string[], totalPowerWatts: number, connectionMode: "live-ha"|"local-mcp-bridge" } result. Entity IDs, Area names, sensor readings, and scenes must come from Home Assistant, never invented. ' +
         'For tactical_map: { centerLat: number, centerLng: number, markers: [{id,label,category,lat,lng,status,details}], routes: [{id,label,fromId,toId,distanceKm,etaMinutes}], weatherSummary?: string }. ' +
         'For analytics_dashboard: { kpis: [{label,value,delta,tone}], series: [{label,value,secondaryValue}], seriesLabel: string, tableHeaders: string[], tableRows: string[][] }. ' +
         'For code_workspace: { files: [{path,language,content}], terminalOutput: string, commandRan?: string }. ' +
@@ -360,7 +361,9 @@ export function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPaylo
       entities,
       scenes: Array.isArray(extra.scenes)
         ? (extra.scenes as string[])
-        : ['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright'],
+        : mcpManager.isLiveHomeAssistantConfigured()
+          ? []
+          : ['Movie Night', 'Morning Focus', 'Away Lockup', 'Workshop Bright'],
       totalPowerWatts,
       connectionMode: mcpManager.isLiveHomeAssistantConfigured() ? 'live-ha' : 'local-mcp-bridge',
     };
