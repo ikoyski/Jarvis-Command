@@ -488,6 +488,12 @@ export class MediaStackConfigStore {
     return { 'X-Api-Key': this.requireConfigured(id).apiKey || '' };
   }
 
+  private async requestJsonWithLimit(id: MediaStackServiceId, endpoint: string, headers: Record<string, string> = {}, maxResponseBytes = 8 * 1024 * 1024): Promise<any> {
+    const result = await this.request(id, endpoint, { headers, maxResponseBytes });
+    try { return result.text ? JSON.parse(result.text) : {}; }
+    catch { throw new Error(SERVICE_NAMES[id] + ' returned an invalid JSON response.'); }
+  }
+
   private async requestSonarrLookupJson(endpoint: string, headers: Record<string, string>): Promise<any> {
     const maxAttempts = 3;
     const timeoutMs = 12_000;
@@ -1317,6 +1323,280 @@ export class MediaStackConfigStore {
       tvdbId: item.tvdbId, imdbId: item.imdbId, monitored: item.monitored,
       statistics: item.statistics,
     }));
+  }
+
+
+  async searchArtists(term: string): Promise<unknown> {
+    await this.initialize();
+    if (!term.trim() || term.trim().length > 160) throw new Error('Search term must contain 1 to 160 characters.');
+    const query = new URLSearchParams({ term: term.trim() });
+    const data = await this.requestJson('lidarr', 'api/v1/artist/lookup?' + query.toString(), this.apiHeaders('lidarr'));
+    return (Array.isArray(data) ? data : []).slice(0, 15).map((item: any) => ({
+      artistName: item.artistName,
+      foreignArtistId: item.foreignArtistId,
+      disambiguation: item.disambiguation,
+      artistType: item.artistType,
+      overview: typeof item.overview === 'string' ? item.overview.slice(0, 500) : undefined,
+      status: item.status,
+      genres: Array.isArray(item.genres) ? item.genres.slice(0, 12) : undefined,
+    }));
+  }
+
+  async getArrManagementOptions(service: ArrServiceId): Promise<unknown> {
+    await this.initialize();
+    const prefix = service === 'lidarr' ? 'api/v1/' : 'api/v3/';
+    const [rootFolders, qualityProfiles] = await Promise.all([
+      this.requestJson(service, prefix + 'rootfolder', this.apiHeaders(service)),
+      this.requestJson(service, prefix + 'qualityprofile', this.apiHeaders(service)),
+    ]);
+    const result: Record<string, unknown> = {
+      service,
+      rootFolders: (Array.isArray(rootFolders) ? rootFolders : []).map((item: any) => ({
+        path: item.path,
+        freeSpace: item.freeSpace,
+        name: item.name,
+      })),
+      qualityProfiles: (Array.isArray(qualityProfiles) ? qualityProfiles : []).map((item: any) => ({
+        id: item.id,
+        name: item.name,
+      })),
+    };
+    if (service === 'sonarr') {
+      const languageProfiles = await this.requestJson('sonarr', 'api/v3/languageprofile', this.apiHeaders('sonarr'));
+      result.languageProfiles = (Array.isArray(languageProfiles) ? languageProfiles : []).map((item: any) => ({
+        id: item.id,
+        name: item.name,
+      }));
+    }
+    if (service === 'lidarr') {
+      const metadataProfiles = await this.requestJson('lidarr', 'api/v1/metadataprofile', this.apiHeaders('lidarr'));
+      result.metadataProfiles = (Array.isArray(metadataProfiles) ? metadataProfiles : []).map((item: any) => ({
+        id: item.id,
+        name: item.name,
+      }));
+    }
+    return result;
+  }
+
+  async prepareArrAdd(input: {
+    service: ArrServiceId;
+    externalId: string;
+    rootFolderPath: string;
+    qualityProfileId: number;
+    languageProfileId?: number;
+    metadataProfileId?: number;
+    monitored?: boolean;
+    searchNow?: boolean;
+    seasonFolder?: boolean;
+  }): Promise<unknown> {
+    await this.initialize();
+    const { service } = input;
+    const externalId = input.externalId.trim();
+    if (!externalId || externalId.length > 128) throw new Error('A valid external metadata ID is required.');
+    if (service === 'lidarr') {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(externalId)) {
+        throw new Error('Lidarr requires the MusicBrainz foreignArtistId returned by media_search_artists.');
+      }
+    } else if (!/^\\d{1,12}$/.test(externalId) || Number(externalId) <= 0) {
+      throw new Error(service === 'radarr'
+        ? 'Radarr requires the TMDB ID returned by media_search_movies.'
+        : 'Sonarr requires the TVDB ID returned by media_search_series.');
+    }
+    if (!input.rootFolderPath.trim() || input.rootFolderPath.length > 1024) {
+      throw new Error('Choose a valid root folder path returned by media_get_arr_management_options.');
+    }
+    if (!Number.isInteger(input.qualityProfileId) || input.qualityProfileId <= 0) {
+      throw new Error('Choose a valid quality profile ID returned by media_get_arr_management_options.');
+    }
+    if (service === 'lidarr' && (!Number.isInteger(input.metadataProfileId) || (input.metadataProfileId || 0) <= 0)) {
+      throw new Error('Choose a valid Lidarr metadata profile ID returned by media_get_arr_management_options.');
+    }
+    if (service === 'sonarr' && (!Number.isInteger(input.languageProfileId) || (input.languageProfileId || 0) <= 0)) {
+      throw new Error('Choose a valid Sonarr language profile ID returned by media_get_arr_management_options.');
+    }
+
+    const options = await this.getArrManagementOptions(service) as {
+      rootFolders: Array<{ path?: string }>;
+      qualityProfiles: Array<{ id?: number; name?: string }>;
+      languageProfiles?: Array<{ id?: number; name?: string }>;
+      metadataProfiles?: Array<{ id?: number; name?: string }>;
+    };
+    if (!options.rootFolders.some(item => item.path === input.rootFolderPath)) {
+      throw new Error('The selected root folder is not currently configured in ' + SERVICE_NAMES[service] + '. Refresh the management options and choose an available path.');
+    }
+    const qualityProfile = options.qualityProfiles.find(item => item.id === input.qualityProfileId);
+    if (!qualityProfile) throw new Error('The selected quality profile is not currently configured in ' + SERVICE_NAMES[service] + '.');
+    if (service === 'sonarr' && !options.languageProfiles?.some(item => item.id === input.languageProfileId)) {
+      throw new Error('The selected Sonarr language profile is not currently configured.');
+    }
+    if (service === 'lidarr' && !options.metadataProfiles?.some(item => item.id === input.metadataProfileId)) {
+      throw new Error('The selected Lidarr metadata profile is not currently configured.');
+    }
+
+    let lookupEndpoint: string;
+    if (service === 'radarr') {
+      lookupEndpoint = 'api/v3/movie/lookup?' + new URLSearchParams({ term: 'tmdb:' + externalId }).toString();
+    } else if (service === 'sonarr') {
+      lookupEndpoint = 'api/v3/series/lookup?' + new URLSearchParams({ term: 'tvdb:' + externalId }).toString();
+    } else {
+      lookupEndpoint = 'api/v1/artist/lookup?' + new URLSearchParams({ term: 'lidarr:' + externalId }).toString();
+    }
+    const lookup = await this.requestJson(service, lookupEndpoint, this.apiHeaders(service));
+    const candidates = Array.isArray(lookup) ? lookup : [];
+    const match = candidates.find((item: any) => service === 'radarr'
+      ? Number(item.tmdbId) === Number(externalId)
+      : service === 'sonarr'
+        ? Number(item.tvdbId) === Number(externalId)
+        : String(item.foreignArtistId || '').toLowerCase() === externalId.toLowerCase());
+    if (!match) throw new Error(SERVICE_NAMES[service] + ' could not resolve the exact metadata ID. Search again and select a result returned by its lookup tool.');
+
+    const libraryEndpoint = service === 'radarr' ? 'api/v3/movie'
+      : service === 'sonarr' ? 'api/v3/series' : 'api/v1/artist';
+    const library = await this.requestJsonWithLimit(service, libraryEndpoint, this.apiHeaders(service));
+    const existing = (Array.isArray(library) ? library : []).find((item: any) => service === 'radarr'
+      ? Number(item.tmdbId) === Number(externalId)
+      : service === 'sonarr'
+        ? Number(item.tvdbId) === Number(externalId)
+        : String(item.foreignArtistId || '').toLowerCase() === externalId.toLowerCase());
+    if (existing) {
+      const existingName = service === 'lidarr' ? existing.artistName : existing.title;
+      throw new Error((existingName || 'This item') + ' is already present in ' + SERVICE_NAMES[service] + '. Use the existing library or queue tools to inspect its status.');
+    }
+
+    const monitored = input.monitored !== false;
+    const searchNow = input.searchNow !== false;
+    let title = '';
+    let year: number | undefined;
+    let payload: Record<string, unknown>;
+    if (service === 'radarr') {
+      title = String(match.title || '');
+      year = Number.isInteger(match.year) ? match.year : undefined;
+      payload = {
+        title,
+        year,
+        tmdbId: Number(match.tmdbId),
+        titleSlug: match.titleSlug,
+        images: Array.isArray(match.images) ? match.images : [],
+        qualityProfileId: input.qualityProfileId,
+        rootFolderPath: input.rootFolderPath,
+        monitored,
+        minimumAvailability: 'released',
+        addOptions: { searchForMovie: searchNow },
+      };
+    } else if (service === 'sonarr') {
+      title = String(match.title || '');
+      year = Number.isInteger(match.year) ? match.year : undefined;
+      payload = {
+        title,
+        tvdbId: Number(match.tvdbId),
+        titleSlug: match.titleSlug,
+        images: Array.isArray(match.images) ? match.images : [],
+        seasons: Array.isArray(match.seasons)
+          ? match.seasons.map((season: any) => ({ ...season, monitored }))
+          : [],
+        qualityProfileId: input.qualityProfileId,
+        languageProfileId: input.languageProfileId,
+        rootFolderPath: input.rootFolderPath,
+        seasonFolder: input.seasonFolder !== false,
+        monitored,
+        seriesType: match.seriesType || 'standard',
+        addOptions: { searchForMissingEpisodes: searchNow },
+      };
+    } else {
+      title = String(match.artistName || '');
+      payload = {
+        artistName: title,
+        foreignArtistId: match.foreignArtistId,
+        qualityProfileId: input.qualityProfileId,
+        metadataProfileId: input.metadataProfileId,
+        rootFolderPath: input.rootFolderPath,
+        monitored,
+        monitorNewItems: monitored ? 'all' : 'none',
+        images: Array.isArray(match.images) ? match.images : [],
+        links: Array.isArray(match.links) ? match.links : [],
+        genres: Array.isArray(match.genres) ? match.genres : [],
+        addOptions: { searchForMissingAlbums: searchNow, monitored, monitor: monitored ? 'all' : 'none' },
+      };
+    }
+    if (!title) throw new Error(SERVICE_NAMES[service] + ' returned a lookup result without a title.');
+
+    const now = Date.now();
+    for (const [id, pending] of this.pendingArrAdds) {
+      if (pending.expiresAt <= now) this.pendingArrAdds.delete(id);
+    }
+    if (this.pendingArrAdds.size >= 50) {
+      const oldest = this.pendingArrAdds.keys().next().value as string | undefined;
+      if (oldest) this.pendingArrAdds.delete(oldest);
+    }
+    const confirmationId = crypto.randomUUID();
+    const confirmationCode = String(crypto.randomInt(100000, 1000000));
+    this.pendingArrAdds.set(confirmationId, {
+      service, title, year, externalId, confirmationCode,
+      expiresAt: now + 10 * 60 * 1000, payload, confirming: false,
+    });
+    return {
+      prepared: true,
+      confirmationId,
+      confirmationCode,
+      service: SERVICE_NAMES[service],
+      title,
+      ...(year ? { year } : {}),
+      rootFolderPath: input.rootFolderPath,
+      qualityProfile: qualityProfile.name,
+      ...(service === 'sonarr' ? { languageProfile: options.languageProfiles?.find(item => item.id === input.languageProfileId)?.name } : {}),
+      ...(service === 'lidarr' ? { metadataProfile: options.metadataProfiles?.find(item => item.id === input.metadataProfileId)?.name } : {}),
+      monitored,
+      searchNow,
+      expiresInSeconds: 600,
+      requiresUserConfirmation: true,
+      instruction: 'No library change has been made. Ask the user to explicitly reply with the exact confirmation code before calling media_confirm_add_item.',
+    };
+  }
+
+  async confirmArrAdd(confirmationId: string, confirmationCode: string): Promise<unknown> {
+    await this.initialize();
+    const id = confirmationId.trim();
+    const code = confirmationCode.trim();
+    const pending = this.pendingArrAdds.get(id);
+    if (!pending) throw new Error('That media-add confirmation is missing, expired, or already used. Prepare the request again.');
+    if (pending.expiresAt <= Date.now()) {
+      this.pendingArrAdds.delete(id);
+      throw new Error('That media-add confirmation expired. Prepare the request again.');
+    }
+    if (code !== pending.confirmationCode) throw new Error('The confirmation code does not match. No changes were made.');
+    if (pending.confirming) throw new Error('That media-add request is already being submitted.');
+    pending.confirming = true;
+    try {
+      const endpoint = pending.service === 'radarr' ? 'api/v3/movie'
+        : pending.service === 'sonarr' ? 'api/v3/series' : 'api/v1/artist';
+      const result = await this.request(pending.service, endpoint, {
+        method: 'POST',
+        headers: { ...this.apiHeaders(pending.service), 'Content-Type': 'application/json' },
+        body: JSON.stringify(pending.payload),
+        timeoutMs: 30_000,
+        maxResponseBytes: 4 * 1024 * 1024,
+      });
+      this.pendingArrAdds.delete(id);
+      let added: any = {};
+      try { added = result.text ? JSON.parse(result.text) : {}; } catch { /* empty success body */ }
+      return {
+        added: true,
+        service: SERVICE_NAMES[pending.service],
+        title: pending.title,
+        ...(pending.year ? { year: pending.year } : {}),
+        serviceItemId: added.id,
+        monitored: pending.payload.monitored,
+        searchTriggered: pending.service === 'radarr'
+          ? (pending.payload.addOptions as Record<string, unknown>)?.searchForMovie === true
+          : pending.service === 'sonarr'
+            ? (pending.payload.addOptions as Record<string, unknown>)?.searchForMissingEpisodes === true
+            : (pending.payload.addOptions as Record<string, unknown>)?.searchForMissingAlbums === true,
+        note: 'The item was added to ' + SERVICE_NAMES[pending.service] + '. The configured download client and indexers will handle any matching releases; inspect media_get_download_queue for progress.',
+      };
+    } catch (error) {
+      pending.confirming = false;
+      throw error;
+    }
   }
 
   async getDownloadQueue(): Promise<unknown> {
