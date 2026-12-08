@@ -29,6 +29,7 @@ import {
   type TtsRouterSettings,
 } from './types/providers.ts';
 import { deriveSystemTelemetry } from './types/telemetry.ts';
+import { HOME_WEBUI_TAB, addOrUpdateWebUiTab, closeWebUiTab, getWebUiTabId, type WebUiTab } from './webui/tabs.ts';
 import type {
   AgentEngineStatus,
   BrowserAction,
@@ -105,8 +106,10 @@ export default function App() {
   // Conversation, Theme, & Dynamic WebUI state (collapsed by default)
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
-  const [activeWebUi, setActiveWebUi] = useState<WebUiPayload | null>(null);
-  const [webUiHistory, setWebUiHistory] = useState<WebUiPayload[]>([]);
+  const [webUiTabs, setWebUiTabs] = useState<WebUiTab[]>([HOME_WEBUI_TAB]);
+  const [activeWebUiTabId, setActiveWebUiTabId] = useState(HOME_WEBUI_TAB.id);
+  const activeWebUiTab = webUiTabs.find((tab) => tab.id === activeWebUiTabId) || HOME_WEBUI_TAB;
+  const activeWebUi = activeWebUiTab.payload;
   const [webUiLayout, setWebUiLayout] = useState<WebUiLayoutMode>(() => {
     if (typeof window === 'undefined') return 'hidden';
     try {
@@ -307,8 +310,8 @@ export default function App() {
         setMessages((prev) => [...prev, assistantMsg]);
 
         if (data.webUi) {
-          setActiveWebUi(data.webUi);
-          setWebUiHistory((prev) => [data.webUi!, ...prev.slice(0, 5)]);
+          setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, data.webUi!));
+          setActiveWebUiTabId(getWebUiTabId(data.webUi));
           setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
         }
 
@@ -424,6 +427,20 @@ export default function App() {
     await handleCallMcpTool('ha_activate_scene', { scene });
   };
 
+  const handleSelectWebUi = (payload: WebUiPayload, openStage = false) => {
+    setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, payload));
+    setActiveWebUiTabId(getWebUiTabId(payload));
+    if (openStage) setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
+  };
+
+  const handleCloseWebUiTab = (tabId: string) => {
+    const next = closeWebUiTab(webUiTabs, activeWebUiTabId, tabId);
+    setWebUiTabs(next.tabs);
+    setActiveWebUiTabId(next.activeTabId);
+  };
+
+  const handleCloseActiveWebUi = () => handleCloseWebUiTab(activeWebUiTabId);
+
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
@@ -527,11 +544,12 @@ export default function App() {
           onUnlockAudio={() => void voice.ensureRunningAudioContext()}
           onSpeakMessage={(text) => void voice.playTtsAudio({ text })}
           activeWebUi={activeWebUi}
-          webUiHistory={webUiHistory}
-          onSelectWebUi={(payload, openStage) => {
-            setActiveWebUi(payload);
-            if (openStage) setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
-          }}
+          webUiTabs={webUiTabs}
+          activeWebUiTabId={activeWebUiTabId}
+          onSelectWebUiTab={setActiveWebUiTabId}
+          onCloseWebUiTab={handleCloseWebUiTab}
+          onSelectWebUi={handleSelectWebUi}
+          onCloseActiveWebUi={handleCloseActiveWebUi}
           homeEntities={homeEntities}
           onControlHomeEntity={handleControlHomeEntity}
           onConfirmHomeEntityControl={handleConfirmHomeEntityControl}
