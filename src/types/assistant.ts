@@ -147,6 +147,10 @@ export type WebUiPayload =
       scenes: string[];
       totalPowerWatts: number;
       connectionMode: 'live-ha' | 'local-mcp-bridge';
+      /** Optional case-insensitive Home Assistant Area filter. */
+      areaFilter?: string;
+      /** Optional entity-domain filter used by focused Smart Home views. */
+      entityTypeFilter?: 'all' | 'lights' | 'switches';
     }
   | {
       kind: 'tactical_map';
