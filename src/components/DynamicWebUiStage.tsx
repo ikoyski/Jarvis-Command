@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   Camera,
   Code2,
   Compass,
@@ -22,6 +23,14 @@ import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
 import { CctvViewer } from './CctvViewer.tsx';
 
+interface SmartPlugPowerOffConfirmation {
+  confirmationId: string;
+  confirmationCode: string;
+  entityId: string;
+  entityName: string;
+  warning: string;
+}
+
 interface DynamicWebUiStageProps {
   webUi: WebUiPayload | null;
   homeEntities: HomeEntity[];
@@ -29,7 +38,8 @@ interface DynamicWebUiStageProps {
     entityId: string,
     action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
     extras?: { brightness?: number; targetTemperature?: number }
-  ) => Promise<void>;
+  ) => Promise<unknown>;
+  onConfirmHomeEntityControl: (confirmationId: string, confirmationCode: string) => Promise<unknown>;
   onActivateScene: (scene: string) => Promise<void>;
   onSendPrompt: (prompt: string) => void;
   isVisible: boolean;
@@ -40,6 +50,7 @@ export function DynamicWebUiStage({
   webUi,
   homeEntities,
   onControlHomeEntity,
+  onConfirmHomeEntityControl,
   onActivateScene,
   onSendPrompt,
   isVisible,
@@ -49,6 +60,9 @@ export function DynamicWebUiStage({
   const [selectedMarker, setSelectedMarker] = useState<MapMarker | null>(null);
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [embedNonce, setEmbedNonce] = useState(0);
+  const [pendingSmartPlugConfirmation, setPendingSmartPlugConfirmation] = useState<SmartPlugPowerOffConfirmation | null>(null);
+  const [isConfirmingSmartPlug, setIsConfirmingSmartPlug] = useState(false);
+  const [smartPlugConfirmationError, setSmartPlugConfirmationError] = useState<string | null>(null);
 
   useEffect(() => {
     setMapZoom(1);
@@ -56,6 +70,62 @@ export function DynamicWebUiStage({
     setSelectedFileIndex(0);
     setEmbedNonce(0);
   }, [webUi]);
+
+  const requestHomeEntityControl = async (
+    entity: HomeEntity,
+    action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
+    extras?: { brightness?: number; targetTemperature?: number }
+  ) => {
+    setSmartPlugConfirmationError(null);
+    try {
+      const result = await onControlHomeEntity(entity.entityId, action, extras);
+      if (result && typeof result === 'object' && 'confirmationRequired' in result
+        && (result as { confirmationRequired?: unknown }).confirmationRequired === true) {
+        const challenge = result as {
+          confirmationId?: unknown;
+          confirmationCode?: unknown;
+          entityId?: unknown;
+          entityName?: unknown;
+          warning?: unknown;
+        };
+        if (typeof challenge.confirmationId === 'string'
+          && typeof challenge.confirmationCode === 'string'
+          && typeof challenge.entityId === 'string'
+          && typeof challenge.entityName === 'string'
+          && typeof challenge.warning === 'string') {
+          setPendingSmartPlugConfirmation({
+            confirmationId: challenge.confirmationId,
+            confirmationCode: challenge.confirmationCode,
+            entityId: challenge.entityId,
+            entityName: challenge.entityName,
+            warning: challenge.warning,
+          });
+        } else {
+          setSmartPlugConfirmationError('Home Assistant returned an incomplete power-off confirmation request.');
+        }
+      }
+    } catch (error) {
+      setSmartPlugConfirmationError(error instanceof Error ? error.message : 'Home Assistant control failed.');
+    }
+  };
+
+  const confirmSmartPlugPowerOff = async () => {
+    if (!pendingSmartPlugConfirmation || isConfirmingSmartPlug) return;
+    setIsConfirmingSmartPlug(true);
+    setSmartPlugConfirmationError(null);
+    try {
+      await onConfirmHomeEntityControl(
+        pendingSmartPlugConfirmation.confirmationId,
+        pendingSmartPlugConfirmation.confirmationCode
+      );
+      setPendingSmartPlugConfirmation(null);
+    } catch (error) {
+      setSmartPlugConfirmationError(error instanceof Error ? error.message : 'Smart plug confirmation failed.');
+    } finally {
+      setIsConfirmingSmartPlug(false);
+    }
+  };
+
 
   if (!webUi) {
     return (
@@ -225,7 +295,7 @@ export function DynamicWebUiStage({
     const sortedRooms = Object.entries(roomGroups).sort(([a], [b]) => a.localeCompare(b));
 
     return (
-      <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
+      <div className="relative h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
         <div className="px-5 sm:px-6 py-4 border-b ui-border flex flex-wrap items-center justify-between gap-4 shrink-0">
           <div>
             <h2 className="text-lg font-semibold ui-text-primary">{webUi.title}</h2>
@@ -311,6 +381,11 @@ export function DynamicWebUiStage({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <div className="text-sm font-medium ui-text-primary break-words">{entity.name}</div>
+                          {entity.safetyClass === 'smart_plug' && (
+                            <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold uppercase tracking-wide ui-status-warn">
+                              <AlertTriangle className="w-3 h-3" /> Power-off confirmation required
+                            </span>
+                          )}
                           <div className="text-[11px] ui-text-muted mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                             <span className="capitalize">{entity.domain.replaceAll('_', ' ')}</span>
                             <span aria-hidden="true">·</span>
@@ -323,7 +398,12 @@ export function DynamicWebUiStage({
                             type="button"
                             aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entity.name}`}
                             aria-pressed={isOn}
-                            onClick={() => onControlHomeEntity(entity.entityId, 'toggle')}
+                            onClick={() => void requestHomeEntityControl(
+                              entity,
+                              entity.safetyClass === 'smart_plug'
+                                ? (isOn ? 'turn_off' : 'turn_on')
+                                : 'toggle'
+                            )}
                             className={`px-3 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${isOn ? 'ui-accent-soft' : 'ui-control ui-text-muted'}`}
                           >
                             <Power className="w-3.5 h-3.5" />
@@ -332,7 +412,7 @@ export function DynamicWebUiStage({
                         ) : entity.domain === 'lock' ? (
                           <button
                             type="button"
-                            onClick={() => onControlHomeEntity(entity.entityId, isLocked ? 'unlock' : 'lock')}
+                            onClick={() => void requestHomeEntityControl(entity, isLocked ? 'unlock' : 'lock')}
                             className={`px-3 py-2 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ui-control ${isLocked ? 'ui-status-ok' : 'ui-status-warn'}`}
                           >
                             {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -343,7 +423,7 @@ export function DynamicWebUiStage({
                             <button
                               type="button"
                               aria-label={`Decrease ${entity.name} target temperature`}
-                              onClick={() => onControlHomeEntity(entity.entityId, 'set_temperature', {
+                              onClick={() => void requestHomeEntityControl(entity, 'set_temperature', {
                                 targetTemperature: Number(((entity.attributes.targetTemperature ?? 21) - 0.5).toFixed(1)),
                               })}
                               className="p-1.5 rounded-md border ui-control"
@@ -382,7 +462,7 @@ export function DynamicWebUiStage({
                             aria-label={`${entity.name} brightness`}
                             onChange={(event) => {
                               const next = Number(event.target.value);
-                              onControlHomeEntity(entity.entityId, next === 0 ? 'turn_off' : 'turn_on', { brightness: next });
+                              requestHomeEntityControl(entity, next === 0 ? 'turn_off' : 'turn_on', { brightness: next });
                             }}
                             className="w-full cursor-pointer"
                           />
@@ -429,6 +509,68 @@ export function DynamicWebUiStage({
             </section>
           ))}
         </div>
+        {pendingSmartPlugConfirmation && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-4" role="presentation">
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="smart-plug-confirmation-title"
+              aria-describedby="smart-plug-confirmation-warning"
+              className="w-full max-w-lg rounded-xl border ui-border ui-surface shadow-2xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-lg p-2 ui-status-warn shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 id="smart-plug-confirmation-title" className="text-base font-semibold ui-text-primary">
+                    Confirm power off
+                  </h3>
+                  <p className="text-sm ui-text-secondary mt-1">
+                    Are you sure you want to turn off <strong className="ui-text-primary">"{pendingSmartPlugConfirmation.entityName}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div id="smart-plug-confirmation-warning" className="rounded-lg border ui-border ui-subsurface p-3 text-sm ui-text-secondary leading-relaxed">
+                {pendingSmartPlugConfirmation.warning}
+              </div>
+
+              {smartPlugConfirmationError && (
+                <div role="alert" className="text-xs text-red-500">
+                  {smartPlugConfirmationError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isConfirmingSmartPlug}
+                  onClick={() => {
+                    setPendingSmartPlugConfirmation(null);
+                    setSmartPlugConfirmationError(null);
+                  }}
+                  className="px-4 py-2 rounded-md border ui-control text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isConfirmingSmartPlug}
+                  onClick={() => void confirmSmartPlugPowerOff()}
+                  className="px-4 py-2 rounded-md border border-red-500/50 bg-red-600 text-white text-sm font-semibold disabled:opacity-50"
+                >
+                  {isConfirmingSmartPlug ? 'Turning off…' : 'Confirm power off'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {smartPlugConfirmationError && !pendingSmartPlugConfirmation && (
+          <div role="alert" className="absolute bottom-4 left-4 right-4 z-20 rounded-lg border border-red-500/40 bg-red-950/80 text-red-100 px-3 py-2 text-xs">
+            {smartPlugConfirmationError}
+          </div>
+        )}
       </div>
     );
   }
