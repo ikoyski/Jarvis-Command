@@ -401,7 +401,7 @@ export class McpHubManager {
       confirmationId,
       confirmationCode,
       entityId: entity.entityId,
-      entityName: entity.name,
+      entityName: entity.deviceName || entity.name,
       warning,
       expiresInSeconds: 600,
       instruction: 'No power has been cut. Ask the user to explicitly confirm this shutdown. For conversational approval, present the exact six-digit code and call ha_confirm_device_control only after a later user message explicitly repeats that exact code. Never treat the original request, a general yes, or silence as confirmation.',
