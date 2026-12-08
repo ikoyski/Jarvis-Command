@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   normalizeHomeAssistantStates,
+  fetchHomeAssistantRegistries,
   resolveHomeAssistantControl,
   type HomeAssistantRegistries,
 } from '../server/homeAssistant.ts';
@@ -41,9 +42,10 @@ test('Home Assistant state normalization retains switch, binary sensor and power
     { entity_id: 'sensor.nvr_voltage', state: '230.1', attributes: { friendly_name: 'NVR Voltage', device_class: 'voltage', unit_of_measurement: 'V', state_class: 'measurement' } },
     { entity_id: 'sensor.nvr_energy', state: '12.4', attributes: { friendly_name: 'NVR Energy', device_class: 'energy', unit_of_measurement: 'kWh' } },
     { entity_id: 'binary_sensor.door', state: 'off', attributes: { friendly_name: 'Door' } },
+    { entity_id: 'camera.driveway', state: 'idle', attributes: { friendly_name: 'Driveway Camera' } },
   ]);
 
-  assert.equal(entities.length, 4);
+  assert.equal(entities.length, 4, 'unsupported domains such as cameras are excluded from the smart-home entity inventory');
   assert.equal(entities.find((entity) => entity.entityId === 'switch.nvr_plug')?.domain, 'switch');
   assert.equal(entities.find((entity) => entity.entityId === 'sensor.nvr_voltage')?.attributes.value, 230.1);
   assert.equal(entities.find((entity) => entity.entityId === 'sensor.nvr_voltage')?.attributes.unit, 'V');
@@ -72,4 +74,63 @@ test('Home Assistant controls validate supported entity-domain and action combin
   assert.throws(() => resolveHomeAssistantControl('light.garage', 'turn_on', { brightness: 101 }), /Brightness must/i);
   assert.throws(() => resolveHomeAssistantControl('climate.main', 'set_temperature'), /Target temperature must/i);
   assert.throws(() => resolveHomeAssistantControl('sensor.power;switch.other', 'toggle'), /valid Home Assistant entity ID/i);
+});
+
+
+test('Home Assistant registry lookup authenticates and requests entity, device, and Area registries', async () => {
+  class MockSocket extends EventTarget {
+    sent: Array<Record<string, unknown>> = [];
+    constructor() {
+      super();
+      queueMicrotask(() => this.emit({ type: 'auth_required' }));
+    }
+    send(raw: string) {
+      const message = JSON.parse(raw) as Record<string, unknown>;
+      this.sent.push(message);
+      if (message.type === 'auth') {
+        queueMicrotask(() => this.emit({ type: 'auth_ok' }));
+        return;
+      }
+      if (typeof message.id === 'number') {
+        const results: Record<string, unknown> = {
+          'config/entity_registry/list': [{ entity_id: 'switch.office_plug', area_id: 'office' }],
+          'config/device_registry/list': [{ id: 'device-1', area_id: 'office' }],
+          'config/area_registry/list': [{ area_id: 'office', name: 'Office / Laundry' }],
+        };
+        queueMicrotask(() => this.emit({
+          id: message.id,
+          type: 'result',
+          success: true,
+          result: results[String(message.type)],
+        }));
+      }
+    }
+    close() {
+      this.dispatchEvent(new Event('close'));
+    }
+    private emit(message: Record<string, unknown>) {
+      this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(message) }));
+    }
+  }
+
+  const socket = new MockSocket();
+  let connectedUrl = '';
+  const registries = await fetchHomeAssistantRegistries(
+    'https://ha.example.test:8123',
+    'test-token',
+    (url) => {
+      connectedUrl = url;
+      return socket as unknown as WebSocket;
+    },
+  );
+
+  assert.equal(connectedUrl, 'wss://ha.example.test:8123/api/websocket');
+  assert.equal(socket.sent[0]?.type, 'auth');
+  assert.equal(socket.sent[0]?.access_token, 'test-token');
+  assert.deepEqual(socket.sent.slice(1).map((message) => message.type), [
+    'config/entity_registry/list',
+    'config/device_registry/list',
+    'config/area_registry/list',
+  ]);
+  assert.equal(registries.areas?.[0]?.name, 'Office / Laundry');
 });
