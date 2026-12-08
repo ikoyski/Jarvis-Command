@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   Camera,
   Code2,
   Compass,
@@ -22,6 +23,14 @@ import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
 import { CctvViewer } from './CctvViewer.tsx';
 
+interface SmartPlugPowerOffConfirmation {
+  confirmationId: string;
+  confirmationCode: string;
+  entityId: string;
+  entityName: string;
+  warning: string;
+}
+
 interface DynamicWebUiStageProps {
   webUi: WebUiPayload | null;
   homeEntities: HomeEntity[];
@@ -29,7 +38,8 @@ interface DynamicWebUiStageProps {
     entityId: string,
     action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
     extras?: { brightness?: number; targetTemperature?: number }
-  ) => Promise<void>;
+  ) => Promise<unknown>;
+  onConfirmHomeEntityControl: (confirmationId: string, confirmationCode: string) => Promise<unknown>;
   onActivateScene: (scene: string) => Promise<void>;
   onSendPrompt: (prompt: string) => void;
   isVisible: boolean;
@@ -40,6 +50,7 @@ export function DynamicWebUiStage({
   webUi,
   homeEntities,
   onControlHomeEntity,
+  onConfirmHomeEntityControl,
   onActivateScene,
   onSendPrompt,
   isVisible,
@@ -49,6 +60,9 @@ export function DynamicWebUiStage({
   const [selectedMarker, setSelectedMarker] = useState<MapMarker | null>(null);
   const [selectedFileIndex, setSelectedFileIndex] = useState(0);
   const [embedNonce, setEmbedNonce] = useState(0);
+  const [pendingSmartPlugConfirmation, setPendingSmartPlugConfirmation] = useState<SmartPlugPowerOffConfirmation | null>(null);
+  const [isConfirmingSmartPlug, setIsConfirmingSmartPlug] = useState(false);
+  const [smartPlugConfirmationError, setSmartPlugConfirmationError] = useState<string | null>(null);
 
   useEffect(() => {
     setMapZoom(1);
@@ -56,6 +70,62 @@ export function DynamicWebUiStage({
     setSelectedFileIndex(0);
     setEmbedNonce(0);
   }, [webUi]);
+
+  const requestHomeEntityControl = async (
+    entity: HomeEntity,
+    action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
+    extras?: { brightness?: number; targetTemperature?: number }
+  ) => {
+    setSmartPlugConfirmationError(null);
+    try {
+      const result = await onControlHomeEntity(entity.entityId, action, extras);
+      if (result && typeof result === 'object' && 'confirmationRequired' in result
+        && (result as { confirmationRequired?: unknown }).confirmationRequired === true) {
+        const challenge = result as {
+          confirmationId?: unknown;
+          confirmationCode?: unknown;
+          entityId?: unknown;
+          entityName?: unknown;
+          warning?: unknown;
+        };
+        if (typeof challenge.confirmationId === 'string'
+          && typeof challenge.confirmationCode === 'string'
+          && typeof challenge.entityId === 'string'
+          && typeof challenge.entityName === 'string'
+          && typeof challenge.warning === 'string') {
+          setPendingSmartPlugConfirmation({
+            confirmationId: challenge.confirmationId,
+            confirmationCode: challenge.confirmationCode,
+            entityId: challenge.entityId,
+            entityName: challenge.entityName,
+            warning: challenge.warning,
+          });
+        } else {
+          setSmartPlugConfirmationError('Home Assistant returned an incomplete power-off confirmation request.');
+        }
+      }
+    } catch (error) {
+      setSmartPlugConfirmationError(error instanceof Error ? error.message : 'Home Assistant control failed.');
+    }
+  };
+
+  const confirmSmartPlugPowerOff = async () => {
+    if (!pendingSmartPlugConfirmation || isConfirmingSmartPlug) return;
+    setIsConfirmingSmartPlug(true);
+    setSmartPlugConfirmationError(null);
+    try {
+      await onConfirmHomeEntityControl(
+        pendingSmartPlugConfirmation.confirmationId,
+        pendingSmartPlugConfirmation.confirmationCode
+      );
+      setPendingSmartPlugConfirmation(null);
+    } catch (error) {
+      setSmartPlugConfirmationError(error instanceof Error ? error.message : 'Smart plug confirmation failed.');
+    } finally {
+      setIsConfirmingSmartPlug(false);
+    }
+  };
+
 
   if (!webUi) {
     return (
@@ -212,167 +282,295 @@ export function DynamicWebUiStage({
 
   if (webUi.kind === 'home_dashboard') {
     const liveEntities = homeEntities.length > 0 ? homeEntities : webUi.entities;
-    const totalWatts = liveEntities.reduce((sum, e) => sum + (e.attributes.powerWatts || 0), 0);
+    const totalWatts = liveEntities.reduce((sum, entity) => sum + (entity.attributes.powerWatts || 0), 0);
+    const controllableCount = liveEntities.filter((entity) => entity.domain === 'light' || entity.domain === 'switch').length;
+    const activeCount = liveEntities.filter(
+      (entity) => (entity.domain === 'light' || entity.domain === 'switch') && entity.state === 'on'
+    ).length;
+    const roomGroups = liveEntities.reduce<Record<string, HomeEntity[]>>((groups, entity) => {
+      const room = entity.room || 'Unassigned';
+      (groups[room] ||= []).push(entity);
+      return groups;
+    }, {});
+    const sortedRooms = Object.entries(roomGroups).sort(([a], [b]) => a.localeCompare(b));
 
     return (
-      <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b ui-border flex flex-wrap items-center justify-between gap-4 shrink-0">
+      <div className="relative h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
+        <div className="px-5 sm:px-6 py-4 border-b ui-border flex flex-wrap items-center justify-between gap-4 shrink-0">
           <div>
             <h2 className="text-lg font-semibold ui-text-primary">{webUi.title}</h2>
-            <div className="flex items-center gap-2 text-xs ui-text-muted mt-0.5">
-              <span>{webUi.subtitle || 'Home Assistant MCP Control'}</span>
+            <div className="flex flex-wrap items-center gap-2 text-xs ui-text-muted mt-0.5">
+              <span>{webUi.subtitle || 'Home Assistant Smart Home Control'}</span>
               <span aria-hidden="true">·</span>
-              <span>{webUi.connectionMode === 'live-ha' ? 'Live HA Bridge' : 'Local MCP State'}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums ui-accent-text">{totalWatts} W total draw</span>
+              <span>{webUi.connectionMode === 'live-ha' ? 'Live Home Assistant' : 'Local MCP Demo'}</span>
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             {webUi.scenes.map((scene) => (
               <button
                 key={scene}
                 type="button"
                 onClick={() => onActivateScene(scene)}
-                className="px-3 py-1.5 text-xs font-medium rounded-md border ui-control transition-colors whitespace-nowrap shrink-0"
+                className="px-3 py-1.5 text-xs font-medium rounded-md border ui-control transition-colors whitespace-nowrap"
               >
                 {scene}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => onSendPrompt('Refresh Home Assistant entities and their current states, then update the Smart Home Dashboard.')}
+              className="px-3 py-1.5 text-xs font-medium rounded-md border ui-control transition-colors inline-flex items-center gap-1.5"
+              title="Refresh Home Assistant entities and states"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh
+            </button>
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {liveEntities.map((entity) => {
-              const isOn =
-                entity.state === 'on' || entity.state === 'heat' || entity.state === 'playing';
-              const isLocked = entity.state === 'locked';
-              return (
-                <div
-                  key={entity.entityId}
-                  className="p-4 rounded-lg border ui-subsurface flex flex-col justify-between gap-3"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium ui-text-primary truncate">{entity.name}</div>
-                      <div className="text-xs ui-text-muted mt-0.5 flex items-center gap-1.5">
-                        <span>{entity.room}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono">{entity.entityId}</span>
-                      </div>
-                    </div>
+        <div className="px-5 sm:px-6 py-3 border-b ui-border grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
+          <div className="rounded-lg ui-subsurface px-3 py-2">
+            <div className="text-[11px] ui-text-muted">Entities</div>
+            <div className="text-lg font-semibold ui-text-primary tabular-nums">{liveEntities.length}</div>
+          </div>
+          <div className="rounded-lg ui-subsurface px-3 py-2">
+            <div className="text-[11px] ui-text-muted">Lights & switches on</div>
+            <div className="text-lg font-semibold ui-text-primary tabular-nums">{activeCount}<span className="text-xs ui-text-muted font-normal"> / {controllableCount}</span></div>
+          </div>
+          <div className="rounded-lg ui-subsurface px-3 py-2">
+            <div className="text-[11px] ui-text-muted">Power sensors</div>
+            <div className="text-lg font-semibold ui-text-primary tabular-nums">
+              {liveEntities.filter((entity) => entity.attributes.deviceClass === 'power').length}
+            </div>
+          </div>
+          <div className="rounded-lg ui-subsurface px-3 py-2">
+            <div className="text-[11px] ui-text-muted">Measured power</div>
+            <div className="text-lg font-semibold ui-accent-text tabular-nums">{totalWatts.toLocaleString(undefined, { maximumFractionDigits: 1 })} W</div>
+          </div>
+        </div>
 
-                    {entity.domain === 'lock' ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onControlHomeEntity(entity.entityId, isLocked ? 'unlock' : 'lock')
-                        }
-                        className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ui-control ${
-                          isLocked ? 'ui-status-ok' : 'ui-status-warn'
-                        }`}
-                      >
-                        {isLocked ? (
-                          <Lock className="w-3.5 h-3.5" />
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-6">
+          {liveEntities.length === 0 ? (
+            <div className="h-full min-h-40 flex flex-col items-center justify-center text-center gap-2">
+              <Home className="w-8 h-8 ui-text-muted" />
+              <div className="text-sm font-medium ui-text-primary">No Home Assistant entities loaded</div>
+              <div className="text-xs ui-text-muted max-w-sm">Check the Home Assistant connection, then refresh the dashboard to discover your devices.</div>
+            </div>
+          ) : sortedRooms.map(([room, entities]) => (
+            <section key={room} className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold ui-text-primary">{room}</h3>
+                <span className="text-xs ui-text-muted tabular-nums">{entities.length} entities</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {entities.map((entity) => {
+                  const isOn = entity.state === 'on';
+                  const isLocked = entity.state === 'locked';
+                  const isSensor = entity.domain === 'sensor' || entity.domain === 'binary_sensor';
+                  const canToggle = entity.domain === 'light' || entity.domain === 'switch';
+                  const value = entity.attributes.value;
+                  const valueText = typeof value === 'number'
+                    ? value.toLocaleString(undefined, { maximumFractionDigits: 2 })
+                    : value;
+
+                  return (
+                    <article
+                      key={entity.entityId}
+                      className="p-3.5 sm:p-4 rounded-lg border ui-subsurface flex flex-col justify-between gap-3 min-w-0"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-sm font-medium ui-text-primary break-words">{entity.name}</div>
+                          {entity.safetyClass === 'smart_plug' && (
+                            <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold uppercase tracking-wide ui-status-warn">
+                              <AlertTriangle className="w-3 h-3" /> Power-off confirmation required
+                            </span>
+                          )}
+                          <div className="text-[11px] ui-text-muted mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                            <span className="capitalize">{entity.domain.replaceAll('_', ' ')}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono break-all">{entity.entityId}</span>
+                          </div>
+                        </div>
+
+                        {canToggle ? (
+                          <button
+                            type="button"
+                            aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entity.name}`}
+                            aria-pressed={isOn}
+                            onClick={() => void requestHomeEntityControl(
+                              entity,
+                              entity.safetyClass === 'smart_plug'
+                                ? (isOn ? 'turn_off' : 'turn_on')
+                                : 'toggle'
+                            )}
+                            className={`px-3 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${isOn ? 'ui-accent-soft' : 'ui-control ui-text-muted'}`}
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            <span>{isOn ? 'On' : 'Off'}</span>
+                          </button>
+                        ) : entity.domain === 'lock' ? (
+                          <button
+                            type="button"
+                            onClick={() => void requestHomeEntityControl(entity, isLocked ? 'unlock' : 'lock')}
+                            className={`px-3 py-2 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ui-control ${isLocked ? 'ui-status-ok' : 'ui-status-warn'}`}
+                          >
+                            {isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                            <span>{isLocked ? 'Locked' : 'Unlocked'}</span>
+                          </button>
+                        ) : entity.domain === 'climate' ? (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Decrease ${entity.name} target temperature`}
+                              onClick={() => void requestHomeEntityControl(entity, 'set_temperature', {
+                                targetTemperature: Number(((entity.attributes.targetTemperature ?? 21) - 0.5).toFixed(1)),
+                              })}
+                              className="p-1.5 rounded-md border ui-control"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="font-mono tabular-nums text-sm font-medium ui-accent-text px-1">
+                              {(entity.attributes.targetTemperature ?? 21).toFixed(1)}°C
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase ${entity.name} target temperature`}
+                              onClick={() => void requestHomeEntityControl(entity, 'set_temperature', {
+                                targetTemperature: Number(((entity.attributes.targetTemperature ?? 21) + 0.5).toFixed(1)),
+                              })}
+                              className="p-1.5 rounded-md border ui-control"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         ) : (
-                          <Unlock className="w-3.5 h-3.5" />
+                          <span className="text-[10px] font-medium uppercase tracking-wide ui-text-muted border ui-border rounded px-2 py-1.5 shrink-0">
+                            Read only
+                          </span>
                         )}
-                        <span>{isLocked ? 'Locked' : 'Unlocked'}</span>
-                      </button>
-                    ) : entity.domain === 'climate' ? (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          aria-label="Decrease target temperature"
-                          onClick={() =>
-                            onControlHomeEntity(entity.entityId, 'set_temperature', {
-                              targetTemperature: Number(
-                                ((entity.attributes.targetTemperature ?? 21) - 0.5).toFixed(1)
-                              ),
-                            })
-                          }
-                          className="p-1.5 rounded-md border ui-control"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                        <span className="font-mono tabular-nums text-sm font-medium ui-accent-text px-1.5">
-                          {(entity.attributes.targetTemperature ?? 21).toFixed(1)}°C
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Increase target temperature"
-                          onClick={() =>
-                            onControlHomeEntity(entity.entityId, 'set_temperature', {
-                              targetTemperature: Number(
-                                ((entity.attributes.targetTemperature ?? 21) + 0.5).toFixed(1)
-                              ),
-                            })
-                          }
-                          className="p-1.5 rounded-md border ui-control"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onControlHomeEntity(entity.entityId, 'toggle')}
-                        className={`px-3 py-1.5 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${
-                          isOn ? 'ui-accent-soft' : 'ui-control ui-text-muted'
-                        }`}
-                      >
-                        <Power className="w-3.5 h-3.5" />
-                        <span>{isOn ? 'On' : 'Off'}</span>
-                      </button>
-                    )}
-                  </div>
 
-                  {entity.domain === 'light' && (
-                    <div className="flex items-center gap-3 pt-1">
-                      <span className="text-xs ui-text-muted w-20 shrink-0">Brightness</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={entity.attributes.brightness ?? 0}
-                        onChange={(e) => {
-                          const val = Number(e.target.value);
-                          onControlHomeEntity(
-                            entity.entityId,
-                            val === 0 ? 'turn_off' : 'turn_on',
-                            { brightness: val }
-                          );
-                        }}
-                        className="w-full cursor-pointer"
-                      />
-                      <span className="text-xs font-mono tabular-nums ui-text-secondary w-10 text-right">
-                        {entity.attributes.brightness ?? 0}%
-                      </span>
-                    </div>
-                  )}
+                      {entity.domain === 'light' && entity.attributes.brightness !== undefined && (
+                        <div className="flex items-center gap-3 pt-1">
+                          <span className="text-xs ui-text-muted w-20 shrink-0">Brightness</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={entity.attributes.brightness}
+                            aria-label={`${entity.name} brightness`}
+                            onChange={(event) => {
+                              const next = Number(event.target.value);
+                              requestHomeEntityControl(entity, next === 0 ? 'turn_off' : 'turn_on', { brightness: next });
+                            }}
+                            className="w-full cursor-pointer"
+                          />
+                          <span className="text-xs font-mono tabular-nums ui-text-secondary w-10 text-right">
+                            {entity.attributes.brightness}%
+                          </span>
+                        </div>
+                      )}
 
-                  {entity.domain === 'climate' && (
-                    <div className="flex items-center justify-between text-xs ui-text-muted pt-1">
-                      <span className="flex items-center gap-1.5">
-                        <Thermometer className="w-3.5 h-3.5 ui-accent-text" />
-                        <span>Ambient: {entity.attributes.temperature ?? 20.5}°C</span>
-                      </span>
-                      <span className="font-mono tabular-nums">Mode: {entity.state}</span>
-                    </div>
-                  )}
+                      {isSensor && valueText !== undefined && (
+                        <div className="flex items-center justify-between gap-3 rounded-md ui-surface px-3 py-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs ui-text-muted min-w-0">
+                            <Activity className="w-3.5 h-3.5 shrink-0 ui-accent-text" />
+                            <span className="truncate">{entity.attributes.deviceClass || 'Reading'}</span>
+                          </span>
+                          <span className="text-sm font-semibold font-mono tabular-nums ui-text-primary whitespace-nowrap">
+                            {valueText}{entity.attributes.unit ? ` ${entity.attributes.unit}` : ''}
+                          </span>
+                        </div>
+                      )}
 
-                  <div className="flex items-center justify-between text-xs ui-text-muted border-t ui-border pt-2">
-                    <span>State: {entity.state}</span>
-                    <span className="font-mono tabular-nums">
-                      {entity.attributes.powerWatts ?? 0} W
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                      {entity.domain === 'climate' && (
+                        <div className="flex items-center justify-between text-xs ui-text-muted pt-1">
+                          <span className="flex items-center gap-1.5">
+                            <Thermometer className="w-3.5 h-3.5 ui-accent-text" />
+                            <span>Ambient: {entity.attributes.temperature ?? '—'}{entity.attributes.unit || '°C'}</span>
+                          </span>
+                          <span className="font-mono tabular-nums">Mode: {entity.state}</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-3 text-xs ui-text-muted border-t ui-border pt-2">
+                        <span className="truncate">State: {entity.state}</span>
+                        {entity.attributes.powerWatts !== undefined && (
+                          <span className="font-mono tabular-nums whitespace-nowrap">
+                            {entity.attributes.powerWatts.toLocaleString(undefined, { maximumFractionDigits: 1 })} W
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
         </div>
+        {pendingSmartPlugConfirmation && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/60 p-4" role="presentation">
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="smart-plug-confirmation-title"
+              aria-describedby="smart-plug-confirmation-warning"
+              className="w-full max-w-lg rounded-xl border ui-border ui-surface shadow-2xl p-5 sm:p-6 space-y-4"
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-lg p-2 ui-status-warn shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 id="smart-plug-confirmation-title" className="text-base font-semibold ui-text-primary">
+                    Confirm power off
+                  </h3>
+                  <p className="text-sm ui-text-secondary mt-1">
+                    Are you sure you want to turn off <strong className="ui-text-primary">"{pendingSmartPlugConfirmation.entityName}"</strong>?
+                  </p>
+                </div>
+              </div>
+
+              <div id="smart-plug-confirmation-warning" className="rounded-lg border ui-border ui-subsurface p-3 text-sm ui-text-secondary leading-relaxed">
+                {pendingSmartPlugConfirmation.warning}
+              </div>
+
+              {smartPlugConfirmationError && (
+                <div role="alert" className="text-xs text-red-500">
+                  {smartPlugConfirmationError}
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isConfirmingSmartPlug}
+                  onClick={() => {
+                    setPendingSmartPlugConfirmation(null);
+                    setSmartPlugConfirmationError(null);
+                  }}
+                  className="px-4 py-2 rounded-md border ui-control text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isConfirmingSmartPlug}
+                  onClick={() => void confirmSmartPlugPowerOff()}
+                  className="px-4 py-2 rounded-md border border-red-500/50 bg-red-600 text-white text-sm font-semibold disabled:opacity-50"
+                >
+                  {isConfirmingSmartPlug ? 'Turning off…' : 'Confirm power off'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {smartPlugConfirmationError && !pendingSmartPlugConfirmation && (
+          <div role="alert" className="absolute bottom-4 left-4 right-4 z-20 rounded-lg border border-red-500/40 bg-red-950/80 text-red-100 px-3 py-2 text-xs">
+            {smartPlugConfirmationError}
+          </div>
+        )}
       </div>
     );
   }

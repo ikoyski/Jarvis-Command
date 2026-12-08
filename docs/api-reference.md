@@ -158,6 +158,17 @@ For qBittorrent, send `authMode: "credentials"` with `username` and `password`, 
 | `media_get_download_queue`, `media_get_indexer_status`, `media_stack_status` | Read-only download, indexer, and service status. |
 
 Playback requests re-check that the selected session is still online and advertises `SupportsMediaControl`; play-state controls require the `PlayState` capability. Volume and mute commands require the corresponding general command in `SupportedCommands`. The desktop destination is the user's normal Jellyfin Web browser session, not Playwright. Other destinations are online Jellyfin clients such as a TV, phone, or another computer. Sonarr, Radarr, Prowlarr, and qBittorrent operations remain read-only.
+### Home Assistant MCP tools
+
+| Tool | Behavior |
+| --- | --- |
+| `ha_list_entities` | Lists live entity states, current readings, discovered scenes, and Area names resolved through Home Assistant's authenticated WebSocket entity/device/Area registries. Supports optional Area-name and domain filters. It does not impose a fixed entity-count limit. |
+| `ha_control_device` | Verifies the exact live entity, then permits light/switch on/off/toggle, climate target-temperature, and lock/unlock actions. Sensor domains are read-only. Returns a newly fetched state after the service call. |
+| `ha_activate_scene` | Activates a real scene by exact `scene.*` entity ID or unique friendly name in live mode. Simulated demo scenes are limited to the local bridge when live HA credentials are absent. |
+| `ha_confirm_device_control` | Executes a previously challenged smart-plug power-off only with the exact six-digit, one-time confirmation code. Confirmations expire after ten minutes; sensor entities and other unsupported domains remain read-only. |
+
+The Smart Home Dashboard uses the entity snapshot returned after MCP calls, groups cards by Home Assistant Area, exposes clickable controls for supported light/switch entities, and displays sensor values with their units as read-only data. Sensor cards may show power, voltage, current, or energy when those readings are exposed by the integration. Area names fall back to `Unassigned` if the registry WebSocket lookup is unavailable; the entity states are still returned with a metadata warning.
+
 ### Run an MCP tool
 
 `POST /api/mcp/call`

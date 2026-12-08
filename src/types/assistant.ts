@@ -54,7 +54,11 @@ export interface HomeEntity {
   entityId: string;
   name: string;
   room: string;
-  domain: 'light' | 'climate' | 'lock' | 'sensor' | 'switch' | 'media_player';
+  areaId?: string;
+  deviceName?: string;
+  safetyClass?: 'smart_plug';
+  /** Home Assistant entity domain, including read-only sensor and diagnostic domains. */
+  domain: string;
   state: string;
   attributes: {
     brightness?: number;
@@ -63,6 +67,9 @@ export interface HomeEntity {
     unit?: string;
     powerWatts?: number;
     battery?: number;
+    value?: number | string;
+    deviceClass?: string;
+    stateClass?: string;
   };
 }
 
