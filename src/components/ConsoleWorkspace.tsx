@@ -19,6 +19,7 @@ import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/the
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import type { WebUiTab } from '../webui/tabs.ts';
+import type { DirectDashboardId } from '../webui/registry.ts';
 import { WebUiTabBar } from './WebUiTabBar.tsx';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
@@ -120,6 +121,7 @@ interface ConsoleWorkspaceProps {
   onSelectWebUiTab: (tabId: string) => void;
   onCloseWebUiTab: (tabId: string) => void;
   onSelectWebUi: (payload: WebUiPayload, openStage?: boolean) => void;
+  onOpenDashboard: (dashboardId: DirectDashboardId) => void;
   onCloseActiveWebUi: () => void;
   homeEntities: HomeEntity[];
   onControlHomeEntity: (
@@ -168,6 +170,7 @@ export function ConsoleWorkspace({
   onSelectWebUiTab,
   onCloseWebUiTab,
   onSelectWebUi,
+  onOpenDashboard,
   onCloseActiveWebUi,
   homeEntities,
   onControlHomeEntity,
@@ -533,6 +536,7 @@ export function ConsoleWorkspace({
               onConfirmHomeEntityControl={onConfirmHomeEntityControl}
               onActivateScene={onActivateScene}
               onSendPrompt={onSendPrompt}
+              onOpenDashboard={onOpenDashboard}
               isVisible={isWebUiOpen}
               onCloseCctvViewer={onCloseActiveWebUi}
             />

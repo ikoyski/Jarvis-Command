@@ -46,3 +46,64 @@ export const WEBUI_VIEW_REGISTRY = {
     group: 'media',
   },
 } satisfies Record<WebUiViewKind, WebUiViewDefinition>;
+
+
+export const DASHBOARD_SHORTCUT_REGISTRY = [
+  {
+    id: 'cctv',
+    label: 'CCTV Surveillance',
+    description: 'Open all cameras discovered by Home Assistant.',
+    viewKind: 'cctv_viewer',
+    mode: 'direct',
+    icon: 'camera',
+  },
+  {
+    id: 'home-assistant',
+    label: 'Smart Home',
+    description: 'Open live lights, switches, climate, locks, sensors, and scenes.',
+    viewKind: 'home_dashboard',
+    mode: 'direct',
+    icon: 'home',
+  },
+  {
+    id: 'host-telemetry',
+    label: 'Host Telemetry',
+    description: 'Open live CPU load, memory, and runtime metrics for the Jarvis host.',
+    viewKind: 'analytics_dashboard',
+    mode: 'direct',
+    icon: 'activity',
+  },
+  {
+    id: 'proxmox',
+    label: 'Proxmox',
+    description: 'Inspect Proxmox nodes, guests, storage, and host health.',
+    viewKind: 'analytics_dashboard',
+    mode: 'agent',
+    icon: 'server',
+    prompt: 'Use the Homelab MCP to inspect the Proxmox environment. Display a Proxmox Dashboard using the shared analytics dashboard template, with live node and guest status, CPU, memory, storage, and a guest inventory table. Use only values returned by the tools.',
+  },
+  {
+    id: 'docker',
+    label: 'Docker',
+    description: 'Review Docker hosts, running containers, and container health.',
+    viewKind: 'analytics_dashboard',
+    mode: 'agent',
+    icon: 'activity',
+    prompt: 'Use the Homelab MCP to inspect Docker hosts and containers. Display a Docker Dashboard using the shared analytics dashboard template, with live host/container counts, running and stopped status, and a container inventory table. Use only values returned by the tools.',
+  },
+  {
+    id: 'media-stack',
+    label: 'Media Stack',
+    description: 'Review Jellyfin and the connected media automation services.',
+    viewKind: 'analytics_dashboard',
+    mode: 'agent',
+    icon: 'tv',
+    prompt: 'Use the Media Stack MCP to inspect the connected media services. Display a Media Stack Dashboard using the shared analytics dashboard template, including live service connectivity and any library or queue summaries available from the tools. Do not invent metrics.',
+  },
+] as const;
+
+export type DashboardShortcutId = (typeof DASHBOARD_SHORTCUT_REGISTRY)[number]['id'];
+export type DirectDashboardId = Extract<
+  (typeof DASHBOARD_SHORTCUT_REGISTRY)[number],
+  { mode: 'direct' }
+>['id'];

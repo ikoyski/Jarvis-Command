@@ -30,6 +30,7 @@ import {
 } from './types/providers.ts';
 import { deriveSystemTelemetry } from './types/telemetry.ts';
 import { HOME_WEBUI_TAB, addOrUpdateWebUiTab, closeWebUiTab, getWebUiTabId, type WebUiTab } from './webui/tabs.ts';
+import type { DirectDashboardId } from './webui/registry.ts';
 import type {
   AgentEngineStatus,
   BrowserAction,
@@ -433,6 +434,118 @@ export default function App() {
     if (openStage) setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
   };
 
+  const handleOpenDirectDashboard = async (dashboardId: DirectDashboardId) => {
+    setErrorBanner(null);
+    try {
+      let payload: WebUiPayload;
+      let dashboardTitle: string;
+
+      if (dashboardId === 'cctv') {
+        dashboardTitle = 'CCTV Surveillance';
+        payload = {
+          kind: 'cctv_viewer',
+          title: dashboardTitle,
+          subtitle: 'All cameras discovered by Home Assistant',
+          displayCount: 0,
+          siteFilter: 'all',
+          selectedCameras: [],
+        };
+      } else if (dashboardId === 'home-assistant') {
+        dashboardTitle = 'Smart Home Dashboard';
+        const result = await handleCallMcpTool('ha_list_entities', {});
+        if (!result || typeof result !== 'object' || Array.isArray(result)) {
+          throw new Error('Home Assistant returned an invalid entity inventory.');
+        }
+        const inventory = result as Record<string, unknown>;
+        if (typeof inventory.error === 'string') throw new Error(inventory.error);
+        if (!Array.isArray(inventory.entities)) {
+          throw new Error('Home Assistant did not return an entity inventory.');
+        }
+        const entities = inventory.entities as HomeEntity[];
+        const scenes = Array.isArray(inventory.scenes)
+          ? inventory.scenes.filter((scene): scene is string => typeof scene === 'string')
+          : [];
+        const totalPowerWatts = typeof inventory.totalPowerWatts === 'number'
+          ? inventory.totalPowerWatts
+          : entities.reduce((sum, entity) => sum + (entity.attributes.powerWatts || 0), 0);
+        payload = {
+          kind: 'home_dashboard',
+          title: dashboardTitle,
+          subtitle: 'Live Home Assistant devices, Areas, sensors, and controls',
+          entities,
+          scenes,
+          totalPowerWatts,
+          connectionMode: inventory.connectionMode === 'live-ha' ? 'live-ha' : 'local-mcp-bridge',
+        };
+      } else {
+        dashboardTitle = 'Host Telemetry Dashboard';
+        const result = await handleCallMcpTool('system_runtime_metrics', {});
+        if (!result || typeof result !== 'object' || Array.isArray(result)) {
+          throw new Error('The host telemetry tool returned an invalid response.');
+        }
+        const metrics = result as Record<string, unknown>;
+        if (typeof metrics.error === 'string') throw new Error(metrics.error);
+        const readNumber = (key: string) => {
+          const value = metrics[key];
+          if (typeof value !== 'number' || !Number.isFinite(value)) {
+            throw new Error(`Host telemetry is missing the ${key} metric.`);
+          }
+          return value;
+        };
+        const totalMemMb = readNumber('totalMemMb');
+        const usedMemMb = readNumber('usedMemMb');
+        const memoryUsedPct = readNumber('memoryUsedPct');
+        const loadAvg1m = readNumber('loadAvg1m');
+        const cpuCores = readNumber('cpuCores');
+        const uptimeSeconds = readNumber('uptimeSeconds');
+        if (totalMemMb <= 0 || usedMemMb < 0 || usedMemMb > totalMemMb) {
+          throw new Error('Host telemetry returned inconsistent memory values.');
+        }
+        const platform = typeof metrics.platform === 'string' ? metrics.platform : 'Unknown platform';
+        const architecture = typeof metrics.arch === 'string' ? metrics.arch : 'Unknown architecture';
+        const cpuModel = typeof metrics.cpuModel === 'string' ? metrics.cpuModel : 'Unknown CPU';
+        const uptimeHours = Math.floor(uptimeSeconds / 3600);
+        const uptimeMinutes = Math.floor((uptimeSeconds % 3600) / 60);
+        payload = {
+          kind: 'analytics_dashboard',
+          title: dashboardTitle,
+          subtitle: `${platform} · ${architecture} · ${cpuModel}`,
+          kpis: [
+            { label: 'CPU Cores', value: String(cpuCores) },
+            { label: '1-Min Load Average', value: loadAvg1m.toFixed(2) },
+            { label: 'Memory Used', value: `${memoryUsedPct.toFixed(1)}%` },
+            { label: 'Uptime', value: `${uptimeHours}h ${uptimeMinutes}m` },
+          ],
+          series: [
+            { label: 'Used', value: usedMemMb },
+            { label: 'Available', value: totalMemMb - usedMemMb },
+          ],
+          seriesLabel: 'Memory breakdown (MB)',
+          tableHeaders: ['Host Metric', 'Value'],
+          tableRows: [
+            ['Platform', platform],
+            ['Architecture', architecture],
+            ['CPU Model', cpuModel],
+            ['Total Memory', `${totalMemMb.toLocaleString()} MB`],
+            ['Used Memory', `${usedMemMb.toLocaleString()} MB`],
+          ],
+        };
+      }
+
+      handleSelectWebUi(payload, true);
+      setMessages((previous) => [...previous, {
+        id: `msg-${Date.now()}-direct-dashboard`,
+        role: 'assistant',
+        text: `Opened ${dashboardTitle} directly. No AI agent was invoked.`,
+        timestamp: new Date().toISOString(),
+        engineUsed: 'Direct Dashboard',
+        toolCalls: [],
+      }]);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Unable to open the dashboard.');
+    }
+  };
+
   const handleCloseWebUiTab = (tabId: string) => {
     const next = closeWebUiTab(webUiTabs, activeWebUiTabId, tabId);
     setWebUiTabs(next.tabs);
@@ -549,6 +662,7 @@ export default function App() {
           onSelectWebUiTab={setActiveWebUiTabId}
           onCloseWebUiTab={handleCloseWebUiTab}
           onSelectWebUi={handleSelectWebUi}
+          onOpenDashboard={handleOpenDirectDashboard}
           onCloseActiveWebUi={handleCloseActiveWebUi}
           homeEntities={homeEntities}
           onControlHomeEntity={handleControlHomeEntity}

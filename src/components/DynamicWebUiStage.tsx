@@ -19,6 +19,7 @@ import {
 import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
 import { filterHomeEntitiesForView } from '../webui/homeFilters.ts';
+import type { DirectDashboardId } from '../webui/registry.ts';
 import { CctvViewer } from './CctvViewer.tsx';
 import { WebUiHomepage } from './WebUiHomepage.tsx';
 
@@ -41,6 +42,7 @@ interface DynamicWebUiStageProps {
   onConfirmHomeEntityControl: (confirmationId: string, confirmationCode: string) => Promise<unknown>;
   onActivateScene: (scene: string) => Promise<void>;
   onSendPrompt: (prompt: string) => void;
+  onOpenDashboard: (dashboardId: DirectDashboardId) => void;
   isVisible: boolean;
   onCloseCctvViewer: () => void;
 }
@@ -52,6 +54,7 @@ export function DynamicWebUiStage({
   onConfirmHomeEntityControl,
   onActivateScene,
   onSendPrompt,
+  onOpenDashboard,
   isVisible,
   onCloseCctvViewer,
 }: DynamicWebUiStageProps) {
@@ -127,7 +130,7 @@ export function DynamicWebUiStage({
 
 
   if (!webUi) {
-    return <WebUiHomepage homeEntityCount={homeEntities.length} onSendPrompt={onSendPrompt} />;
+    return <WebUiHomepage homeEntityCount={homeEntities.length} onSendPrompt={onSendPrompt} onOpenDashboard={onOpenDashboard} />;
   }
 
   if (webUi.kind === 'home_dashboard') {
