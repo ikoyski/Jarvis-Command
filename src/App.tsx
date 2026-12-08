@@ -18,7 +18,8 @@ import {
   isDarkTheme,
   type ThemeId,
 } from './config/themes.ts';
-import { DEFAULT_VOICE_ID, VOICE_PERSONAS } from './config/voices.ts';
+import { VOICE_PERSONAS } from './config/voices.ts';
+import { persistSelectedVoiceId, readSelectedVoiceId } from './config/voicePreferences.ts';
 import { DEFAULT_WAKE_PHRASE_SETTINGS, normalizeWakePhraseSettings } from './config/wakePhrase.ts';
 import type { WakePhraseSettings } from './config/wakePhrase.ts';
 import { useVoiceEngine } from './hooks/useVoiceEngine.ts';
@@ -57,7 +58,13 @@ export default function App() {
   const [activityState, setActivityState] = useState<AssistantActivityState>('idle');
 
   // Voice settings
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(DEFAULT_VOICE_ID);
+  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(() => {
+    try {
+      return readSelectedVoiceId(window.localStorage);
+    } catch {
+      return readSelectedVoiceId();
+    }
+  });
   const [useCustomVoice, setUseCustomVoice] = useState(false);
   const [customPrebuiltVoice, setCustomPrebuiltVoice] = useState<PrebuiltVoiceName>('Charon');
   const [customStylePrompt, setCustomStylePrompt] = useState('');
@@ -178,6 +185,9 @@ export default function App() {
   useEffect(() => {
     try { window.localStorage.setItem('jarvis-tts-router', JSON.stringify(ttsSettings)); } catch { /* keep settings in memory */ }
   }, [ttsSettings]);
+  useEffect(() => {
+    try { persistSelectedVoiceId(window.localStorage, selectedVoiceId); } catch { /* keep settings in memory */ }
+  }, [selectedVoiceId]);
   useEffect(() => {
     try { window.localStorage.setItem('jarvis-wake-phrase', JSON.stringify(wakePhraseSettings)); } catch { /* keep settings in memory */ }
   }, [wakePhraseSettings]);
