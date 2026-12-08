@@ -312,7 +312,7 @@ export function ConsoleWorkspace({
           />
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
+        <div className="webui-chat-history flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
           {messages.length === 0 ? (
             <div className="text-xs ui-text-muted space-y-2 py-4 max-w-2xl">
               <p className="ui-text-secondary font-medium">Ready for voice or text directives.</p>
@@ -427,7 +427,7 @@ export function ConsoleWorkspace({
 
         <form
           onSubmit={handleFormSubmit}
-          className="p-4 border-t ui-border ui-subsurface flex items-center gap-2 shrink-0"
+          className="webui-chat-input p-4 border-t ui-border ui-subsurface flex items-center gap-2 shrink-0"
         >
           <button
             type="button"
