@@ -148,6 +148,22 @@ test('direct browser commands cover visibility, common apps, Maps search, and di
     action: 'show_webui',
     label: 'WebUI',
   });
+  assert.deepEqual(resolveDirectBrowserCommand('go wide'), {
+    action: 'set_webui_layout',
+    layout: 'wide',
+    label: 'WebUI wide layout',
+  });
+  assert.deepEqual(resolveDirectBrowserCommand('Jarvis, make the WebUI wide'), {
+    action: 'set_webui_layout',
+    layout: 'wide',
+    label: 'WebUI wide layout',
+  });
+  assert.deepEqual(resolveDirectBrowserCommand('switch to wide mode'), {
+    action: 'set_webui_layout',
+    layout: 'wide',
+    label: 'WebUI wide layout',
+  });
+  assert.equal(resolveDirectBrowserCommand('show all cameras in wide view'), undefined);
   assert.deepEqual(resolveDirectBrowserCommand('open Spotify'), {
     action: 'open_url',
     url: 'https://open.spotify.com/',
