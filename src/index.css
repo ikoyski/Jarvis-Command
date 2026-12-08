@@ -740,7 +740,7 @@
 }
 
 /* Wait until the sidebar is genuinely wide enough for conversation history and input. */
-@container webui-workspace (min-width: 1440px) {
+@container webui-workspace (min-width: 1600px) {
   .webui-grid-wide .webui-chat-history {
     display: block;
   }
@@ -749,9 +749,9 @@
   }
 }
 
-@container webui-workspace (min-width: 1200px) {
+@container webui-workspace (min-width: 1440px) {
   .webui-grid-wide {
-    grid-template-columns: minmax(260px, 20%) minmax(0, 1fr) !important;
+    grid-template-columns: minmax(300px, 20%) minmax(0, 1fr) !important;
     grid-template-rows: minmax(0, 1fr);
     column-gap: 12px !important;
     row-gap: 0;
@@ -793,6 +793,8 @@
   /* The 20% Jarvis sidebar has a compact stacked header so all three layout
      choices remain visible instead of wrapping outside the clipped panel. */
   .webui-grid-wide .webui-console-header {
+    position: relative;
+    z-index: 3;
     display: flex;
     flex-direction: column;
     align-items: stretch;
