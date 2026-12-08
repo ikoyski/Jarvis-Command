@@ -128,7 +128,7 @@ export function VoiceStudioView({
           <div>
             <h2 className="text-base font-semibold ui-text-primary">Voice Activation & Wake Phrase</h2>
             <p className="text-xs ui-text-muted mt-1">
-              Choose the name users say before Jarvis processes a new voice conversation.
+              Choose the name users say before the assistant processes a new voice conversation.
             </p>
           </div>
           <label className="inline-flex items-center gap-2 text-xs font-medium ui-text-secondary">
