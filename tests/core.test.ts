@@ -163,7 +163,26 @@ test('direct browser commands cover visibility, common apps, Maps search, and di
     layout: 'wide',
     label: 'WebUI wide layout',
   });
+  const wideWebUiPhrases = [
+    'show the WebUI in widescreen',
+    'display WebUI in wide screen mode',
+    'switch the WebUI to wide mode',
+    'change the web interface to widescreen',
+    'put the WebUI in full-width mode',
+    'make the interface full width',
+    'set the WebUI layout to wide',
+    'widescreen WebUI',
+    'go widescreen',
+  ];
+  for (const phrase of wideWebUiPhrases) {
+    assert.deepEqual(resolveDirectBrowserCommand(phrase), {
+      action: 'set_webui_layout',
+      layout: 'wide',
+      label: 'WebUI wide layout',
+    }, phrase);
+  }
   assert.equal(resolveDirectBrowserCommand('show all cameras in wide view'), undefined);
+  assert.equal(resolveDirectBrowserCommand('show Lot 7 cameras in widescreen'), undefined);
   assert.deepEqual(resolveDirectBrowserCommand('open Spotify'), {
     action: 'open_url',
     url: 'https://open.spotify.com/',
