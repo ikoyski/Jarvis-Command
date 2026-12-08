@@ -739,26 +739,42 @@
   container-type: inline-size;
 }
 
-@container webui-workspace (min-width: 1200px) {
+/* Wait until the sidebar is genuinely wide enough for conversation history and input. */
+@container webui-workspace (min-width: 1600px) {
+  .webui-grid-wide .webui-chat-history {
+    display: block;
+  }
+  .webui-grid-wide .webui-chat-input {
+    display: flex;
+  }
+}
+
+@container webui-workspace (min-width: 1440px) {
   .webui-grid-wide {
-    grid-template-columns: minmax(260px, 20%) minmax(0, 1fr) !important;
+    grid-template-columns: minmax(300px, 20%) minmax(0, 1fr) !important;
     grid-template-rows: minmax(0, 1fr);
     column-gap: 12px !important;
     row-gap: 0;
   }
   .webui-grid-wide .webui-console-panel {
+    position: relative;
+    z-index: 2;
     grid-column: 1;
     grid-row: 1;
     width: 100%;
     height: 100%;
+    min-width: 0;
     min-height: 0;
   }
   .webui-grid-wide .webui-stage {
+    position: relative;
+    z-index: 1;
     grid-column: 2;
     grid-row: 1;
     width: 100%;
     height: 100%;
     max-height: none;
+    min-width: 0;
     min-height: 0;
     opacity: 1;
     transform: none;
@@ -772,6 +788,72 @@
   }
   .webui-grid-wide .webui-wide-panel-toggle {
     display: none;
+  }
+
+  /* The 20% Jarvis sidebar has a compact stacked header so all three layout
+     choices remain visible instead of wrapping outside the clipped panel. */
+  .webui-grid-wide .webui-console-header {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 7px;
+    padding: 8px;
+  }
+  .webui-grid-wide .webui-toolbar-settings {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    gap: 6px;
+  }
+  .webui-grid-wide .webui-toolbar-settings select {
+    width: 50%;
+    min-width: 0;
+    max-width: none;
+    flex: 1 1 0;
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  .webui-grid-wide .webui-console-header-actions {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .webui-grid-wide .webui-toolbar-actions {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .webui-grid-wide .webui-toolbar-actions button {
+    min-width: 0;
+    justify-content: center;
+    padding-left: 5px;
+    padding-right: 5px;
+  }
+  .webui-grid-wide .webui-layout-controls {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .webui-grid-wide .webui-layout-button {
+    display: inline-flex;
+    min-width: 0;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px 4px;
+  }
+  .webui-grid-wide .webui-layout-button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 

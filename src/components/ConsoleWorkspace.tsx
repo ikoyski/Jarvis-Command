@@ -174,7 +174,7 @@ export function ConsoleWorkspace({
     const container = workspaceContainerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
 
-    const updateWidth = () => setHasWideWorkspace(container.clientWidth >= 1200);
+    const updateWidth = () => setHasWideWorkspace(container.clientWidth >= 1440);
     updateWidth();
 
     const observer = new ResizeObserver(updateWidth);
