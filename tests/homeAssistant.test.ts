@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import {
   normalizeHomeAssistantStates,
   fetchHomeAssistantRegistries,
+  getHomeAssistantPowerOffWarning,
+  isHomeAssistantSmartPlug,
   resolveHomeAssistantControl,
   type HomeAssistantRegistries,
 } from '../server/homeAssistant.ts';
@@ -133,4 +135,46 @@ test('Home Assistant registry lookup authenticates and requests entity, device, 
     'config/area_registry/list',
   ]);
   assert.equal(registries.areas?.[0]?.name, 'Office / Laundry');
+});
+
+
+test('Smart Life plugs carry power-off protection metadata and equipment-specific warnings', () => {
+  const entities = normalizeHomeAssistantStates([
+    { entity_id: 'switch.server_socket', state: 'on', attributes: { friendly_name: 'Socket' } },
+    { entity_id: 'switch.nvr_socket', state: 'on', attributes: { friendly_name: 'NVR Outlet', device_class: 'outlet' } },
+    { entity_id: 'switch.garage_main', state: 'on', attributes: { friendly_name: 'Garage Main Light' } },
+  ], {
+    entities: [
+      { entity_id: 'switch.server_socket', device_id: 'server-device' },
+      { entity_id: 'switch.nvr_socket', device_id: 'nvr-device' },
+    ],
+    devices: [
+      { id: 'server-device', name_by_user: 'Smart Plug - Server' },
+      { id: 'nvr-device', name: 'Smart Plug - NVR' },
+    ],
+  });
+
+  const serverPlug = entities.find((entity) => entity.entityId === 'switch.server_socket');
+  const nvrPlug = entities.find((entity) => entity.entityId === 'switch.nvr_socket');
+  const garageLight = entities.find((entity) => entity.entityId === 'switch.garage_main');
+
+  assert.equal(serverPlug?.deviceName, 'Smart Plug - Server');
+  assert.equal(serverPlug?.safetyClass, 'smart_plug');
+  assert.match(getHomeAssistantPowerOffWarning({
+    entityId: serverPlug!.entityId,
+    name: serverPlug!.name,
+    deviceName: serverPlug!.deviceName,
+  }), /Proxmox host/i);
+  assert.match(getHomeAssistantPowerOffWarning({
+    entityId: nvrPlug!.entityId,
+    name: nvrPlug!.name,
+    deviceName: nvrPlug!.deviceName,
+    deviceClass: 'outlet',
+  }), /CCTV recording/i);
+  assert.equal(garageLight?.safetyClass, undefined);
+  assert.equal(isHomeAssistantSmartPlug({
+    entityId: 'switch.office_outlet',
+    name: 'Office Outlet',
+    deviceClass: 'outlet',
+  }), true);
 });
