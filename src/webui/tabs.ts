@@ -24,8 +24,10 @@ function getViewIdentity(payload: WebUiPayload): string {
   switch (payload.kind) {
     case 'home_dashboard':
       return [payload.areaFilter?.trim().toLocaleLowerCase() || 'all-areas', payload.entityTypeFilter || 'all-types'].join(':');
-    case 'cctv_viewer':
-      return [payload.siteFilter, payload.focusedCamera || '', ...payload.selectedCameras].join(':');
+    case 'cctv_viewer': {
+      const selectedCameras = [...payload.selectedCameras].sort();
+      return [payload.siteFilter, payload.focusedCamera || '', ...selectedCameras].join(':');
+    }
     case 'web_embed':
       return payload.url;
     default:
