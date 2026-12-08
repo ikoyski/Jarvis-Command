@@ -8,55 +8,35 @@ import {
   Server,
   Tv,
   Youtube,
+  type LucideIcon,
 } from 'lucide-react';
+import {
+  DASHBOARD_SHORTCUT_REGISTRY,
+  type DashboardShortcutId,
+  type DirectDashboardId,
+} from '../webui/registry.ts';
 
 interface WebUiHomepageProps {
   homeEntityCount: number;
   onSendPrompt: (prompt: string) => void;
+  onOpenDashboard: (dashboardId: DirectDashboardId) => void;
 }
 
-const HOMEPAGE_ACTIONS = [
-  {
-    title: 'Open CCTV Surveillance',
-    description: 'View live feeds from all cameras discovered in Home Assistant.',
-    prompt: 'Open the CCTV Viewer and display all available cameras discovered by Home Assistant.',
-    icon: Camera,
-  },
-  {
-    title: 'Open Home Assistant Dashboard',
-    description: 'Inspect live lights, switches, HVAC, locks, and power readings.',
-    prompt: 'Use Home Assistant to list live entities and scenes, then display the Smart Home Dashboard.',
-    icon: Home,
-  },
-  {
-    title: 'Open Proxmox Dashboard',
-    description: 'Inspect Proxmox nodes, guests, storage, and host health via Homelab MCP.',
-    prompt: 'Use the Homelab MCP to inspect the Proxmox environment. Display a Proxmox Dashboard using the shared analytics dashboard template, with live node and guest status, CPU, memory, storage, and a guest inventory table. Use only values returned by the tools.',
-    icon: Server,
-  },
-  {
-    title: 'Open Docker Dashboard',
-    description: 'Review Docker hosts, running containers, and container health.',
-    prompt: 'Use the Homelab MCP to inspect Docker hosts and containers. Display a Docker Dashboard using the shared analytics dashboard template, with live host/container counts, running and stopped status, and a container inventory table. Use only values returned by the tools.',
-    icon: Activity,
-  },
-  {
-    title: 'Open Media Stack Dashboard',
-    description: 'Review Jellyfin and the connected media automation services.',
-    prompt: 'Use the Media Stack MCP to inspect the connected media services. Display a Media Stack Dashboard using the shared analytics dashboard template, including live service connectivity and any library or queue summaries available from the tools. Do not invent metrics.',
-    icon: Tv,
-  },
+const DASHBOARD_ICONS: Record<DashboardShortcutId, LucideIcon> = {
+  cctv: Camera,
+  'home-assistant': Home,
+  'host-telemetry': Activity,
+  proxmox: Server,
+  docker: Activity,
+  'media-stack': Tv,
+};
+
+const HOMEPAGE_TASKS = [
   {
     title: 'Launch Spatial Route Map',
     description: 'Plot locations, compute route distances, and view weather context.',
     prompt: 'Help me create an interactive route map. Ask for the origin and destination if they are not already provided.',
     icon: Compass,
-  },
-  {
-    title: 'Inspect Host Telemetry',
-    description: 'Chart host CPU, memory, and MCP execution metrics.',
-    prompt: 'Run system runtime diagnostics and display an analytics dashboard.',
-    icon: Activity,
   },
   {
     title: 'Inspect Project Codebase',
@@ -78,36 +58,101 @@ const HOMEPAGE_ACTIONS = [
   },
 ] as const;
 
-export function WebUiHomepage({ homeEntityCount, onSendPrompt }: WebUiHomepageProps) {
+export function WebUiHomepage({
+  homeEntityCount,
+  onSendPrompt,
+  onOpenDashboard,
+}: WebUiHomepageProps) {
+  const directDashboards = DASHBOARD_SHORTCUT_REGISTRY.filter((item) => item.mode === 'direct');
+  const agentDashboards = DASHBOARD_SHORTCUT_REGISTRY.filter((item) => item.mode === 'agent');
+
   return (
     <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-y-auto p-5 sm:p-6">
       <header className="pb-4 border-b ui-border">
         <h2 className="text-lg font-semibold ui-text-primary">WebUI Homepage</h2>
         <p className="text-sm ui-text-muted mt-0.5">
-          Ask any Jarvis agent to open a shared dashboard, map, code view, video, or webpage here.
+          Open ready-made dashboards directly, or ask Jarvis by voice or chat to inspect and present them.
         </p>
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mt-5">
-        {HOMEPAGE_ACTIONS.map(({ title, description, prompt, icon: Icon }) => (
-          <button
-            key={title}
-            type="button"
-            onClick={() => onSendPrompt(prompt)}
-            className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
-          >
-            <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
-              <Icon className="w-4 h-4 ui-accent-text shrink-0" />
-              <span>{title}</span>
-            </div>
-            <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">{description}</p>
-          </button>
-        ))}
-      </div>
+      <section className="mt-5">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider ui-text-secondary">Direct Dashboards</h3>
+          <span className="text-[10px] ui-text-muted">No AI agent required</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+          {directDashboards.map((dashboard) => {
+            const Icon = DASHBOARD_ICONS[dashboard.id];
+            return (
+              <button
+                key={dashboard.id}
+                type="button"
+                onClick={() => onOpenDashboard(dashboard.id)}
+                className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
+                    <Icon className="w-4 h-4 ui-accent-text shrink-0" />
+                    <span>{dashboard.label}</span>
+                  </div>
+                  <span className="text-[9px] font-semibold uppercase tracking-wider ui-status-ok">Direct</span>
+                </div>
+                <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">{dashboard.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="mt-6">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider ui-text-secondary">Agent-Powered Dashboards</h3>
+          <span className="text-[10px] ui-text-muted">Uses connected MCP tools</span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+          {agentDashboards.map((dashboard) => {
+            const Icon = DASHBOARD_ICONS[dashboard.id];
+            return (
+              <button
+                key={dashboard.id}
+                type="button"
+                onClick={() => onSendPrompt(dashboard.prompt)}
+                className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
+              >
+                <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
+                  <Icon className="w-4 h-4 ui-accent-text shrink-0" />
+                  <span>{dashboard.label} Dashboard</span>
+                </div>
+                <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">{dashboard.description}</p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="mt-6">
+        <h3 className="text-xs font-semibold uppercase tracking-wider ui-text-secondary mb-3">More Tools</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+          {HOMEPAGE_TASKS.map(({ title, description, prompt, icon: Icon }) => (
+            <button
+              key={title}
+              type="button"
+              onClick={() => onSendPrompt(prompt)}
+              className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
+            >
+              <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
+                <Icon className="w-4 h-4 ui-accent-text shrink-0" />
+                <span>{title}</span>
+              </div>
+              <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">{description}</p>
+            </button>
+          ))}
+        </div>
+      </section>
 
       <footer className="mt-auto pt-5 border-t ui-border flex flex-wrap items-center justify-between gap-3 text-xs ui-text-muted">
         <span>Active Home Entities: <strong className="ui-text-primary tabular-nums">{homeEntityCount}</strong></span>
-        <span>Views share one renderer and one consistent interaction model across agents.</span>
+        <span>Voice and chat can still open any supported dashboard.</span>
       </footer>
     </div>
   );
