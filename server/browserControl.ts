@@ -26,8 +26,23 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
       /^(?:please\s+)?show\s+yourself$/i.test(command)) return { action: 'show_webui', label: 'WebUI' };
   if (/^(?:please\s+)?toggle\s+(?:(?:the|your)\s+)?(?:web\s*ui|interface|stage)$/i.test(command)) return { action: 'toggle_webui', label: 'WebUI' };
 
-  // "Go wide" changes the Jarvis WebUI layout, not the camera grid density.
-  if (/^(?:please\s+)?(?:go wide(?: mode)?|wide mode|switch\s+(?:(?:the\s+)?(?:web\s*ui|web interface|interface|stage)\s+)?(?:to\s+)?wide(?:\s+(?:mode|layout))?|change\s+(?:(?:the\s+)?(?:web\s*ui|web interface|interface|stage)\s+)?(?:to\s+)?wide(?:\s+(?:mode|layout))?|make\s+(?:the\s+)?(?:web\s*ui|web interface|interface|stage)\s+wide(?:\s+mode)?|wide\s+(?:web\s*ui|web interface|interface|stage))$/i.test(command)) {
+  // Match layout commands by their WebUI target. Keep generic camera-grid wording out
+  // of this shortcut; camera requests must continue through the CCTV view workflow.
+  const webUiTarget = '(?:(?:the|your)\s+)?(?:jarvis\s+)?(?:web\s*ui|webui|web interface|interface|stage)';
+  const wideLayout = '(?:wide(?:screen)?|full(?:[- ]width)?)(?:\s+(?:mode|layout|view|screen))?';
+  const explicitlyTargetsWebUiLayout = new RegExp(
+    '^(?:please\s+)?(?:' +
+      '(?:show|open|display|bring up)\s+' + webUiTarget + '\s+(?:in\s+)?' + wideLayout + '|' +
+      '(?:switch|change)\s+' + webUiTarget + '\s+(?:to\s+)?' + wideLayout + '|' +
+      'set\s+' + webUiTarget + '\s+(?:layout\s+)?to\s+' + wideLayout + '|' +
+      'make\s+' + webUiTarget + '\s+' + wideLayout + '|' +
+      'put\s+' + webUiTarget + '\s+in\s+' + wideLayout + '|' +
+      wideLayout + '\s+' + webUiTarget +
+    ')$',
+    'i'
+  );
+  const conciseWideCommand = /^(?:please\s+)?(?:go\s+(?:wide|widescreen)|(?:switch|change)\s+to\s+(?:wide|widescreen)(?:\s+mode)?|(?:wide|widescreen)\s+mode)$/i;
+  if (explicitlyTargetsWebUiLayout.test(command) || conciseWideCommand.test(command)) {
     return { action: 'set_webui_layout', layout: 'wide', label: 'WebUI wide layout' };
   }
 
