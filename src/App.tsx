@@ -409,11 +409,15 @@ export default function App() {
     action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
     extras?: { brightness?: number; targetTemperature?: number }
   ) => {
-    await handleCallMcpTool('ha_control_device', {
+    return await handleCallMcpTool('ha_control_device', {
       entityId,
       action,
       ...extras,
     });
+  };
+
+  const handleConfirmHomeEntityControl = async (confirmationId: string, confirmationCode: string) => {
+    return await handleCallMcpTool('ha_confirm_device_control', { confirmationId, confirmationCode });
   };
 
   const handleActivateScene = async (scene: string) => {
@@ -530,6 +534,7 @@ export default function App() {
           }}
           homeEntities={homeEntities}
           onControlHomeEntity={handleControlHomeEntity}
+          onConfirmHomeEntityControl={handleConfirmHomeEntityControl}
           onActivateScene={handleActivateScene}
         />
       )}
