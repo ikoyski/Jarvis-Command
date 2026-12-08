@@ -650,6 +650,12 @@
   visibility: hidden;
   pointer-events: none;
 }
+/* Wide mode is a voice/command drawer, not a chat column. Keep the transcript
+   and chat composer out of the expanded horizontal panel. */
+.webui-grid-wide .webui-chat-history,
+.webui-grid-wide .webui-chat-input {
+  display: none;
+}
 .webui-layout-controls {
   flex: 0 0 auto;
 }
