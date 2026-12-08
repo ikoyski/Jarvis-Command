@@ -436,7 +436,7 @@ export function DynamicWebUiStage({
                             <button
                               type="button"
                               aria-label={`Increase ${entity.name} target temperature`}
-                              onClick={() => onControlHomeEntity(entity.entityId, 'set_temperature', {
+                              onClick={() => void requestHomeEntityControl(entity, 'set_temperature', {
                                 targetTemperature: Number(((entity.attributes.targetTemperature ?? 21) + 0.5).toFixed(1)),
                               })}
                               className="p-1.5 rounded-md border ui-control"
