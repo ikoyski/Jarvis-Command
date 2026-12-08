@@ -14,7 +14,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ANIMATED_THEMES, LIGHTWEIGHT_THEMES, type ThemeId } from '../config/themes.ts';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
@@ -165,6 +165,23 @@ export function ConsoleWorkspace({
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
+  const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
+  const [hasWideWorkspace, setHasWideWorkspace] = useState(false);
+  const isWideDesktopSidebar = webUiLayout === 'wide' && hasWideWorkspace;
+  const shouldExpandWideJarvis = isWideDesktopSidebar || isWideJarvisExpanded;
+
+  useEffect(() => {
+    const container = workspaceContainerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+
+    const updateWidth = () => setHasWideWorkspace(container.clientWidth >= 1200);
+    updateWidth();
+
+    const observer = new ResizeObserver(updateWidth);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     const textarea = chatInputRef.current;
     if (!textarea) return;
@@ -183,13 +200,14 @@ export function ConsoleWorkspace({
   };
 
   return (
-    <div
-      data-jarvis-panel-expanded={webUiLayout === 'wide' ? String(isWideJarvisExpanded) : undefined}
+    <div ref={workspaceContainerRef} className="webui-workspace-container flex-1 min-h-0 min-w-0 flex flex-col">
+      <div
+      data-jarvis-panel-expanded={webUiLayout === 'wide' ? String(shouldExpandWideJarvis) : undefined}
       className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,var(--console-main-fr))_minmax(0,var(--webui-stage-fr))] ${webUiLayout === 'split' ? 'gap-5' : 'gap-0'} items-stretch webui-grid ${webUiLayout === 'wide' ? 'webui-grid-wide' : ''}`}
       style={{
         '--console-main-fr': webUiLayout === 'hidden' ? '1fr' : '2fr',
         '--webui-stage-fr': webUiLayout === 'hidden' ? '0fr' : '3fr',
-        '--jarvis-panel-height': isWideJarvisExpanded ? 'min(48dvh, 520px)' : '56px',
+        '--jarvis-panel-height': shouldExpandWideJarvis ? 'min(48dvh, 520px)' : '56px',
       } as React.CSSProperties}
     >
       <section className={`min-w-0 flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-300 ease-in-out theme-panel-frame ${webUiLayout === 'wide' ? 'webui-console-panel' : ''}`}>
@@ -279,14 +297,14 @@ export function ConsoleWorkspace({
               <button
                 type="button"
                 onClick={onToggleWideJarvis}
-                aria-expanded={isWideJarvisExpanded}
+                aria-expanded={shouldExpandWideJarvis}
                 aria-controls="jarvis-wide-panel-body"
-                aria-label={isWideJarvisExpanded ? 'Collapse Jarvis panel' : 'Expand Jarvis panel'}
-                title={isWideJarvisExpanded ? 'Collapse Jarvis panel' : 'Expand Jarvis panel'}
+                aria-label={shouldExpandWideJarvis ? 'Collapse Jarvis panel' : 'Expand Jarvis panel'}
+                title={shouldExpandWideJarvis ? 'Collapse Jarvis panel' : 'Expand Jarvis panel'}
                 className="webui-wide-panel-toggle inline-flex items-center gap-1.5 rounded-md border ui-control px-2.5 py-1.5 text-xs font-medium whitespace-nowrap"
               >
-                {isWideJarvisExpanded ? <ChevronUp className="h-3.5 w-3.5 ui-accent-text" /> : <ChevronDown className="h-3.5 w-3.5 ui-accent-text" />}
-                <span>{isWideJarvisExpanded ? 'Collapse' : 'Expand'}</span>
+                {shouldExpandWideJarvis ? <ChevronUp className="h-3.5 w-3.5 ui-accent-text" /> : <ChevronDown className="h-3.5 w-3.5 ui-accent-text" />}
+                <span>{shouldExpandWideJarvis ? 'Collapse' : 'Expand'}</span>
               </button>
             )}
           </div>
@@ -294,9 +312,9 @@ export function ConsoleWorkspace({
 
         <div
           id="jarvis-wide-panel-body"
-          className={`webui-console-body flex min-h-0 flex-1 flex-col overflow-hidden ${webUiLayout === 'wide' && !isWideJarvisExpanded ? 'webui-console-body-collapsed' : ''}`}
-          aria-hidden={webUiLayout === 'wide' && !isWideJarvisExpanded}
-          inert={webUiLayout === 'wide' && !isWideJarvisExpanded}
+          className={`webui-console-body flex min-h-0 flex-1 flex-col overflow-hidden ${webUiLayout === 'wide' && !shouldExpandWideJarvis ? 'webui-console-body-collapsed' : ''}`}
+          aria-hidden={webUiLayout === 'wide' && !shouldExpandWideJarvis}
+          inert={webUiLayout === 'wide' && !shouldExpandWideJarvis}
         >
         <div className="border-b ui-border ui-subsurface shrink-0">
           <AcousticCore
@@ -519,6 +537,7 @@ export function ConsoleWorkspace({
             />
           </div>
       </section>
+      </div>
     </div>
   );
 }
