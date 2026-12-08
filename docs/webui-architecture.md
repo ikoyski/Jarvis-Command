@@ -6,12 +6,22 @@ Jarvis uses one shared WebUI renderer for every agent provider and MCP integrati
 
 - `src/types/assistant.ts` defines the discriminated `WebUiPayload` contract.
 - `server/agentOrchestrator.ts` publishes the `present_webui` tool schema and validates incoming payloads before they reach the browser.
-- `src/webui/registry.ts` is the catalog of supported view kinds and their metadata.
+- `src/webui/registry.ts` is the catalog of supported view kinds and the canonical dashboard shortcut registry.
 - `src/webui/tabs.ts` owns stable tab identity, the pinned homepage invariant, de-duplication, tab limits, and close-selection behavior.
 - `src/webui/homeFilters.ts` owns pure Home Assistant Area/domain filtering.
 - `src/components/WebUiHomepage.tsx` defines the default landing page and its task shortcuts.
 - `src/components/WebUiTabBar.tsx` renders the pinned homepage and closable view tabs.
 - `src/components/DynamicWebUiStage.tsx` is the shared rendering entry point. Specialized views such as CCTV can delegate to focused components, but should remain inside the same stage and visual token system.
+
+## Dashboard access paths
+
+`DASHBOARD_SHORTCUT_REGISTRY` in `src/webui/registry.ts` is the canonical catalog of named dashboards. The WebUI Homepage uses it to distinguish deterministic direct shortcuts from dashboards that still need agent-led aggregation through remote MCP tools.
+
+- Direct shortcuts currently open CCTV, Smart Home, and Host Telemetry without invoking an AI provider. Smart Home and Host Telemetry call their existing MCP tools directly; CCTV opens the existing dynamic camera viewer.
+- Proxmox, Docker, and Media Stack remain agent-powered because their live data aggregation depends on the connected Homelab and Media Stack MCP tool contracts. Do not replace this with guessed tool names or incomplete dashboard data.
+- Voice and chat remain fully supported. The Agent Engine receives the same dashboard registry names and view kinds, gathers live data, and uses the existing `present_webui` contract.
+
+Direct navigation is an efficiency path, not a change to Jarvis's voice-first command-console identity.
 
 ## View selection
 
