@@ -592,7 +592,7 @@ export class McpHubManager {
       'ha_control_device',
       {
         description:
-          'Control a live Home Assistant light or switch (including each Smart Life gang and smart plug), set a climate target temperature, or lock/unlock a lock. Sensor entities are read-only.',
+          'Control a live Home Assistant light or switch (including each Smart Life gang and smart plug), set a climate target temperature, or lock/unlock a lock. Sensor entities are read-only. Turning off a recognized smart plug never executes immediately: it returns a one-time confirmation ID/code and a device-specific safety warning. Confirm only through ha_confirm_device_control after the user repeats the exact code in a later turn.',
         inputSchema: {
           entityId: z.string().describe('Exact Home Assistant entity ID returned by ha_list_entities'),
           action: z.enum(['turn_on', 'turn_off', 'toggle', 'set_temperature', 'lock', 'unlock']),
