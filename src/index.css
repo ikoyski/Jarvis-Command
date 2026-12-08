@@ -732,6 +732,50 @@
 }
 
 
+/* Use the workspace's actual available width, not the device viewport, to choose
+   between the horizontal Jarvis drawer and the persistent desktop sidebar. */
+.webui-workspace-container {
+  container-name: webui-workspace;
+  container-type: inline-size;
+}
+
+@container webui-workspace (min-width: 1200px) {
+  .webui-grid-wide {
+    grid-template-columns: minmax(260px, 20%) minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: 12px !important;
+    row-gap: 0;
+  }
+  .webui-grid-wide .webui-console-panel {
+    grid-column: 1;
+    grid-row: 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  .webui-grid-wide .webui-stage {
+    grid-column: 2;
+    grid-row: 1;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+  .webui-grid-wide .webui-console-body,
+  .webui-grid-wide .webui-console-body-collapsed {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .webui-grid-wide .webui-wide-panel-toggle {
+    display: none;
+  }
+}
+
+
 /* Stark HUD: layered holographic command chrome and readable system telemetry. */
 [data-theme="stark"] .stark-hud-frame {
   isolation: isolate;
