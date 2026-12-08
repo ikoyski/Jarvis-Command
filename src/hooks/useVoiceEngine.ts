@@ -3,10 +3,12 @@ import type { AssistantActivityState } from '../components/AcousticCore.tsx';
 import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
 import type { TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
+import { matchWakePhrase, type WakePhraseSettings } from '../config/wakePhrase.ts';
 import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from './continuousSessionState.ts';
 
 interface UseVoiceEngineOptions {
   ttsSettings: TtsRouterSettings;
+  wakePhraseSettings: WakePhraseSettings;
   selectedVoiceId: string;
   useCustomVoice: boolean;
   customPrebuiltVoice: PrebuiltVoiceName;
@@ -42,6 +44,7 @@ function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 
 export function useVoiceEngine({
   ttsSettings,
+  wakePhraseSettings,
   selectedVoiceId,
   useCustomVoice,
   customPrebuiltVoice,
@@ -82,6 +85,8 @@ export function useVoiceEngine({
   const startContinuousTurnRef = useRef<() => void>(() => {});
   const onTranscriptReadyRef = useRef(onTranscriptReady);
   const onErrorRef = useRef(onError);
+  const wakePhraseSettingsRef = useRef(wakePhraseSettings);
+  const wakePhraseSessionActivatedRef = useRef(!wakePhraseSettings.enabled);
 
   useEffect(() => {
     onTranscriptReadyRef.current = onTranscriptReady;
@@ -90,6 +95,11 @@ export function useVoiceEngine({
   useEffect(() => {
     onErrorRef.current = onError;
   }, [onError]);
+
+  useEffect(() => {
+    wakePhraseSettingsRef.current = wakePhraseSettings;
+    wakePhraseSessionActivatedRef.current = !wakePhraseSettings.enabled;
+  }, [wakePhraseSettings]);
 
   const activePersona =
     VOICE_PERSONAS.find((v) => v.id === selectedVoiceId) || VOICE_PERSONAS[0];
@@ -667,6 +677,7 @@ export function useVoiceEngine({
 
   const endContinuousSession = useCallback(() => {
     continuousSessionActiveRef.current = false;
+    wakePhraseSessionActivatedRef.current = !wakePhraseSettingsRef.current.enabled;
     continuousSessionGenerationRef.current += 1;
     setIsContinuousSession(false);
     suppressNextTranscribeRef.current = true;
@@ -875,9 +886,36 @@ export function useVoiceEngine({
             throw new Error(data.error || 'Voice transcription failed.');
           }
           const cleaned = (data.transcript || '').trim();
-          const isNoiseArtifact = /^(\[.*?\]|\(.*?\)|[.…,!?\s]+)$/.test(cleaned);
+          const isNoiseArtifact = /^(\\[.*?\\]|\\(.*?\\)|[.…,!?\\s]+)$/.test(cleaned);
           if (cleaned && !isNoiseArtifact) {
-            await onTranscriptReadyRef.current(cleaned);
+            let transcriptForAgent = cleaned;
+            const wakeSettings = wakePhraseSettingsRef.current;
+
+            if (wakeSettings.enabled) {
+              const wakeMatch = matchWakePhrase(cleaned, wakeSettings);
+              if (!wakePhraseSessionActivatedRef.current) {
+                if (!wakeMatch.matched) {
+                  if (continuousSessionActiveRef.current) {
+                    scheduleNextContinuousTurn(150);
+                  } else {
+                    setActivityState('idle');
+                  }
+                  return;
+                }
+                wakePhraseSessionActivatedRef.current = true;
+                transcriptForAgent = wakeMatch.command;
+              } else if (wakeMatch.matched) {
+                transcriptForAgent = wakeMatch.command;
+              }
+            }
+
+            if (transcriptForAgent) {
+              await onTranscriptReadyRef.current(transcriptForAgent);
+            } else if (continuousSessionActiveRef.current) {
+              scheduleNextContinuousTurn(150);
+            } else {
+              setActivityState('idle');
+            }
           } else if (continuousSessionActiveRef.current) {
             scheduleNextContinuousTurn(150);
           } else {
@@ -933,6 +971,7 @@ export function useVoiceEngine({
     }
 
     stopSpeaking();
+    wakePhraseSessionActivatedRef.current = !wakePhraseSettingsRef.current.enabled;
 
     if (continuousVoiceRef.current) {
       continuousSessionGenerationRef.current += 1;
