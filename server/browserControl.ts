@@ -26,6 +26,11 @@ export function resolveDirectBrowserCommand(prompt: string): BrowserActionIntent
       /^(?:please\s+)?show\s+yourself$/i.test(command)) return { action: 'show_webui', label: 'WebUI' };
   if (/^(?:please\s+)?toggle\s+(?:(?:the|your)\s+)?(?:web\s*ui|interface|stage)$/i.test(command)) return { action: 'toggle_webui', label: 'WebUI' };
 
+  // "Go wide" changes the Jarvis WebUI layout, not the camera grid density.
+  if (/^(?:please\s+)?(?:go wide(?: mode)?|wide mode|switch\s+(?:(?:the\s+)?(?:web\s*ui|web interface|interface|stage)\s+)?(?:to\s+)?wide(?:\s+(?:mode|layout))?|change\s+(?:(?:the\s+)?(?:web\s*ui|web interface|interface|stage)\s+)?(?:to\s+)?wide(?:\s+(?:mode|layout))?|make\s+(?:the\s+)?(?:web\s*ui|web interface|interface|stage)\s+wide(?:\s+mode)?|wide\s+(?:web\s*ui|web interface|interface|stage))$/i.test(command)) {
+    return { action: 'set_webui_layout', layout: 'wide', label: 'WebUI wide layout' };
+  }
+
   const mapSearch = command.match(/^(?:find|search for|show me)\s+(.+?)\s+(?:in|on)\s+(?:google\s+)?maps$/i);
   if (mapSearch && mapSearch[1]) {
     const query = mapSearch[1].trim();
