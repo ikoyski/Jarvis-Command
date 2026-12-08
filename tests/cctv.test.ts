@@ -420,19 +420,30 @@ test('CCTV stream proxies multipart MJPEG frames and preserves the content bound
   }
 });
 
-test('CCTV stream endpoint rejects entities outside the fixed allowlist', async () => {
+test('CCTV stream endpoint rejects entities outside the discovered Home Assistant inventory', async () => {
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
   let upstreamCalls = 0;
   const fetchImpl: typeof fetch = async () => {
     upstreamCalls += 1;
     return new Response('unexpected', { status: 200 });
   };
-  await withCctvServer({ fetchImpl }, async baseUrl => {
-    const response = await fetch(baseUrl + '/api/cctv/cameras/camera.untrusted_entity/stream', {
-      headers: authHeaders,
+  try {
+    await withCctvServer({ fetchImpl }, async baseUrl => {
+      const response = await fetch(baseUrl + '/api/cctv/cameras/camera.untrusted_entity/stream', {
+        headers: authHeaders,
+      });
+      assert.equal(response.status, 404);
+      assert.equal(upstreamCalls, 0);
     });
-    assert.equal(response.status, 404);
-    assert.equal(upstreamCalls, 0);
-  });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
 });
 
 test('CCTV global stream limit returns HTTP 429 and aborts an upstream stream on client disconnect', async () => {
