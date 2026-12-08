@@ -25,7 +25,7 @@ async function withStore(run: (store: MediaStackConfigStore, requests: Array<{ p
     requests.push({ path: url.pathname, method, body });
 
     if (url.pathname.endsWith('/api/v3/rootfolder') || url.pathname.endsWith('/api/v1/rootfolder')) {
-      const root = url.pathname.includes('/api/v1/') ? '/music' : url.pathname.includes('sonarr') ? '/tv' : '/movies';
+      const root = url.pathname.includes('/api/v1/') ? '/music' : url.hostname.endsWith('31') ? '/tv' : '/movies';
       return jsonResponse([{ path: root, freeSpace: 1_000_000_000 }]);
     }
     if (url.pathname.endsWith('/api/v3/qualityprofile') || url.pathname.endsWith('/api/v1/qualityprofile')) {
