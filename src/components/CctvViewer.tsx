@@ -2,11 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { Camera, Maximize2, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import {
-  CCTV_CAMERAS,
   getCctvCamerasForSite,
   normalizeCctvSelection,
+  type CctvCamera,
   type CctvSite,
 } from '../config/cctv.ts';
+
+interface CctvInventoryResponse {
+  cameras: CctvCamera[];
+  configured: boolean;
+  maxConcurrentStreams: number;
+  error?: string;
+}
 
 interface CctvBackendStatus {
   configured: boolean;
@@ -316,17 +323,12 @@ export function CctvViewer({
   onClose,
 }: CctvViewerProps) {
   const [siteFilter, setSiteFilter] = useState<CctvSite>(initialSiteFilter);
-  const [selected, setSelected] = useState<string[]>(() =>
-    normalizeCctvSelection(initialSelectedCameras, initialSiteFilter)
-  );
-  const [displayCount, setDisplayCount] = useState(() =>
-    clampDisplayCount(initialDisplayCount, getCctvCamerasForSite(initialSiteFilter).length)
-  );
-  const [focusedCamera, setFocusedCamera] = useState<string | null>(() =>
-    initialFocusedCamera && normalizeCctvSelection([initialFocusedCamera], initialSiteFilter).includes(initialFocusedCamera)
-      ? initialFocusedCamera
-      : null
-  );
+  const [cameras, setCameras] = useState<CctvCamera[]>([]);
+  const [inventoryLoading, setInventoryLoading] = useState(true);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>(() => initialSelectedCameras);
+  const [displayCount, setDisplayCount] = useState(() => Math.max(1, initialDisplayCount));
+  const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
   const [status, setStatus] = useState<CctvBackendStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -335,8 +337,8 @@ export function CctvViewer({
   const [snapshotCamera, setSnapshotCamera] = useState<string | null>(null);
 
   const filteredCameras = useMemo(
-    () => getCctvCamerasForSite(siteFilter),
-    [siteFilter]
+    () => getCctvCamerasForSite(cameras, siteFilter),
+    [cameras, siteFilter]
   );
   const visibleCameras = useMemo(() => {
     const filteredIds = new Set(filteredCameras.map(camera => camera.entityId));
@@ -373,6 +375,41 @@ export function CctvViewer({
   }, [refreshStatus]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const loadInventory = async () => {
+      setInventoryLoading(true);
+      setInventoryError(null);
+      try {
+        const response = await fetch('/api/cctv/cameras', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        const data = await response.json().catch(() => null) as CctvInventoryResponse | null;
+        if (!response.ok || !Array.isArray(data?.cameras)) throw new Error(data?.error || 'Could not load the Home Assistant camera inventory.');
+        const discovered = data.cameras.filter(camera =>
+          camera && typeof camera.entityId === 'string' && typeof camera.name === 'string' &&
+          ['lot-1', 'lot-7', 'other'].includes(camera.site)
+        );
+        setCameras(discovered);
+        const available = getCctvCamerasForSite(discovered, initialSiteFilter);
+        setSelected(normalizeCctvSelection(initialSelectedCameras, initialSiteFilter, discovered));
+        setDisplayCount(clampDisplayCount(initialDisplayCount === 0 ? available.length : initialDisplayCount, available.length));
+        const requestedFocus = initialFocusedCamera ? discovered.find(camera => camera.entityId === initialFocusedCamera) : undefined;
+        setFocusedCamera(requestedFocus?.entityId || null);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setInventoryError(error instanceof Error ? error.message : 'Camera inventory is unavailable.');
+          setCameras([]);
+          setSelected([]);
+          setFocusedCamera(null);
+          setDisplayCount(0);
+        }
+      } finally {
+        if (!controller.signal.aborted) setInventoryLoading(false);
+      }
+    };
+    void loadInventory();
+    return () => controller.abort();
+  }, [initialDisplayCount, initialFocusedCamera, initialSelectedCameras, initialSiteFilter]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       if (focusedCamera) {
@@ -387,7 +424,7 @@ export function CctvViewer({
   }, [focusedCamera, onClose]);
 
   const changeSite = (nextSite: CctvSite) => {
-    const nextCameras = getCctvCamerasForSite(nextSite);
+    const nextCameras = getCctvCamerasForSite(cameras, nextSite);
     setSiteFilter(nextSite);
     setSelected(nextCameras.map(camera => camera.entityId));
     setDisplayCount(nextCameras.length);
@@ -425,7 +462,7 @@ export function CctvViewer({
   };
 
   const focused = focusedCamera
-    ? CCTV_CAMERAS.find(camera => camera.entityId === focusedCamera) || null
+    ? cameras.find(camera => camera.entityId === focusedCamera) || null
     : null;
   const canStream = status?.haStatus === 'connected';
   const columns = displayCount <= 1 ? 1 : displayCount <= 4 ? 2 : displayCount <= 6 ? 3 : 4;
@@ -477,10 +514,13 @@ export function CctvViewer({
           <Camera className="h-4 w-4 shrink-0 ui-accent-text" />
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold ui-text-primary">{title || 'CCTV Viewer'}</h2>
-            <p className="truncate text-[11px] ui-text-muted">{subtitle || 'XMEye cameras via Home Assistant'}</p>
+            <p className="truncate text-[11px] ui-text-muted">{subtitle || 'Home Assistant camera inventory'}</p>
           </div>
           <span className={'shrink-0 rounded border px-2 py-0.5 text-[10px] ' + (canStream ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/30 bg-amber-500/10 text-amber-300')}>
             {canStream ? 'LIVE' : statusLoading ? 'CHECKING' : 'OFFLINE'}
+          </span>
+          <span className="shrink-0 text-[10px] ui-text-muted">
+            {inventoryLoading ? 'DISCOVERING CAMERAS…' : cameras.length + ' CAMERAS'}
           </span>
         </div>
 
@@ -488,6 +528,9 @@ export function CctvViewer({
           <button type="button" onClick={() => changeSite('all')} aria-pressed={siteFilter === 'all'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'all' ? 'ui-accent-soft' : 'ui-control')}>All</button>
           <button type="button" onClick={() => changeSite('lot-1')} aria-pressed={siteFilter === 'lot-1'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'lot-1' ? 'ui-accent-soft' : 'ui-control')}>Lot 1</button>
           <button type="button" onClick={() => changeSite('lot-7')} aria-pressed={siteFilter === 'lot-7'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'lot-7' ? 'ui-accent-soft' : 'ui-control')}>Lot 7</button>
+          {cameras.some(camera => camera.site === 'other') && (
+            <button type="button" onClick={() => changeSite('other')} aria-pressed={siteFilter === 'other'} className={'rounded border px-2.5 py-1 text-xs ' + (siteFilter === 'other' ? 'ui-accent-soft' : 'ui-control')}>Other</button>
+          )}
           <label className="flex items-center gap-1.5 text-xs ui-text-muted">
             Cameras
             <select
@@ -509,14 +552,18 @@ export function CctvViewer({
         </div>
       </header>
 
-      {statusError && (
+      {(statusError || inventoryError) && (
         <div role="status" className="shrink-0 border-b border-amber-500/20 bg-amber-500/5 px-4 py-2 text-xs text-amber-200">
-          {statusError}
+          {inventoryError || statusError}
         </div>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto bg-black/20 p-2 sm:p-3">
-        {focused ? (
+        {inventoryLoading ? (
+          <div className="flex h-full min-h-[240px] items-center justify-center text-sm ui-text-muted">Discovering Home Assistant cameras…</div>
+        ) : cameras.length === 0 ? (
+          <div className="flex h-full min-h-[240px] items-center justify-center text-sm ui-text-muted">No Home Assistant camera entities were found.</div>
+        ) : focused ? (
           <div className="flex h-full min-h-[240px] flex-col overflow-hidden rounded-lg border border-white/15 bg-black">
             <div className="flex shrink-0 items-center justify-between gap-2 bg-black/70 px-3 py-2 text-xs text-white">
               <span className="truncate">{focused.name}</span>
@@ -548,7 +595,7 @@ export function CctvViewer({
             }}
           >
             {visibleCameras.map((entityId, index) => {
-              const camera = CCTV_CAMERAS.find(item => item.entityId === entityId);
+              const camera = cameras.find(item => item.entityId === entityId);
               if (!camera) return null;
               return (
                 <article key={entityId} className="relative flex min-h-[110px] min-w-0 flex-col overflow-hidden rounded-lg border border-white/15 bg-black">

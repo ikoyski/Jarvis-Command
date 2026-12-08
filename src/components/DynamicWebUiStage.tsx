@@ -75,7 +75,7 @@ export function DynamicWebUiStage({
               type="button"
               onClick={() =>
                 onSendPrompt(
-                  'Open the Jarvis CCTV Viewer and display all 10 available cameras across Lot 1 and Lot 7.'
+                  'Open the Jarvis CCTV Viewer and display all available cameras discovered by Home Assistant.'
                 )
               }
               className="text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
@@ -85,7 +85,7 @@ export function DynamicWebUiStage({
                 <span>Open CCTV Surveillance</span>
               </div>
               <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
-                View live feeds from all 10 cameras across Lot 1 and Lot 7 in the CCTV Viewer.
+                View live feeds from every camera discovered in Home Assistant in the CCTV Viewer.
               </p>
             </button>
 
