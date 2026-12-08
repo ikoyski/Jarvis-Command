@@ -120,7 +120,8 @@ interface ConsoleWorkspaceProps {
     entityId: string,
     action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
     extras?: { brightness?: number; targetTemperature?: number }
-  ) => Promise<void>;
+  ) => Promise<unknown>;
+  onConfirmHomeEntityControl: (confirmationId: string, confirmationCode: string) => Promise<unknown>;
   onActivateScene: (scene: string) => Promise<void>;
 }
 
@@ -160,6 +161,7 @@ export function ConsoleWorkspace({
   onSelectWebUi,
   homeEntities,
   onControlHomeEntity,
+  onConfirmHomeEntityControl,
   onActivateScene,
 }: ConsoleWorkspaceProps) {
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -530,6 +532,7 @@ export function ConsoleWorkspace({
               webUi={activeWebUi}
               homeEntities={homeEntities}
               onControlHomeEntity={onControlHomeEntity}
+              onConfirmHomeEntityControl={onConfirmHomeEntityControl}
               onActivateScene={onActivateScene}
               onSendPrompt={onSendPrompt}
               isVisible={isWebUiOpen}
