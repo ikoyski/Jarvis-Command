@@ -181,7 +181,7 @@ export function StandardTelemetryFrame({
     : 'border-slate-700/80 bg-slate-950/90';
 
   return (
-    <div className={`mx-auto flex w-full max-w-[1600px] flex-1 min-h-0 flex-col gap-3 px-4 py-4 sm:px-6 lg:flex-row lg:gap-4 ${frameClass}`}>
+    <div className={`standard-telemetry-frame mx-auto flex w-full max-w-[1600px] flex-1 min-h-0 flex-col gap-3 px-4 py-4 sm:px-6 lg:flex-row lg:gap-4 ${frameClass}`}>
       <aside
         aria-label="System telemetry"
         className="hidden w-60 shrink-0 flex-col gap-2 overflow-y-auto pr-1 lg:flex xl:w-64"
