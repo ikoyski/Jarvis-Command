@@ -42,7 +42,7 @@ const authHeaders = { 'x-test-session': 'approved' };
 const TEST_HA_CAMERA_STATES = [
   ...CCTV_CAMERA_OVERRIDES.map(camera => ({ entity_id: camera.entityId, state: 'idle', attributes: { friendly_name: camera.name } })),
   { entity_id: 'camera.lot_7_outside_2', state: 'idle', attributes: { friendly_name: 'Lot 7 Outside 2' } },
-  { entity_id: 'camera.lot_1_garage_outside', state: 'idle', attributes: { friendly_name: 'Lot 1 Garage Outside' } },
+  { entity_id: 'camera.lot_1_garage_outside', state: 'idle', attributes: { friendly_name: 'lot_1_garage_outside' } },
   { entity_id: 'light.unrelated', state: 'on', attributes: { friendly_name: 'Not a camera' } },
 ];
 
@@ -54,6 +54,7 @@ test('CCTV inventory discovers Home Assistant camera entities and groups them by
   assert.equal(getCctvCamerasForSite(cameras, 'other').length, 0);
   assert.equal(cameras.find(camera => camera.entityId === 'camera.lot_7_outside_2')?.name, 'Lot 7 Outside 2');
   assert.equal(cameras.find(camera => camera.entityId === 'camera.lot_1_garage_outside')?.name, 'Lot 1 Garage Outside');
+  assert.equal(getCctvCamerasForSite(cameras, 'lot-1').some(camera => camera.entityId === 'camera.lot_1_garage_outside'), true);
   assert.equal(isValidCctvEntityId('camera.lot_1_garage_outside'), true);
   assert.equal(isValidCctvEntityId('light.unrelated'), false);
   assert.equal(isValidCctvEntityId('camera.bad/entity'), false);
