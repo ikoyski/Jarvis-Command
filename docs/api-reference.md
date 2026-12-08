@@ -184,7 +184,7 @@ All CCTV routes are same-origin Jarvis endpoints and require the existing authen
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /api/cctv/cameras` | Returns the fixed ten-camera allowlist and configured stream limit. |
+| `GET /api/cctv/cameras` | Discovers and returns Home Assistant `camera.*` entities using friendly names and inferred site. |
 | `GET /api/cctv/status` | Checks Home Assistant `GET /api/` with the configured Bearer token and reports connection state plus active stream count. |
 | `POST /api/cctv/cameras/:entityId/hls` | Starts an HLS stream through Home Assistant's authenticated WebSocket `camera/stream` command and returns a Jarvis-local playlist URL plus an opaque session ID. |
 | `GET /api/cctv/hls/:sessionId/:resourceId` | Proxies an HLS playlist or media resource from Home Assistant; playlist resource URLs are rewritten to same-origin Jarvis routes. |
@@ -193,4 +193,6 @@ All CCTV routes are same-origin Jarvis endpoints and require the existing authen
 | `GET /api/cctv/cameras/:entityId/snapshot` | Returns a bounded image response (maximum 2 MiB) for an approved camera using Home Assistant's snapshot endpoint. |
 | `GET /api/cctv/cameras/:entityId/stream` | Legacy multipart MJPEG proxy retained for compatibility; the CCTV Viewer uses the HLS routes instead. |
 
-The HLS start and resource routes accept only camera entity IDs in `src/config/cctv.ts` and playlist resources within the configured Home Assistant `/api/hls/` origin. Home Assistant access credentials and stream tokens remain server-side. The global stream limit defaults to 10 and can be configured with `CCTV_MAX_CONCURRENT_STREAMS` (values are clamped to 1–10). A limit response is HTTP 429 with `Retry-After`. Browser pagehide events send a close beacon for every tracked HLS session, normal player unmounts use the DELETE route, and inactive sessions expire after 30 seconds as a fallback.
+The CCTV inventory is discovered from Home Assistant `GET /api/states` and includes camera-domain entities. Existing XMEye labels remain as metadata overrides; new cameras use Home Assistant friendly names, with Lot 1 / Lot 7 grouping inferred from the name. Inventory lookups are cached for 15 seconds. HLS, snapshot, and legacy stream routes accept only entities present in the discovered inventory. Home Assistant credentials and HLS tokens remain server-side. The global stream limit defaults to 12 and can be configured with `CCTV_MAX_CONCURRENT_STREAMS` (values are clamped to 1–16). A limit response is HTTP 429 with `Retry-After`. Browser pagehide events send a close beacon for every tracked HLS session, normal player unmounts use DELETE, and inactive sessions expire after 30 seconds as a fallback.
+
+Newly added cameras become visible after the 15-second inventory cache expires and the CCTV Viewer loads its inventory again. Reopen the viewer after adding a camera in Home Assistant.

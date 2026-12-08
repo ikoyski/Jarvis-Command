@@ -193,7 +193,7 @@ export type WebUiPayload =
       title: string;
       subtitle: string;
       displayCount: number;
-      siteFilter: 'all' | 'lot-1' | 'lot-7';
+      siteFilter: 'all' | 'lot-1' | 'lot-7' | 'other';
       focusedCamera?: string;
       selectedCameras: string[];
     };
