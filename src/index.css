@@ -770,6 +770,13 @@
     visibility: visible;
     pointer-events: auto;
   }
+  /* The persistent desktop sidebar has room for the full Jarvis conversation. */
+  .webui-grid-wide .webui-chat-history {
+    display: block;
+  }
+  .webui-grid-wide .webui-chat-input {
+    display: flex;
+  }
   .webui-grid-wide .webui-wide-panel-toggle {
     display: none;
   }
