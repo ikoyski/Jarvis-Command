@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { Application, NextFunction, Request, Response } from 'express';
 import { buildCctvCameraInventory, type CctvCamera } from '../src/config/cctv.ts';
 
-const DEFAULT_MAX_CONCURRENT_STREAMS = 16;
-const MAX_CONCURRENT_STREAMS = 16;
 const CCTV_INVENTORY_CACHE_MS = 15_000;
 const CCTV_INVENTORY_TIMEOUT_MS = 10_000;
 const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
@@ -33,17 +31,8 @@ interface CctvHlsSession {
 
 type HaStatus = 'not_configured' | 'connected' | 'unauthorized' | 'unavailable';
 
-export function resolveCctvMaxConcurrentStreams(raw: string | undefined = process.env.CCTV_MAX_CONCURRENT_STREAMS): number {
-  if (raw === undefined || raw.trim() === '') return DEFAULT_MAX_CONCURRENT_STREAMS;
-  const value = Number(raw);
-  if (!Number.isFinite(value)) return DEFAULT_MAX_CONCURRENT_STREAMS;
-  return Math.min(MAX_CONCURRENT_STREAMS, Math.max(1, Math.floor(value)));
-}
-
-export function resolveCctvEffectiveStreamLimit(cameraCount: number, capacity = resolveCctvMaxConcurrentStreams()): number {
-  const availableCameras = Number.isFinite(cameraCount) ? Math.max(0, Math.floor(cameraCount)) : 0;
-  const safeCapacity = Number.isFinite(capacity) ? Math.max(0, Math.floor(capacity)) : DEFAULT_MAX_CONCURRENT_STREAMS;
-  return Math.min(availableCameras, safeCapacity);
+export function resolveCctvEffectiveStreamLimit(cameraCount: number): number {
+  return Number.isFinite(cameraCount) ? Math.max(0, Math.floor(cameraCount)) : 0;
 }
 
 function readHaConfig(): HaConfig | null {
@@ -341,7 +330,6 @@ function rewriteHlsPlaylist(body: string, baseUrl: string, session: CctvHlsSessi
 export interface CctvDeps {
   isAuthenticated: (req: Request) => boolean;
   fetchImpl?: typeof fetch;
-  maxConcurrentStreams?: number;
   inventoryCacheMs?: number;
   log?: (message: string) => void;
   createWebSocket?: (url: string) => WebSocket;
@@ -350,9 +338,6 @@ export interface CctvDeps {
 export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
   const fetchImpl = deps.fetchImpl || fetch;
   const createWebSocket = deps.createWebSocket || ((url: string) => new WebSocket(url));
-  const maxStreamCapacity = deps.maxConcurrentStreams === undefined
-    ? resolveCctvMaxConcurrentStreams()
-    : Math.min(MAX_CONCURRENT_STREAMS, Math.max(1, Math.floor(deps.maxConcurrentStreams)));
   const inventoryCacheMs = Number.isFinite(deps.inventoryCacheMs)
     ? Math.max(0, Math.floor(deps.inventoryCacheMs as number))
     : CCTV_INVENTORY_CACHE_MS;
@@ -423,7 +408,6 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
         configured: false,
         cameraCount: 0,
         maxConcurrentStreams: 0,
-        maxStreamCapacity,
       });
       return;
     }
@@ -433,8 +417,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
         cameras,
         configured: true,
         cameraCount: cameras.length,
-        maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity),
-        maxStreamCapacity,
+        maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameras.length),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown Home Assistant inventory error.';
@@ -446,8 +429,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
         configured: true,
         cameras: [],
         cameraCount,
-        maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameraCount, maxStreamCapacity),
-        maxStreamCapacity,
+        maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameraCount),
       });
     }
   });
@@ -475,8 +457,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       inventoryAvailable,
       cameraCount: cameras.length,
       activeStreams: activeStreams + hlsSessions.size,
-      maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity),
-      maxStreamCapacity,
+      maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameras.length),
     });
   });
 
@@ -489,7 +470,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     }
     const cameras = await getKnownCameraInventory(entityId, config, res);
     if (!cameras) return;
-    const maxConcurrentStreams = resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity);
+    const maxConcurrentStreams = resolveCctvEffectiveStreamLimit(cameras.length);
 
     pruneHlsSessions(hlsSessions);
     if (activeStreams + hlsSessions.size >= maxConcurrentStreams) {
@@ -722,7 +703,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     }
     const cameras = await getKnownCameraInventory(entityId, config, res);
     if (!cameras) return;
-    const maxConcurrentStreams = resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity);
+    const maxConcurrentStreams = resolveCctvEffectiveStreamLimit(cameras.length);
     pruneHlsSessions(hlsSessions);
     if (activeStreams + hlsSessions.size >= maxConcurrentStreams) {
       res.setHeader('Retry-After', '2');
