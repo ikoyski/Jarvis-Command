@@ -13,7 +13,6 @@ interface CctvInventoryResponse {
   configured: boolean;
   cameraCount: number;
   maxConcurrentStreams: number;
-  maxStreamCapacity: number;
   error?: string;
 }
 
@@ -24,7 +23,6 @@ interface CctvBackendStatus {
   cameraCount: number;
   activeStreams: number;
   maxConcurrentStreams: number;
-  maxStreamCapacity: number;
 }
 
 interface CctvViewerProps {
