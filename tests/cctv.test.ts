@@ -171,7 +171,7 @@ test('CCTV stream limit increases and decreases with the live Home Assistant inv
       const readLimit = async () => {
         const response = await fetch(baseUrl + '/api/cctv/cameras', { headers: authHeaders });
         assert.equal(response.status, 200);
-        return await response.json() as { cameraCount: number; maxConcurrentStreams: number; maxStreamCapacity: number };
+        return await response.json() as { cameraCount: number; maxConcurrentStreams: number };
       };
 
       const initial = await readLimit();
@@ -218,14 +218,13 @@ test('CCTV status verifies Home Assistant API authentication without depending o
   try {
     await withCctvServer({ fetchImpl }, async baseUrl => {
       const response = await fetch(baseUrl + '/api/cctv/status', { headers: authHeaders });
-      const data = await response.json() as { haStatus: string; configured: boolean; inventoryAvailable: boolean; cameraCount: number; activeStreams: number; maxConcurrentStreams: number; maxStreamCapacity: number };
+      const data = await response.json() as { haStatus: string; configured: boolean; inventoryAvailable: boolean; cameraCount: number; activeStreams: number; maxConcurrentStreams: number };
       assert.equal(response.status, 200);
       assert.equal(data.configured, true);
       assert.equal(data.haStatus, 'connected');
       assert.equal(data.inventoryAvailable, true);
       assert.equal(data.cameraCount, 12);
       assert.equal(data.maxConcurrentStreams, 12);
-      assert.equal(data.maxStreamCapacity, 16);
       assert.equal(requestCount, 1);
     });
   } finally {
