@@ -521,7 +521,7 @@ async function startServer() {
       }, 25_000);
       heartbeat.unref?.();
 
-      req.on('close', () => {
+      res.on('close', () => {
         clearInterval(heartbeat);
         unsubscribe();
       });
