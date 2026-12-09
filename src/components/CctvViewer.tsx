@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { Camera, Maximize2, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { Camera, Maximize2, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   getCctvCamerasForSite,
   normalizeCctvSelection,
@@ -481,6 +481,7 @@ export function CctvViewer({
   const [status, setStatus] = useState<CctvBackendStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const statusRequestInFlight = useRef(false);
   const [retryVersions, setRetryVersions] = useState<Record<string, number>>({});
   const [snapshotCamera, setSnapshotCamera] = useState<string | null>(null);
 
@@ -501,6 +502,8 @@ export function CctvViewer({
   }, [selected, filteredCameras, displayCount]);
 
   const refreshStatus = useCallback(async () => {
+    if (statusRequestInFlight.current) return;
+    statusRequestInFlight.current = true;
     setStatusLoading(true);
     setStatusError(null);
     try {
@@ -511,15 +514,30 @@ export function CctvViewer({
       const data = await response.json() as CctvBackendStatus;
       setStatus(data);
     } catch (error) {
+      // Keep the last known status during transient polling failures so a brief
+      // health-check timeout does not tear down otherwise healthy camera feeds.
       setStatusError(error instanceof Error ? error.message : 'CCTV status is unavailable.');
-      setStatus(null);
     } finally {
+      statusRequestInFlight.current = false;
       setStatusLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void refreshStatus();
+
+    const refreshWhenAvailable = () => {
+      if (document.visibilityState === 'visible') void refreshStatus();
+    };
+    const interval = window.setInterval(refreshWhenAvailable, 30_000);
+    document.addEventListener('visibilitychange', refreshWhenAvailable);
+    window.addEventListener('online', refreshWhenAvailable);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshWhenAvailable);
+      window.removeEventListener('online', refreshWhenAvailable);
+    };
   }, [refreshStatus]);
 
   useEffect(() => {
@@ -662,12 +680,6 @@ export function CctvViewer({
               ))}
             </select>
           </label>
-          <button type="button" onClick={() => void refreshStatus()} disabled={statusLoading} title="Refresh Home Assistant status" className="rounded border ui-control p-1.5 disabled:opacity-50">
-            <RefreshCw className={'h-3.5 w-3.5 ' + (statusLoading ? 'animate-spin' : '')} />
-          </button>
-          <button type="button" onClick={onClose} className="flex items-center gap-1 rounded border ui-control px-2.5 py-1 text-xs">
-            <X className="h-3.5 w-3.5" /> Close
-          </button>
         </div>
       </header>
 
