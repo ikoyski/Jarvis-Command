@@ -455,8 +455,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
   app.get('/api/cctv/status', gate, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const config = readHaConfig();
-    let cameras: CctvCamera[] = [];
-    let inventoryAvailable = config === null;
+    let inventoryAvailable = false;
     const haStatusPromise: Promise<HaStatus> = config ? verifyHaBearer(fetchImpl, config) : Promise.resolve('not_configured');
     const inventoryPromise: Promise<CctvCamera[]> = config
       ? getCameraInventory(config).then(result => {
@@ -468,8 +467,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
           return getCachedCameraInventory(config);
         })
       : Promise.resolve([]);
-    const [haStatus, inventory] = await Promise.all([haStatusPromise, inventoryPromise]);
-    cameras = inventory;
+    const [haStatus, cameras] = await Promise.all([haStatusPromise, inventoryPromise]);
     pruneHlsSessions(hlsSessions);
     res.json({
       configured: config !== null,
@@ -644,7 +642,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     const session = hlsSessions.get(id);
     if (!session) return;
     hlsSessions.delete(id);
-    log('[cctv] HLS session closed: ' + session.entityId + ' (' + hlsSessions.size + '/' + maxConcurrentStreams + ')');
+    log('[cctv] HLS session closed: ' + session.entityId + ' (' + hlsSessions.size + ' sessions remain)');
   };
 
   // sendBeacon only supports POST, so expose a small close endpoint for pagehide cleanup.
