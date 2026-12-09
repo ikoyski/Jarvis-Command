@@ -124,6 +124,7 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
     let stableTimer: number | null = null;
     let hiddenAt: number | null = null;
     let retryCount = 0;
+    let hasPlaybackStarted = false;
     let lastProgressAt = Date.now();
     let lastVideoTime = video.currentTime;
 
@@ -149,6 +150,10 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
       if (disposed || unsupported || reconnectTimer !== null) return;
 
       setPlaybackState('reconnecting');
+      if (stableTimer !== null) {
+        window.clearTimeout(stableTimer);
+        stableTimer = null;
+      }
       stopCurrentAttempt();
 
       const delay = Math.min(
@@ -166,6 +171,7 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
 
     const markPlaybackLive = () => {
       if (disposed) return;
+      hasPlaybackStarted = true;
       lastProgressAt = Date.now();
       lastVideoTime = video.currentTime;
       setPlaybackState('live');
@@ -209,6 +215,7 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
     const start = async () => {
       if (disposed || unsupported) return;
       setPlaybackState(retryCount === 0 ? 'connecting' : 'reconnecting');
+      hasPlaybackStarted = false;
       lastProgressAt = Date.now();
       lastVideoTime = video.currentTime;
 
@@ -270,8 +277,11 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
     window.addEventListener('pageshow', handlePageShow);
 
     watchdogTimer = window.setInterval(() => {
-      if (disposed || document.visibilityState !== 'visible' || video.paused || video.ended) return;
-      if (Date.now() - lastProgressAt >= CCTV_STALL_TIMEOUT_MS) scheduleReconnect();
+      if (disposed || document.visibilityState !== 'visible') return;
+      if (Date.now() - lastProgressAt < CCTV_STALL_TIMEOUT_MS) return;
+      // Do not restart a feed the user deliberately paused in the focused player.
+      if (hasPlaybackStarted && video.paused && !video.ended) return;
+      scheduleReconnect();
     }, 10_000);
 
     void start();
