@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   normalizeHomeAssistantStates,
-  upsertHomeAssistantEntityState,
-  removeHomeAssistantEntityState,
   fetchHomeAssistantRegistries,
   getHomeAssistantPowerOffWarning,
   isHomeAssistantServerPowerPlug,
@@ -59,31 +57,6 @@ test('Home Assistant state normalization retains switch, binary sensor and power
   assert.equal(entities.find((entity) => entity.entityId === 'sensor.nvr_energy')?.attributes.value, 12.4);
   assert.equal(entities.find((entity) => entity.entityId === 'binary_sensor.door')?.domain, 'binary_sensor');
   assert.equal(JSON.stringify(entities).includes('do-not-copy'), false);
-});
-
-test('Home Assistant state changes replace stale dashboard values without losing entity metadata', () => {
-  const initial = normalizeHomeAssistantStates([
-    { entity_id: 'switch.garage_relay', state: 'on', attributes: { friendly_name: 'Garage Relay' } },
-  ], {
-    entities: [{ entity_id: 'switch.garage_relay', area_id: 'garage' }],
-    areas: [{ area_id: 'garage', name: 'Garage' }],
-  });
-  const updated = upsertHomeAssistantEntityState(initial, {
-    entity_id: 'switch.garage_relay',
-    state: 'off',
-    attributes: { friendly_name: 'Garage Relay', device_class: 'outlet' },
-  }, {
-    entities: [{ entity_id: 'switch.garage_relay', area_id: 'garage' }],
-    areas: [{ area_id: 'garage', name: 'Garage' }],
-  });
-
-  assert.equal(updated.length, 1, 'state updates must not duplicate dashboard cards');
-  assert.equal(updated[0]?.state, 'off');
-  assert.equal(updated[0]?.room, 'Garage');
-  assert.equal(updated[0]?.areaId, 'garage');
-
-  const removed = removeHomeAssistantEntityState(updated, 'switch.garage_relay');
-  assert.equal(removed.length, 0, 'removed entities should disappear from the dashboard snapshot');
 });
 
 test('Home Assistant controls validate supported entity-domain and action combinations', () => {

@@ -609,13 +609,19 @@ export class McpHubManager {
         throw new Error('Home Assistant returned a different entity than the confirmed target. No power was cut.');
       }
       if (currentState.state !== 'on') {
+        this.homeEntities = upsertHomeAssistantEntityState(
+          this.homeEntities,
+          currentState,
+          this.homeAssistantRegistries
+        );
+        this.notifyHomeEntityUpdates();
         this.pendingHomeAssistantControls.delete(id);
-        const [normalized] = normalizeHomeAssistantStates([currentState]);
+        const updated = this.homeEntities.find((item) => item.entityId === pending.entityId);
         return {
           confirmed: true,
           alreadyOff: true,
           message: `${pending.entityName} is already off; no power command was sent.`,
-          ...(normalized ? { updated: normalized } : {}),
+          ...(updated ? { updated } : {}),
         };
       }
 
@@ -624,15 +630,28 @@ export class McpHubManager {
         method: 'POST',
         body: JSON.stringify(serviceCall.serviceData),
       });
-      const refreshed = await this.discoverLiveHomeEntities();
+      const { state: refreshedState, confirmed: stateConfirmed } = await this.waitForHomeAssistantState(
+        pending.entityId,
+        (state) => state.state === 'off'
+      );
+      if (stateConfirmed && refreshedState) {
+        this.homeEntities = upsertHomeAssistantEntityState(
+          this.homeEntities,
+          refreshedState,
+          this.homeAssistantRegistries
+        );
+        this.homeEntitiesLoaded = true;
+        this.notifyHomeEntityUpdates();
+      }
       const updated = this.homeEntities.find((item) => item.entityId === pending.entityId);
       this.pendingHomeAssistantControls.delete(id);
       return {
         confirmed: true,
         turnedOff: true,
+        stateConfirmed,
         warning: pending.warning,
         updated,
-        entityCount: refreshed.entities.length,
+        entityCount: this.homeEntities.length,
       };
     } catch (error) {
       pending.confirming = false;
