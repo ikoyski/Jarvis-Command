@@ -178,7 +178,7 @@ export function EngineConfigView({
         <div className="p-5 rounded-xl border ui-surface space-y-2"><h2 className="text-base font-semibold ui-text-primary">Web Research Executor</h2><div className="flex items-center justify-between gap-3"><span className="text-sm ui-text-primary">Jarvis-managed research</span><span className="text-xs ui-status-ok">Active strategy</span></div><p className="text-xs ui-text-muted">Jarvis orchestrates queries, source extraction, comparison, and synthesis. Research execution is independent from the selected search provider.</p></div>
       </div>
 
-      <div className="max-w-3xl">
+      <div className="w-full">
         <div className="p-5 rounded-xl border ui-surface space-y-4">
           <h2 className="text-base font-semibold ui-text-primary">Host & LAN Connections</h2>
           <div className="divide-y ui-border text-xs">
