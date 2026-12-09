@@ -13,6 +13,7 @@ async function withCctvServer(
     inventoryCacheMs?: number;
     cameraStates?: () => unknown[];
     fetchImpl?: typeof fetch;
+    log?: (message: string) => void;
     createWebSocket?: (url: string) => WebSocket;
   } = {},
   run: (baseUrl: string) => Promise<void>
@@ -31,6 +32,7 @@ async function withCctvServer(
     maxConcurrentStreams: options.maxConcurrentStreams,
     inventoryCacheMs: options.inventoryCacheMs,
     fetchImpl,
+    log: options.log,
     createWebSocket: options.createWebSocket,
   });
   const server = createServer(app);
@@ -326,7 +328,7 @@ test('CCTV HLS proxy preserves Home Assistant 429 responses and Retry-After', as
       fetchImpl,
       log: message => logMessages.push(message),
       createWebSocket: url => new MockHaWebSocket(url) as unknown as WebSocket,
-    } as Parameters<typeof withCctvServer>[0] & { log?: (message: string) => void }, async baseUrl => {
+    }, async baseUrl => {
       const started = await fetch(
         baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERA_OVERRIDES[0].entityId) + '/hls',
         { method: 'POST', headers: authHeaders }
