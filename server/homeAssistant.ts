@@ -170,6 +170,34 @@ export function normalizeHomeAssistantStates(
     .sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
 }
 
+export function upsertHomeAssistantEntityState(
+  entities: HomeEntity[],
+  state: HomeAssistantState,
+  registries: HomeAssistantRegistries = {}
+): HomeEntity[] {
+  const [normalized] = normalizeHomeAssistantStates([state], registries);
+  if (!normalized) return entities;
+
+  const previous = entities.find((entity) => entity.entityId === normalized.entityId);
+  const updated: HomeEntity = {
+    ...normalized,
+    ...(previous?.areaId ? { areaId: previous.areaId } : {}),
+    ...(previous?.deviceName ? { deviceName: previous.deviceName } : {}),
+    ...(previous?.safetyClass ? { safetyClass: previous.safetyClass } : {}),
+    ...(previous?.requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
+    room: previous?.room || normalized.room,
+  };
+
+  return [
+    ...entities.filter((entity) => entity.entityId !== updated.entityId),
+    updated,
+  ].sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
+}
+
+export function removeHomeAssistantEntityState(entities: HomeEntity[], entityId: string): HomeEntity[] {
+  return entities.filter((entity) => entity.entityId !== entityId);
+}
+
 export function resolveHomeAssistantControl(
   entityId: string,
   action: HomeAssistantControlAction,

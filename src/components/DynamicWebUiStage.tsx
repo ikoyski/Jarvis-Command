@@ -64,6 +64,7 @@ export function DynamicWebUiStage({
   const [embedNonce, setEmbedNonce] = useState(0);
   const [pendingSmartPlugConfirmation, setPendingSmartPlugConfirmation] = useState<SmartPlugPowerOffConfirmation | null>(null);
   const [isConfirmingSmartPlug, setIsConfirmingSmartPlug] = useState(false);
+  const [pendingEntityIds, setPendingEntityIds] = useState<Set<string>>(() => new Set());
   const [smartPlugConfirmationError, setSmartPlugConfirmationError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -78,6 +79,8 @@ export function DynamicWebUiStage({
     action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
     extras?: { brightness?: number; targetTemperature?: number }
   ) => {
+    if (pendingEntityIds.has(entity.entityId)) return;
+    setPendingEntityIds((current) => new Set(current).add(entity.entityId));
     setSmartPlugConfirmationError(null);
     try {
       const result = await onControlHomeEntity(entity.entityId, action, extras);
@@ -108,6 +111,12 @@ export function DynamicWebUiStage({
       }
     } catch (error) {
       setSmartPlugConfirmationError(error instanceof Error ? error.message : 'Home Assistant control failed.');
+    } finally {
+      setPendingEntityIds((current) => {
+        const next = new Set(current);
+        next.delete(entity.entityId);
+        return next;
+      });
     }
   };
 
@@ -222,6 +231,7 @@ export function DynamicWebUiStage({
                 {entities.map((entity) => {
                   const isOn = entity.state === 'on';
                   const isLocked = entity.state === 'locked';
+                  const isPending = pendingEntityIds.has(entity.entityId);
                   const isSensor = entity.domain === 'sensor' || entity.domain === 'binary_sensor';
                   const canToggle = entity.domain === 'light' || entity.domain === 'switch';
                   const value = entity.attributes.value;
@@ -252,7 +262,9 @@ export function DynamicWebUiStage({
                         {canToggle ? (
                           <button
                             type="button"
-                            aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entity.name}`}
+                            disabled={isPending}
+                            aria-busy={isPending}
+                            aria-label={`${isPending ? 'Updating' : isOn ? 'Turn off' : 'Turn on'} ${entity.name}`}
                             aria-pressed={isOn}
                             onClick={() => void requestHomeEntityControl(
                               entity,
@@ -263,11 +275,13 @@ export function DynamicWebUiStage({
                             className={`px-3 py-2 rounded-md text-xs font-semibold flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ${isOn ? 'ui-accent-soft' : 'ui-control ui-text-muted'}`}
                           >
                             <Power className="w-3.5 h-3.5" />
-                            <span>{isOn ? 'On' : 'Off'}</span>
+                            <span>{isPending ? 'Updating…' : isOn ? 'On' : 'Off'}</span>
                           </button>
                         ) : entity.domain === 'lock' ? (
                           <button
                             type="button"
+                            disabled={isPending}
+                            aria-busy={isPending}
                             onClick={() => void requestHomeEntityControl(entity, isLocked ? 'unlock' : 'lock')}
                             className={`px-3 py-2 rounded-md text-xs font-medium flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 ui-control ${isLocked ? 'ui-status-ok' : 'ui-status-warn'}`}
                           >
@@ -278,6 +292,7 @@ export function DynamicWebUiStage({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
+                              disabled={isPending}
                               aria-label={`Decrease ${entity.name} target temperature`}
                               onClick={() => void requestHomeEntityControl(entity, 'set_temperature', {
                                 targetTemperature: Number(((entity.attributes.targetTemperature ?? 21) - 0.5).toFixed(1)),
@@ -291,6 +306,7 @@ export function DynamicWebUiStage({
                             </span>
                             <button
                               type="button"
+                              disabled={isPending}
                               aria-label={`Increase ${entity.name} target temperature`}
                               onClick={() => void requestHomeEntityControl(entity, 'set_temperature', {
                                 targetTemperature: Number(((entity.attributes.targetTemperature ?? 21) + 0.5).toFixed(1)),
@@ -312,6 +328,7 @@ export function DynamicWebUiStage({
                           <span className="text-xs ui-text-muted w-20 shrink-0">Brightness</span>
                           <input
                             type="range"
+                            disabled={isPending}
                             min={0}
                             max={100}
                             value={entity.attributes.brightness}

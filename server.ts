@@ -13,7 +13,7 @@ import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId }
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import { registerCctvRoutes } from './server/cctv.ts';
 import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
-import type { EngineMode, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
+import type { EngineMode, HomeEntity, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
 const authGate = new AppAuthGate();
 const oauthManager = new JarvisOAuthManager();
@@ -447,7 +447,7 @@ async function startServer() {
 
   // Attach per-session McpHubManager only to endpoints that read or mutate MCP state
   app.use(
-    ['/api/status', '/api/assistant', '/api/mcp'],
+    ['/api/status', '/api/assistant', '/api/mcp', '/api/home-assistant'],
     async (req: Request, res: Response, next: NextFunction) => {
       const sessionId = ensureSessionId(req, res);
       try {
@@ -500,6 +500,38 @@ async function startServer() {
       connections: oauthManager.getStatus(sessionId),
       errors: Object.fromEntries(connectionErrors.get(sessionId) || new Map()),
     });
+  });
+
+  app.get('/api/home-assistant/events', (req, res) => {
+    try {
+      if (!mcpManager.isLiveHomeAssistantConfigured()) return res.status(204).end();
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders();
+
+      const sendSnapshot = (entities: HomeEntity[]) => {
+        if (!res.writableEnded) res.write(`data: ${JSON.stringify({ homeEntities: entities })}\n\n`);
+      };
+      sendSnapshot(mcpManager.getHomeEntitiesSnapshot());
+      const unsubscribe = mcpManager.subscribeHomeEntityUpdates(sendSnapshot);
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) res.write(': keep-alive\n\n');
+      }, 25_000);
+      heartbeat.unref?.();
+
+      res.on('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+    } catch (error) {
+      if (!res.headersSent) {
+        res.status(500).json({ error: error instanceof Error ? error.message : 'Home Assistant event stream failed.' });
+      } else {
+        res.end();
+      }
+    }
   });
 
   app.get('/api/status', async (req, res) => {

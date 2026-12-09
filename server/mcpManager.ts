@@ -12,7 +12,7 @@ import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
-import { fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, resolveHomeAssistantControl, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
+import { fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, removeHomeAssistantEntityState, resolveHomeAssistantControl, upsertHomeAssistantEntityState, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
   MapMarker,
@@ -301,6 +301,12 @@ export class McpHubManager {
     attributes: { ...e.attributes },
   }));
   private homeEntitiesLoaded = false;
+  private homeAssistantRegistries: HomeAssistantRegistries = {};
+  private homeAssistantStateSocket: WebSocket | null = null;
+  private homeAssistantReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private homeAssistantReconnectAttempts = 0;
+  private homeAssistantSubscriptionStopped = false;
+  private homeAssistantListeners = new Set<(entities: HomeEntity[]) => void>();
   private pendingHomeAssistantControls = new Map<string, PendingHomeAssistantControl>();
   private recentLogs: ToolExecutionLog[] = [];
   private initialized = false;
@@ -324,6 +330,31 @@ export class McpHubManager {
   getHomeEntitiesSnapshot(): HomeEntity[] {
     if (this.isLiveHomeAssistantConfigured() && !this.homeEntitiesLoaded) return [];
     return this.homeEntities.map((e) => ({ ...e, attributes: { ...e.attributes } }));
+  }
+
+  subscribeHomeEntityUpdates(listener: (entities: HomeEntity[]) => void): () => void {
+    this.homeAssistantListeners.add(listener);
+    if (this.isLiveHomeAssistantConfigured()) {
+      if (this.homeEntitiesLoaded) {
+        this.startHomeAssistantStateSubscription();
+      } else {
+        void this.discoverLiveHomeEntities().catch((error) => {
+          console.warn('Unable to initialize Home Assistant state updates:', error);
+        });
+      }
+    }
+    return () => this.homeAssistantListeners.delete(listener);
+  }
+
+  private notifyHomeEntityUpdates(): void {
+    const snapshot = this.getHomeEntitiesSnapshot();
+    for (const listener of this.homeAssistantListeners) {
+      try {
+        listener(snapshot);
+      } catch (error) {
+        console.warn('Home Assistant state listener failed:', error);
+      }
+    }
   }
 
   getRecentToolLogs(): ToolExecutionLog[] {
@@ -360,6 +391,141 @@ export class McpHubManager {
       throw new Error(`Home Assistant API error (${res.status}): ${await res.text()}`);
     }
     return res.json();
+  }
+
+  private waitForHomeAssistantState(
+    entityId: string,
+    matchesExpectedState: (state: HomeAssistantState) => boolean,
+    timeoutMs = 3_000
+  ): Promise<{ state?: HomeAssistantState; confirmed: boolean }> {
+    const deadline = Date.now() + timeoutMs;
+
+    return new Promise((resolve) => {
+      const poll = async () => {
+        let latest: HomeAssistantState | undefined;
+        try {
+          latest = (await this.fetchLiveHa(
+            `/api/states/${encodeURIComponent(entityId)}`
+          )) as HomeAssistantState;
+          if (latest.entity_id === entityId && matchesExpectedState(latest)) {
+            resolve({ state: latest, confirmed: true });
+            return;
+          }
+        } catch {
+          // A transient read failure should not turn a successful service call into a false failure.
+        }
+
+        if (Date.now() >= deadline) {
+          resolve({ ...(latest ? { state: latest } : {}), confirmed: false });
+          return;
+        }
+        setTimeout(() => void poll(), 150);
+      };
+
+      void poll();
+    });
+  }
+
+  private scheduleHomeAssistantReconnect(): void {
+    if (this.homeAssistantSubscriptionStopped || this.homeAssistantReconnectTimer) return;
+    const delay = Math.min(5_000 * (2 ** Math.min(this.homeAssistantReconnectAttempts, 4)), 60_000);
+    this.homeAssistantReconnectAttempts += 1;
+    this.homeAssistantReconnectTimer = setTimeout(() => {
+      this.homeAssistantReconnectTimer = null;
+      this.startHomeAssistantStateSubscription();
+    }, delay);
+    this.homeAssistantReconnectTimer.unref?.();
+  }
+
+  private startHomeAssistantStateSubscription(): void {
+    if (this.homeAssistantSubscriptionStopped || this.homeAssistantStateSocket || !this.isLiveHomeAssistantConfigured()) return;
+
+    const baseUrl = process.env.HOME_ASSISTANT_URL!.trim();
+    const token = process.env.HOME_ASSISTANT_TOKEN!.trim();
+    const wsUrl = new URL('/api/websocket', baseUrl);
+    wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsUrl.toString());
+      this.homeAssistantStateSocket = socket;
+    } catch (error) {
+      console.warn('Unable to open the Home Assistant state WebSocket:', error);
+      this.scheduleHomeAssistantReconnect();
+      return;
+    }
+
+    socket.addEventListener('message', (event) => {
+      if (this.homeAssistantStateSocket !== socket) return;
+      const raw = (event as MessageEvent).data;
+      if (typeof raw !== 'string') return;
+
+      let message: Record<string, unknown>;
+      try {
+        message = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (message.type === 'auth_required') {
+        socket.send(JSON.stringify({ type: 'auth', access_token: token }));
+        return;
+      }
+      if (message.type === 'auth_invalid') {
+        console.error('Home Assistant rejected the state subscription token.');
+        socket.close();
+        return;
+      }
+      if (message.type === 'auth_ok') {
+        socket.send(JSON.stringify({ id: 1, type: 'subscribe_events', event_type: 'state_changed' }));
+        return;
+      }
+      if (message.type === 'result' && message.id === 1) {
+        if (message.success === true) {
+          this.homeAssistantReconnectAttempts = 0;
+        } else {
+          console.error('Home Assistant state-change subscription was rejected.');
+          socket.close();
+        }
+        return;
+      }
+      if (message.type !== 'event') return;
+
+      const eventPayload = message.event as {
+        event_type?: unknown;
+        data?: { entity_id?: unknown; new_state?: HomeAssistantState | null };
+      } | undefined;
+      if (eventPayload?.event_type !== 'state_changed' || !eventPayload.data) return;
+      const entityId = eventPayload.data.entity_id;
+      if (typeof entityId !== 'string') return;
+
+      if (eventPayload.data.new_state === null) {
+        const nextEntities = removeHomeAssistantEntityState(this.homeEntities, entityId);
+        if (nextEntities.length !== this.homeEntities.length) {
+          this.homeEntities = nextEntities;
+          this.homeEntitiesLoaded = true;
+          this.notifyHomeEntityUpdates();
+        }
+        return;
+      }
+
+      const state = eventPayload.data.new_state;
+      if (!state || state.entity_id !== entityId) return;
+      const nextEntities = upsertHomeAssistantEntityState(this.homeEntities, state, this.homeAssistantRegistries);
+      if (nextEntities !== this.homeEntities) {
+        this.homeEntities = nextEntities;
+        this.homeEntitiesLoaded = true;
+        this.notifyHomeEntityUpdates();
+      }
+    });
+
+    socket.addEventListener('error', () => {
+      try { socket.close(); } catch { /* ignore socket shutdown errors */ }
+    });
+    socket.addEventListener('close', () => {
+      if (this.homeAssistantStateSocket === socket) this.homeAssistantStateSocket = null;
+      this.scheduleHomeAssistantReconnect();
+    });
   }
 
   private createPendingHomeAssistantControl(entity: HomeEntity): {
@@ -443,13 +609,19 @@ export class McpHubManager {
         throw new Error('Home Assistant returned a different entity than the confirmed target. No power was cut.');
       }
       if (currentState.state !== 'on') {
+        this.homeEntities = upsertHomeAssistantEntityState(
+          this.homeEntities,
+          currentState,
+          this.homeAssistantRegistries
+        );
+        this.notifyHomeEntityUpdates();
         this.pendingHomeAssistantControls.delete(id);
-        const [normalized] = normalizeHomeAssistantStates([currentState]);
+        const updated = this.homeEntities.find((item) => item.entityId === pending.entityId);
         return {
           confirmed: true,
           alreadyOff: true,
           message: `${pending.entityName} is already off; no power command was sent.`,
-          ...(normalized ? { updated: normalized } : {}),
+          ...(updated ? { updated } : {}),
         };
       }
 
@@ -458,15 +630,28 @@ export class McpHubManager {
         method: 'POST',
         body: JSON.stringify(serviceCall.serviceData),
       });
-      const refreshed = await this.discoverLiveHomeEntities();
+      const { state: refreshedState, confirmed: stateConfirmed } = await this.waitForHomeAssistantState(
+        pending.entityId,
+        (state) => state.state === 'off'
+      );
+      if (stateConfirmed && refreshedState) {
+        this.homeEntities = upsertHomeAssistantEntityState(
+          this.homeEntities,
+          refreshedState,
+          this.homeAssistantRegistries
+        );
+        this.homeEntitiesLoaded = true;
+        this.notifyHomeEntityUpdates();
+      }
       const updated = this.homeEntities.find((item) => item.entityId === pending.entityId);
       this.pendingHomeAssistantControls.delete(id);
       return {
         confirmed: true,
         turnedOff: true,
+        stateConfirmed,
         warning: pending.warning,
         updated,
-        entityCount: refreshed.entities.length,
+        entityCount: this.homeEntities.length,
       };
     } catch (error) {
       pending.confirming = false;
@@ -482,10 +667,11 @@ export class McpHubManager {
     const rawStates = (await this.fetchLiveHa('/api/states')) as HomeAssistantState[];
     const baseUrl = process.env.HOME_ASSISTANT_URL!.trim();
     const token = process.env.HOME_ASSISTANT_TOKEN!.trim();
-    let registries: HomeAssistantRegistries = {};
+    let registries: HomeAssistantRegistries = this.homeAssistantRegistries;
     let registryWarning: string | undefined;
     try {
       registries = await fetchHomeAssistantRegistries(baseUrl, token);
+      this.homeAssistantRegistries = registries;
     } catch (error) {
       registryWarning = error instanceof Error
         ? `Area metadata could not be loaded: ${error.message}`
@@ -499,6 +685,8 @@ export class McpHubManager {
       .sort((a, b) => a.localeCompare(b));
     this.homeEntities = entities;
     this.homeEntitiesLoaded = true;
+    this.notifyHomeEntityUpdates();
+    this.startHomeAssistantStateSubscription();
     return { entities, scenes, ...(registryWarning ? { registryWarning } : {}) };
   }
 
@@ -646,29 +834,44 @@ export class McpHubManager {
             body: JSON.stringify(serviceCall.serviceData),
           });
 
-          const refreshedState = (await this.fetchLiveHa(
-            `/api/states/${encodeURIComponent(entityId)}`
-          )) as HomeAssistantState;
-          const [normalized] = normalizeHomeAssistantStates([refreshedState]);
-          if (!normalized) throw new Error('Home Assistant did not return the updated entity state.');
-
-          const updated: HomeEntity = {
-            ...normalized,
-            ...(previous.areaId ? { areaId: previous.areaId } : {}),
-            ...(previous.deviceName ? { deviceName: previous.deviceName } : {}),
-            ...(previous.safetyClass ? { safetyClass: previous.safetyClass } : {}),
-            ...(previous.requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
-            room: previous.room || normalized.room,
+          const matchesExpectedState = (state: HomeAssistantState): boolean => {
+            if (effectiveAction === 'turn_on' || effectiveAction === 'turn_off') {
+              if (state.state !== (effectiveAction === 'turn_on' ? 'on' : 'off')) return false;
+              if (previous.domain === 'light' && brightness !== undefined && brightness > 0) {
+                const rawBrightness = Number(state.attributes?.brightness);
+                return Number.isFinite(rawBrightness)
+                  && Math.abs(Math.round((rawBrightness / 255) * 100) - brightness) <= 1;
+              }
+              return true;
+            }
+            if (effectiveAction === 'lock') return state.state === 'locked';
+            if (effectiveAction === 'unlock') return state.state === 'unlocked';
+            if (effectiveAction === 'set_temperature' && targetTemperature !== undefined) {
+              const reportedTarget = Number(state.attributes?.temperature);
+              return Number.isFinite(reportedTarget) && Math.abs(reportedTarget - targetTemperature) < 0.1;
+            }
+            return true;
           };
-          this.homeEntities = [
-            ...this.homeEntities.filter((entity) => entity.entityId !== entityId),
-            updated,
-          ].sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
+          const { state: refreshedState, confirmed } = await this.waitForHomeAssistantState(
+            entityId,
+            matchesExpectedState
+          );
+
+          if (confirmed && refreshedState) {
+            this.homeEntities = upsertHomeAssistantEntityState(
+              this.homeEntities,
+              refreshedState,
+              this.homeAssistantRegistries
+            );
+            this.homeEntitiesLoaded = true;
+            this.notifyHomeEntityUpdates();
+          }
+          const updated = this.homeEntities.find((entity) => entity.entityId === entityId) || previous;
 
           return {
             content: [{
               type: 'text',
-              text: JSON.stringify({ updated, allEntities: this.homeEntities }),
+              text: JSON.stringify({ updated, allEntities: this.homeEntities, stateConfirmed: confirmed }),
             }],
           };
         }
@@ -714,6 +917,7 @@ export class McpHubManager {
           entity.state = 'unlocked';
         }
 
+        this.notifyHomeEntityUpdates();
         return {
           content: [{
             type: 'text',
@@ -1693,6 +1897,16 @@ export class McpHubManager {
   }
 
   async close(): Promise<void> {
+    this.homeAssistantSubscriptionStopped = true;
+    if (this.homeAssistantReconnectTimer) {
+      clearTimeout(this.homeAssistantReconnectTimer);
+      this.homeAssistantReconnectTimer = null;
+    }
+    const homeAssistantSocket = this.homeAssistantStateSocket;
+    this.homeAssistantStateSocket = null;
+    try { homeAssistantSocket?.close(); } catch { /* ignore WebSocket shutdown errors */ }
+    this.homeAssistantListeners.clear();
+
     for (const entry of this.servers.values()) {
       if (entry.client) {
         try {
