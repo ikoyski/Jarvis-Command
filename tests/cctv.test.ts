@@ -567,7 +567,7 @@ test('CCTV stream gate expands and contracts with the discovered camera inventor
     const signal = init?.signal;
     return new Response(new ReadableStream<Uint8Array>({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode('--frameboundary\\r\\n'));
+        controller.enqueue(new TextEncoder().encode('--frameboundary\r\n'));
         signal?.addEventListener('abort', () => {
           upstreamAbortCount += 1;
           try { controller.close(); } catch { /* stream may already be cancelled */ }
