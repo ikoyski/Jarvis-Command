@@ -40,6 +40,12 @@ export function resolveCctvMaxConcurrentStreams(raw: string | undefined = proces
   return Math.min(MAX_CONCURRENT_STREAMS, Math.max(1, Math.floor(value)));
 }
 
+export function resolveCctvEffectiveStreamLimit(cameraCount: number, capacity = resolveCctvMaxConcurrentStreams()): number {
+  const availableCameras = Number.isFinite(cameraCount) ? Math.max(0, Math.floor(cameraCount)) : 0;
+  const safeCapacity = Number.isFinite(capacity) ? Math.max(0, Math.floor(capacity)) : DEFAULT_MAX_CONCURRENT_STREAMS;
+  return Math.min(availableCameras, safeCapacity);
+}
+
 function readHaConfig(): HaConfig | null {
   const rawUrl = process.env.HOME_ASSISTANT_URL?.trim();
   const token = process.env.HOME_ASSISTANT_TOKEN?.trim();
@@ -336,6 +342,7 @@ export interface CctvDeps {
   isAuthenticated: (req: Request) => boolean;
   fetchImpl?: typeof fetch;
   maxConcurrentStreams?: number;
+  inventoryCacheMs?: number;
   log?: (message: string) => void;
   createWebSocket?: (url: string) => WebSocket;
 }
@@ -343,9 +350,12 @@ export interface CctvDeps {
 export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
   const fetchImpl = deps.fetchImpl || fetch;
   const createWebSocket = deps.createWebSocket || ((url: string) => new WebSocket(url));
-  const maxConcurrentStreams = deps.maxConcurrentStreams === undefined
+  const maxStreamCapacity = deps.maxConcurrentStreams === undefined
     ? resolveCctvMaxConcurrentStreams()
     : Math.min(MAX_CONCURRENT_STREAMS, Math.max(1, Math.floor(deps.maxConcurrentStreams)));
+  const inventoryCacheMs = Number.isFinite(deps.inventoryCacheMs)
+    ? Math.max(0, Math.floor(deps.inventoryCacheMs as number))
+    : CCTV_INVENTORY_CACHE_MS;
   const log = deps.log || (() => undefined);
   let activeStreams = 0;
   const hlsSessions = new Map<string, CctvHlsSession>();
@@ -353,6 +363,9 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
   let inventoryCache: { baseUrl: string; expiresAt: number; cameras: CctvCamera[] } | null = null;
   let inventoryRequest: Promise<CctvCamera[]> | null = null;
   let inventoryRequestBaseUrl = '';
+
+  const getCachedCameraInventory = (config: HaConfig): CctvCamera[] =>
+    inventoryCache?.baseUrl === config.baseUrl ? inventoryCache.cameras : [];
 
   const getCameraInventory = async (config: HaConfig): Promise<CctvCamera[]> => {
     if (inventoryCache && inventoryCache.baseUrl === config.baseUrl && inventoryCache.expiresAt > Date.now()) return inventoryCache.cameras;
@@ -368,7 +381,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
         });
         if (!response.ok) throw new Error('Home Assistant returned HTTP ' + response.status + ' while loading camera entities.');
         const cameras = buildCctvCameraInventory(await response.json() as unknown);
-        inventoryCache = { baseUrl: config.baseUrl, expiresAt: Date.now() + CCTV_INVENTORY_CACHE_MS, cameras };
+        inventoryCache = { baseUrl: config.baseUrl, expiresAt: Date.now() + inventoryCacheMs, cameras };
         return cameras;
       } finally {
         clearTimeout(timeout);
@@ -386,7 +399,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
     }
   };
 
-  const requireKnownCamera = async (entityId: string, config: HaConfig, res: Response): Promise<boolean> => {
+  const getKnownCameraInventory = async (entityId: string, config: HaConfig, res: Response): Promise<CctvCamera[] | null> => {
     let cameras: CctvCamera[];
     try {
       cameras = await getCameraInventory(config);
@@ -394,40 +407,78 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       const message = error instanceof Error ? error.message : 'Unknown Home Assistant inventory error.';
       log('[cctv] camera inventory lookup failed (' + message + ')');
       res.status(502).json({ error: 'Unable to discover camera entities from Home Assistant.', unavailable: true });
-      return false;
+      return null;
     }
-    if (cameras.some(camera => camera.entityId === entityId)) return true;
+    if (cameras.some(camera => camera.entityId === entityId)) return cameras;
     res.status(404).json({ error: 'Unknown or unavailable Home Assistant camera entity.' });
-    return false;
+    return null;
   };
 
   app.get('/api/cctv/cameras', gate, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const config = readHaConfig();
     if (!config) {
-      res.json({ cameras: [], configured: false, maxConcurrentStreams });
+      res.json({
+        cameras: [],
+        configured: false,
+        cameraCount: 0,
+        maxConcurrentStreams: 0,
+        maxStreamCapacity,
+      });
       return;
     }
     try {
       const cameras = await getCameraInventory(config);
-      res.json({ cameras, configured: true, maxConcurrentStreams });
+      res.json({
+        cameras,
+        configured: true,
+        cameraCount: cameras.length,
+        maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity),
+        maxStreamCapacity,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown Home Assistant inventory error.';
+      const cameraCount = getCachedCameraInventory(config).length;
       log('[cctv] camera inventory request failed (' + message + ')');
-      res.status(502).json({ error: 'Unable to discover camera entities from Home Assistant.', unavailable: true, configured: true, cameras: [], maxConcurrentStreams });
+      res.status(502).json({
+        error: 'Unable to discover camera entities from Home Assistant.',
+        unavailable: true,
+        configured: true,
+        cameras: [],
+        cameraCount,
+        maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameraCount, maxStreamCapacity),
+        maxStreamCapacity,
+      });
     }
   });
 
   app.get('/api/cctv/status', gate, async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const config = readHaConfig();
-    const haStatus: HaStatus = config ? await verifyHaBearer(fetchImpl, config) : 'not_configured';
+    let cameras: CctvCamera[] = [];
+    let inventoryAvailable = config === null;
+    const haStatusPromise: Promise<HaStatus> = config ? verifyHaBearer(fetchImpl, config) : Promise.resolve('not_configured');
+    const inventoryPromise: Promise<CctvCamera[]> = config
+      ? getCameraInventory(config).then(result => {
+          inventoryAvailable = true;
+          return result;
+        }).catch(error => {
+          const message = error instanceof Error ? error.message : 'Unknown Home Assistant inventory error.';
+          log('[cctv] camera inventory status lookup failed (' + message + ')');
+          return getCachedCameraInventory(config);
+        })
+      : Promise.resolve([]);
+    const [haStatus, inventory] = await Promise.all([haStatusPromise, inventoryPromise]);
+    cameras = inventory;
     pruneHlsSessions(hlsSessions);
     res.json({
       configured: config !== null,
       haStatus,
+      inventoryAvailable,
+      cameraCount: cameras.length,
       activeStreams: activeStreams + hlsSessions.size,
-      maxConcurrentStreams,
+      maxConcurrentStreams: resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity),
+      maxStreamCapacity,
     });
   });
 
@@ -438,7 +489,9 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       res.status(503).json({ error: 'Home Assistant is not configured.', unavailable: true });
       return;
     }
-    if (!(await requireKnownCamera(entityId, config, res))) return;
+    const cameras = await getKnownCameraInventory(entityId, config, res);
+    if (!cameras) return;
+    const maxConcurrentStreams = resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity);
 
     pruneHlsSessions(hlsSessions);
     if (activeStreams + hlsSessions.size >= maxConcurrentStreams) {
@@ -612,7 +665,7 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       res.status(503).json({ error: 'Home Assistant is not configured.', unavailable: true });
       return;
     }
-    if (!(await requireKnownCamera(entityId, config, res))) return;
+    if (!(await getKnownCameraInventory(entityId, config, res))) return;
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), CCTV_SNAPSHOT_TIMEOUT_MS);
@@ -658,7 +711,9 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       res.status(503).json({ error: 'Home Assistant is not configured.', unavailable: true });
       return;
     }
-    if (!(await requireKnownCamera(entityId, config, res))) return;
+    const cameras = await getKnownCameraInventory(entityId, config, res);
+    if (!cameras) return;
+    const maxConcurrentStreams = resolveCctvEffectiveStreamLimit(cameras.length, maxStreamCapacity);
     pruneHlsSessions(hlsSessions);
     if (activeStreams + hlsSessions.size >= maxConcurrentStreams) {
       res.setHeader('Retry-After', '2');
