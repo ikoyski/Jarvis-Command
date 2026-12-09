@@ -4,12 +4,11 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { test } from 'node:test';
 import { buildCctvCameraInventory, CCTV_CAMERA_OVERRIDES, getCctvCamerasForSite, isValidCctvEntityId } from '../src/config/cctv.ts';
-import { CCTV_HLS_SESSION_TTL_MS, CCTV_SNAPSHOT_TIMEOUT_MS, CCTV_STREAM_STARTUP_TIMEOUT_MS, registerCctvRoutes, resolveCctvEffectiveStreamLimit, resolveCctvMaxConcurrentStreams } from '../server/cctv.ts';
+import { CCTV_HLS_SESSION_TTL_MS, CCTV_SNAPSHOT_TIMEOUT_MS, CCTV_STREAM_STARTUP_TIMEOUT_MS, registerCctvRoutes, resolveCctvEffectiveStreamLimit } from '../server/cctv.ts';
 import { parsePresentWebUiArgs, PRESENT_WEBUI_JSON_SCHEMA } from '../server/agentOrchestrator.ts';
 
 async function withCctvServer(
   options: {
-    maxConcurrentStreams?: number;
     inventoryCacheMs?: number;
     cameraStates?: () => unknown[];
     fetchImpl?: typeof fetch;
@@ -29,7 +28,6 @@ async function withCctvServer(
   };
   registerCctvRoutes(app, {
     isAuthenticated: req => req.header('x-test-session') === 'approved',
-    maxConcurrentStreams: options.maxConcurrentStreams,
     inventoryCacheMs: options.inventoryCacheMs,
     fetchImpl,
     log: options.log,
@@ -90,23 +88,14 @@ test('CCTV abandoned HLS sessions have a short inactivity lease', () => {
   assert.equal(CCTV_HLS_SESSION_TTL_MS, 30_000);
 });
 
-test('CCTV stream capacity defaults to sixteen and clamps configured ceilings', () => {
-  assert.equal(resolveCctvMaxConcurrentStreams(''), 16);
-  assert.equal(resolveCctvMaxConcurrentStreams('4'), 4);
-  assert.equal(resolveCctvMaxConcurrentStreams('12'), 12);
-  assert.equal(resolveCctvMaxConcurrentStreams('0'), 1);
-  assert.equal(resolveCctvMaxConcurrentStreams('99'), 16);
-  assert.equal(resolveCctvMaxConcurrentStreams('invalid'), 16);
-});
-
-test('CCTV effective stream limit follows discovered camera count up to the configured ceiling', () => {
-  assert.equal(resolveCctvEffectiveStreamLimit(0, 16), 0);
-  assert.equal(resolveCctvEffectiveStreamLimit(10, 16), 10);
-  assert.equal(resolveCctvEffectiveStreamLimit(13, 16), 13);
-  assert.equal(resolveCctvEffectiveStreamLimit(16, 16), 16);
-  assert.equal(resolveCctvEffectiveStreamLimit(20, 16), 16);
-  assert.equal(resolveCctvEffectiveStreamLimit(-2, 16), 0);
-  assert.equal(resolveCctvEffectiveStreamLimit(Number.NaN, 16), 0);
+test('CCTV effective stream limit always follows the discovered camera count', () => {
+  assert.equal(resolveCctvEffectiveStreamLimit(0), 0);
+  assert.equal(resolveCctvEffectiveStreamLimit(10), 10);
+  assert.equal(resolveCctvEffectiveStreamLimit(13), 13);
+  assert.equal(resolveCctvEffectiveStreamLimit(16), 16);
+  assert.equal(resolveCctvEffectiveStreamLimit(24), 24);
+  assert.equal(resolveCctvEffectiveStreamLimit(-2), 0);
+  assert.equal(resolveCctvEffectiveStreamLimit(Number.NaN), 0);
 });
 
 test('present_webui schema permits the CCTV viewer kind', () => {
@@ -138,12 +127,11 @@ test('CCTV inventory endpoint enforces the authenticated Jarvis session', async 
     assert.equal(denied.status, 401);
     const allowed = await fetch(baseUrl + '/api/cctv/cameras', { headers: authHeaders });
     assert.equal(allowed.status, 200);
-    const data = await allowed.json() as { cameras: unknown[]; configured: boolean; cameraCount: number; maxConcurrentStreams: number; maxStreamCapacity: number };
+    const data = await allowed.json() as { cameras: unknown[]; configured: boolean; cameraCount: number; maxConcurrentStreams: number };
     assert.equal(data.cameras.length, 0);
     assert.equal(data.configured, false);
     assert.equal(data.cameraCount, 0);
     assert.equal(data.maxConcurrentStreams, 0);
-    assert.equal(data.maxStreamCapacity, 16);
   });
 });
 
@@ -155,14 +143,13 @@ test('CCTV inventory endpoint discovers additional Home Assistant Generic Camera
     await withCctvServer({}, async baseUrl => {
       const response = await fetch(baseUrl + '/api/cctv/cameras', { headers: authHeaders });
       assert.equal(response.status, 200);
-      const data = await response.json() as { cameras: Array<{ entityId: string; name: string; site: string }>; configured: boolean; cameraCount: number; maxConcurrentStreams: number; maxStreamCapacity: number };
+      const data = await response.json() as { cameras: Array<{ entityId: string; name: string; site: string }>; configured: boolean; cameraCount: number; maxConcurrentStreams: number };
       assert.equal(data.configured, true);
       assert.equal(data.cameras.length, 12);
       assert.equal(data.cameras.find(camera => camera.entityId === 'camera.lot_7_outside_2')?.site, 'lot-7');
       assert.equal(data.cameras.find(camera => camera.entityId === 'camera.lot_1_garage_outside')?.site, 'lot-1');
       assert.equal(data.cameraCount, 12);
       assert.equal(data.maxConcurrentStreams, 12);
-      assert.equal(data.maxStreamCapacity, 16);
     });
   } finally {
     if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL; else process.env.HOME_ASSISTANT_URL = oldUrl;
@@ -190,7 +177,6 @@ test('CCTV stream limit increases and decreases with the live Home Assistant inv
       const initial = await readLimit();
       assert.equal(initial.cameraCount, 12);
       assert.equal(initial.maxConcurrentStreams, 12);
-      assert.equal(initial.maxStreamCapacity, 16);
 
       cameraStates = [
         ...cameraStates,
@@ -596,7 +582,6 @@ test('CCTV stream gate expands and contracts with the discovered camera inventor
 
   try {
     await withCctvServer({
-      maxConcurrentStreams: 16,
       inventoryCacheMs: 0,
       cameraStates: () => cameraStates,
       fetchImpl,
@@ -675,7 +660,12 @@ test('CCTV global stream limit returns HTTP 429 and aborts an upstream stream on
     });
   };
   try {
-    await withCctvServer({ fetchImpl, maxConcurrentStreams: 1 }, async baseUrl => {
+    await withCctvServer({
+      fetchImpl,
+      cameraStates: () => [TEST_HA_CAMERA_STATES.find(item =>
+        (item as { entity_id?: string }).entity_id === CCTV_CAMERA_OVERRIDES[0].entityId
+      )!],
+    }, async baseUrl => {
       const controller = new AbortController();
       const first = await fetch(
         baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERA_OVERRIDES[0].entityId) + '/stream',
