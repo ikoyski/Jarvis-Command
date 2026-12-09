@@ -1,4 +1,5 @@
 import { ChevronDown, KeyRound, Play, Plus, RefreshCw, Server, Trash2, Wrench } from 'lucide-react';
+import { ClaudeCodeConfigPanel } from './ClaudeCodeConfigPanel.tsx';
 import { MediaStackConfigPanel } from './MediaStackConfigPanel.tsx';
 import { Fragment, useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
@@ -6,11 +7,12 @@ import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
 interface McpHubViewProps {
   servers: McpServerSummary[];
   recentLogs: ToolExecutionLog[];
+  claudeMcpConfig: Record<string, unknown>;
   onRefresh: () => Promise<void>;
   onCallTool: (toolName: string, args: Record<string, unknown>) => Promise<unknown>;
 }
 
-export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHubViewProps) {
+export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, onCallTool }: McpHubViewProps) {
   const [name, setName] = useState('');
   const [transport, setTransport] = useState<
     'streamable-http' | 'stateless-http' | 'sse' | 'stdio-config'
@@ -652,6 +654,8 @@ export function McpHubView({ servers, recentLogs, onRefresh, onCallTool }: McpHu
               {submitting ? 'Connecting...' : 'Connect MCP Server'}
             </button>
           </form>
+
+          <ClaudeCodeConfigPanel config={claudeMcpConfig} />
 
           <div className="p-5 rounded-xl border ui-surface space-y-4">
             <div className="flex items-center gap-2">

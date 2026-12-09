@@ -743,6 +743,7 @@ export default function App() {
         <McpHubView
           servers={servers}
           recentLogs={recentLogs}
+          claudeMcpConfig={claudeMcpConfig}
           onRefresh={() => refreshStatus()}
           onCallTool={handleCallMcpTool}
         />
@@ -752,7 +753,6 @@ export default function App() {
         <EngineConfigView
           status={engineStatus}
           preferredMode={preferredMode}
-          claudeMcpConfig={claudeMcpConfig}
           autoProviderOrder={autoProviderOrder}
           onChangeAutoProviderOrder={setAutoProviderOrder}
           lastRuntime={lastRuntime}
