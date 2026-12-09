@@ -81,12 +81,13 @@ test('CCTV abandoned HLS sessions have a short inactivity lease', () => {
   assert.equal(CCTV_HLS_SESSION_TTL_MS, 30_000);
 });
 
-test('CCTV concurrency defaults to twelve and supports a configurable limit up to sixteen', () => {
-  assert.equal(resolveCctvMaxConcurrentStreams(''), 12);
+test('CCTV concurrency defaults to sixteen and supports a configurable limit up to sixteen', () => {
+  assert.equal(resolveCctvMaxConcurrentStreams(''), 16);
   assert.equal(resolveCctvMaxConcurrentStreams('4'), 4);
+  assert.equal(resolveCctvMaxConcurrentStreams('12'), 12);
   assert.equal(resolveCctvMaxConcurrentStreams('0'), 1);
   assert.equal(resolveCctvMaxConcurrentStreams('99'), 16);
-  assert.equal(resolveCctvMaxConcurrentStreams('invalid'), 12);
+  assert.equal(resolveCctvMaxConcurrentStreams('invalid'), 16);
 });
 
 test('present_webui schema permits the CCTV viewer kind', () => {
