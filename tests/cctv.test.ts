@@ -672,7 +672,7 @@ test('CCTV global stream limit returns HTTP 429 and aborts an upstream stream on
       );
       assert.equal(first.status, 200);
       const second = await fetch(
-        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERA_OVERRIDES[1].entityId) + '/stream',
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERA_OVERRIDES[0].entityId) + '/stream',
         { headers: authHeaders }
       );
       assert.equal(second.status, 429);
