@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Application, NextFunction, Request, Response } from 'express';
 import { buildCctvCameraInventory, type CctvCamera } from '../src/config/cctv.ts';
 
-const DEFAULT_MAX_CONCURRENT_STREAMS = 12;
+const DEFAULT_MAX_CONCURRENT_STREAMS = 16;
 const MAX_CONCURRENT_STREAMS = 16;
 const CCTV_INVENTORY_CACHE_MS = 15_000;
 const CCTV_INVENTORY_TIMEOUT_MS = 10_000;
