@@ -247,6 +247,22 @@ export default function App() {
   }, [refreshStatus]);
 
   useEffect(() => {
+    if (activeWebUi?.kind !== 'home_dashboard' || typeof EventSource === 'undefined') return;
+
+    const stream = new EventSource('/api/home-assistant/events');
+    stream.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as { homeEntities?: HomeEntity[] };
+        if (Array.isArray(data.homeEntities)) setHomeEntities(data.homeEntities);
+      } catch {
+        // Ignore malformed or partial event payloads and keep the last confirmed state.
+      }
+    };
+
+    return () => stream.close();
+  }, [activeWebUi?.kind]);
+
+  useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme;
     root.classList.toggle('dark', isDarkTheme(theme));
