@@ -586,7 +586,18 @@ export function registerCctvRoutes(app: Application, deps: CctvDeps): void {
       }
       if (!upstream.ok || !upstream.body) {
         try { await upstream.body?.cancel(); } catch { /* ignore */ }
-        if (!res.destroyed) res.status(upstream.status || 502).json({ error: 'Home Assistant HLS resource is unavailable.' });
+        const retryAfter = upstream.headers.get('retry-after');
+        if (retryAfter) res.setHeader('Retry-After', retryAfter);
+        if (upstream.status === 429) {
+          log('[cctv] Home Assistant rate-limited HLS resource: ' + session.entityId + ' (HTTP 429)');
+        }
+        if (!res.destroyed) {
+          res.status(upstream.status || 502).json({
+            error: upstream.status === 429
+              ? 'Home Assistant rate-limited this HLS resource.'
+              : 'Home Assistant HLS resource is unavailable.',
+          });
+        }
         return;
       }
 
