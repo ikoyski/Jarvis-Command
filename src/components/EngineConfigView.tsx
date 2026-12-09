@@ -1,12 +1,10 @@
-import { ArrowDown, ArrowUp, Check, Copy, Cpu, Terminal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Cpu } from 'lucide-react';
 import { normalizeAgentRuntimeLabel, type AiProviderId } from '../types/providers.ts';
-import { useState } from 'react';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
 interface EngineConfigViewProps {
   status: AgentEngineStatus | null;
   preferredMode: EngineMode;
-  claudeMcpConfig: Record<string, unknown>;
   onChangeMode: (mode: EngineMode) => void;
   autoProviderOrder: AiProviderId[];
   onChangeAutoProviderOrder: (order: AiProviderId[]) => void;
@@ -64,25 +62,11 @@ const ENGINE_OPTIONS: Array<{
 export function EngineConfigView({
   status,
   preferredMode,
-  claudeMcpConfig,
   onChangeMode,
   autoProviderOrder,
   onChangeAutoProviderOrder,
   lastRuntime,
 }: EngineConfigViewProps) {
-  const [copied, setCopied] = useState(false);
-  const configText = JSON.stringify(claudeMcpConfig, null, 2);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(configText);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore clipboard permissions error
-    }
-  };
-
   return (
     <div className="max-w-[1200px] mx-auto space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b ui-border">
@@ -194,7 +178,7 @@ export function EngineConfigView({
         <div className="p-5 rounded-xl border ui-surface space-y-2"><h2 className="text-base font-semibold ui-text-primary">Web Research Executor</h2><div className="flex items-center justify-between gap-3"><span className="text-sm ui-text-primary">Jarvis-managed research</span><span className="text-xs ui-status-ok">Active strategy</span></div><p className="text-xs ui-text-muted">Jarvis orchestrates queries, source extraction, comparison, and synthesis. Research execution is independent from the selected search provider.</p></div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="max-w-3xl">
         <div className="p-5 rounded-xl border ui-surface space-y-4">
           <h2 className="text-base font-semibold ui-text-primary">Host & LAN Connections</h2>
           <div className="divide-y ui-border text-xs">
@@ -251,31 +235,6 @@ export function EngineConfigView({
           </p>
         </div>
 
-        <div className="p-5 rounded-xl border ui-surface space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 ui-accent-text" />
-              <h2 className="text-base font-semibold ui-text-primary">
-                Generated Claude Code .mcp.json
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="px-3 py-1.5 text-xs font-medium rounded-md border ui-control flex items-center gap-1.5"
-            >
-              {copied ? (
-                <Check className="w-3.5 h-3.5 ui-status-ok" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              <span>{copied ? 'Copied' : 'Copy JSON'}</span>
-            </button>
-          </div>
-          <pre className="p-4 rounded-lg border ui-code text-xs font-mono overflow-x-auto max-h-60">
-            <code>{configText}</code>
-          </pre>
-        </div>
       </div>
     </div>
   );
