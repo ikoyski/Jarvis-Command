@@ -11,15 +11,20 @@ import {
 interface CctvInventoryResponse {
   cameras: CctvCamera[];
   configured: boolean;
+  cameraCount: number;
   maxConcurrentStreams: number;
+  maxStreamCapacity: number;
   error?: string;
 }
 
 interface CctvBackendStatus {
   configured: boolean;
   haStatus: 'not_configured' | 'connected' | 'unauthorized' | 'unavailable';
+  inventoryAvailable: boolean;
+  cameraCount: number;
   activeStreams: number;
   maxConcurrentStreams: number;
+  maxStreamCapacity: number;
 }
 
 interface CctvViewerProps {
@@ -42,6 +47,26 @@ interface CctvHlsSessionResponse {
   url: string;
 }
 
+const MAX_RETRY_AFTER_MS = 5 * 60_000;
+
+class CctvStreamStartError extends Error {
+  constructor(message: string, readonly retryAfterMs?: number) {
+    super(message);
+    this.name = 'CctvStreamStartError';
+  }
+}
+
+function parseRetryAfterMs(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(MAX_RETRY_AFTER_MS, seconds * 1_000);
+  }
+  const retryAt = Date.parse(value);
+  if (!Number.isFinite(retryAt)) return undefined;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, retryAt - Date.now()));
+}
+
 async function startCctvHlsSession(entityId: string, signal: AbortSignal): Promise<CctvHlsSessionResponse> {
   const response = await fetch('/api/cctv/cameras/' + encodeURIComponent(entityId) + '/hls', {
     method: 'POST',
@@ -51,7 +76,10 @@ async function startCctvHlsSession(entityId: string, signal: AbortSignal): Promi
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(result?.error || 'Could not start the camera stream.');
+    throw new CctvStreamStartError(
+      result?.error || 'Could not start the camera stream.',
+      parseRetryAfterMs(response.headers.get('retry-after'))
+    );
   }
   return await response.json() as CctvHlsSessionResponse;
 }
@@ -104,6 +132,7 @@ type CctvPlaybackState = 'connecting' | 'live' | 'reconnecting' | 'unsupported';
 const CCTV_STALL_TIMEOUT_MS = 45_000;
 const CCTV_BACKGROUND_RECONNECT_MS = 10_000;
 const CCTV_RECONNECT_MAX_DELAY_MS = 30_000;
+const CCTV_INVENTORY_REFRESH_MS = 30_000;
 
 function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -146,7 +175,7 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
       closeCctvHlsSession(activeStreamId);
     };
 
-    const scheduleReconnect = () => {
+    const scheduleReconnect = (retryAfterMs = 0) => {
       if (disposed || unsupported || reconnectTimer !== null) return;
 
       setPlaybackState('reconnecting');
@@ -156,10 +185,11 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
       }
       stopCurrentAttempt();
 
-      const delay = Math.min(
+      const backoffDelay = Math.min(
         1_000 * (2 ** Math.min(retryCount, 5)),
         CCTV_RECONNECT_MAX_DELAY_MS
       );
+      const delay = Math.max(backoffDelay, retryAfterMs);
       retryCount += 1;
       setRetryAttempt(retryCount);
 
@@ -264,7 +294,8 @@ function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
         }
       } catch (error) {
         if (!disposed && !(error instanceof Error && error.name === 'AbortError')) {
-          scheduleReconnect();
+          const retryAfterMs = error instanceof CctvStreamStartError ? error.retryAfterMs : undefined;
+          scheduleReconnect(retryAfterMs);
         }
       }
     };
@@ -482,6 +513,12 @@ export function CctvViewer({
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
   const statusRequestInFlight = useRef(false);
+  const camerasRef = useRef<CctvCamera[]>([]);
+  const inventoryInitializedRef = useRef(false);
+  const siteFilterRef = useRef(siteFilter);
+  const displayCountRef = useRef(displayCount);
+  siteFilterRef.current = siteFilter;
+  displayCountRef.current = displayCount;
   const [retryVersions, setRetryVersions] = useState<Record<string, number>>({});
   const [snapshotCamera, setSnapshotCamera] = useState<string | null>(null);
 
@@ -541,38 +578,95 @@ export function CctvViewer({
   }, [refreshStatus]);
 
   useEffect(() => {
-    const controller = new AbortController();
+    let disposed = false;
+    let requestInFlight = false;
+    let activeController: AbortController | null = null;
+    inventoryInitializedRef.current = false;
+
     const loadInventory = async () => {
-      setInventoryLoading(true);
+      if (disposed || requestInFlight) return;
+      requestInFlight = true;
+      const controller = new AbortController();
+      activeController = controller;
+      if (!inventoryInitializedRef.current) setInventoryLoading(true);
       setInventoryError(null);
+
       try {
-        const response = await fetch('/api/cctv/cameras', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        const response = await fetch('/api/cctv/cameras', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         const data = await response.json().catch(() => null) as CctvInventoryResponse | null;
-        if (!response.ok || !Array.isArray(data?.cameras)) throw new Error(data?.error || 'Could not load the Home Assistant camera inventory.');
+        if (!response.ok || !Array.isArray(data?.cameras)) {
+          throw new Error(data?.error || 'Could not load the Home Assistant camera inventory.');
+        }
+
         const discovered = data.cameras.filter(camera =>
           camera && typeof camera.entityId === 'string' && typeof camera.name === 'string' &&
           ['lot-1', 'lot-7', 'other'].includes(camera.site)
         );
+        const currentSite = siteFilterRef.current;
+        const available = getCctvCamerasForSite(discovered, currentSite);
+
+        if (!inventoryInitializedRef.current) {
+          setSelected(normalizeCctvSelection(initialSelectedCameras, currentSite, discovered));
+          setDisplayCount(clampDisplayCount(
+            initialDisplayCount === 0 ? available.length : initialDisplayCount,
+            available.length
+          ));
+          const requestedFocus = initialFocusedCamera
+            ? discovered.find(camera => camera.entityId === initialFocusedCamera)
+            : undefined;
+          setFocusedCamera(requestedFocus?.entityId || null);
+          inventoryInitializedRef.current = true;
+        } else {
+          const previousCount = getCctvCamerasForSite(camerasRef.current, currentSite).length;
+          const wasShowingAll = displayCountRef.current === previousCount;
+          setSelected(current => normalizeCctvSelection(current, currentSite, discovered));
+          setDisplayCount(current => wasShowingAll
+            ? available.length
+            : clampDisplayCount(current, available.length));
+          setFocusedCamera(current => current && discovered.some(camera => camera.entityId === current) ? current : null);
+          setSnapshotCamera(current => current && discovered.some(camera => camera.entityId === current) ? current : null);
+        }
+
+        camerasRef.current = discovered;
         setCameras(discovered);
-        const available = getCctvCamerasForSite(discovered, initialSiteFilter);
-        setSelected(normalizeCctvSelection(initialSelectedCameras, initialSiteFilter, discovered));
-        setDisplayCount(clampDisplayCount(initialDisplayCount === 0 ? available.length : initialDisplayCount, available.length));
-        const requestedFocus = initialFocusedCamera ? discovered.find(camera => camera.entityId === initialFocusedCamera) : undefined;
-        setFocusedCamera(requestedFocus?.entityId || null);
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!disposed && !controller.signal.aborted) {
           setInventoryError(error instanceof Error ? error.message : 'Camera inventory is unavailable.');
-          setCameras([]);
-          setSelected([]);
-          setFocusedCamera(null);
-          setDisplayCount(0);
+          if (!inventoryInitializedRef.current) {
+            camerasRef.current = [];
+            setCameras([]);
+            setSelected([]);
+            setFocusedCamera(null);
+            setDisplayCount(0);
+          }
         }
       } finally {
-        if (!controller.signal.aborted) setInventoryLoading(false);
+        if (!disposed && !controller.signal.aborted) setInventoryLoading(false);
+        if (activeController === controller) activeController = null;
+        requestInFlight = false;
       }
     };
+
+    const refreshWhenAvailable = () => {
+      if (document.visibilityState === 'visible') void loadInventory();
+    };
+
     void loadInventory();
-    return () => controller.abort();
+    const interval = window.setInterval(refreshWhenAvailable, CCTV_INVENTORY_REFRESH_MS);
+    document.addEventListener('visibilitychange', refreshWhenAvailable);
+    window.addEventListener('online', refreshWhenAvailable);
+
+    return () => {
+      disposed = true;
+      activeController?.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refreshWhenAvailable);
+      window.removeEventListener('online', refreshWhenAvailable);
+    };
   }, [initialDisplayCount, initialFocusedCamera, initialSelectedCameras, initialSiteFilter]);
 
   useEffect(() => {
@@ -591,6 +685,7 @@ export function CctvViewer({
 
   const changeSite = (nextSite: CctvSite) => {
     const nextCameras = getCctvCamerasForSite(cameras, nextSite);
+    siteFilterRef.current = nextSite;
     setSiteFilter(nextSite);
     setSelected(nextCameras.map(camera => camera.entityId));
     setDisplayCount(nextCameras.length);
@@ -659,6 +754,11 @@ export function CctvViewer({
           <span className="shrink-0 text-[10px] ui-text-muted">
             {inventoryLoading ? 'DISCOVERING CAMERAS…' : cameras.length + ' CAMERAS'}
           </span>
+          {status && (
+            <span className="shrink-0 text-[10px] ui-text-muted">
+              STREAMS {status.activeStreams}/{status.maxConcurrentStreams}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2">
