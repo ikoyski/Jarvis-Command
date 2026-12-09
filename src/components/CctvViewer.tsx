@@ -97,87 +97,226 @@ interface CctvHlsPlayerProps {
   entityId: string;
   name: string;
   focused: boolean;
-  onError: (entityId: string) => void;
 }
 
-function CctvHlsPlayer({ entityId, name, focused, onError }: CctvHlsPlayerProps) {
+type CctvPlaybackState = 'connecting' | 'live' | 'reconnecting' | 'unsupported';
+
+const CCTV_STALL_TIMEOUT_MS = 45_000;
+const CCTV_BACKGROUND_RECONNECT_MS = 10_000;
+const CCTV_RECONNECT_MAX_DELAY_MS = 30_000;
+
+function CctvHlsPlayer({ entityId, name, focused }: CctvHlsPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [playbackState, setPlaybackState] = useState<CctvPlaybackState>('connecting');
+  const [retryAttempt, setRetryAttempt] = useState(0);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
 
-    const controller = new AbortController();
     let disposed = false;
+    let unsupported = false;
     let streamId: string | null = null;
     let hls: Hls | null = null;
+    let sessionController: AbortController | null = null;
+    let reconnectTimer: number | null = null;
+    let watchdogTimer: number | null = null;
+    let stableTimer: number | null = null;
+    let hiddenAt: number | null = null;
+    let retryCount = 0;
+    let lastProgressAt = Date.now();
+    let lastVideoTime = video.currentTime;
 
-    const handleVideoError = () => {
-      if (!disposed) onError(entityId);
-    };
+    const stopCurrentAttempt = () => {
+      const controller = sessionController;
+      sessionController = null;
+      controller?.abort();
 
-    const start = async () => {
-      try {
-        const session = await startCctvHlsSession(entityId, controller.signal);
-        streamId = session.streamId;
-        activeCctvHlsSessions.add(streamId);
-        if (disposed) {
-          closeCctvHlsSession(streamId);
-          return;
-        }
+      const player = hls;
+      hls = null;
+      player?.destroy();
 
-        video.addEventListener('error', handleVideoError);
-        if (Hls.isSupported()) {
-          hls = new Hls({
-            enableWorker: true,
-            lowLatencyMode: true,
-            backBufferLength: 12,
-          });
-          hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (data.fatal && !disposed) onError(entityId);
-          });
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            void video.play().catch(() => undefined);
-          });
-          hls.loadSource(session.url);
-          hls.attachMedia(video);
-        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = session.url;
-          video.addEventListener('loadedmetadata', () => {
-            void video.play().catch(() => undefined);
-          }, { once: true });
-        } else {
-          onError(entityId);
-        }
-      } catch (error) {
-        if (!disposed && !(error instanceof Error && error.name === 'AbortError')) onError(entityId);
-      }
-    };
-
-    void start();
-    return () => {
-      disposed = true;
-      controller.abort();
-      video.removeEventListener('error', handleVideoError);
-      hls?.destroy();
       video.pause();
       video.removeAttribute('src');
       video.load();
-      closeCctvHlsSession(streamId);
+
+      const activeStreamId = streamId;
+      streamId = null;
+      closeCctvHlsSession(activeStreamId);
     };
-  }, [entityId, onError]);
+
+    const scheduleReconnect = () => {
+      if (disposed || unsupported || reconnectTimer !== null) return;
+
+      setPlaybackState('reconnecting');
+      stopCurrentAttempt();
+
+      const delay = Math.min(
+        1_000 * (2 ** Math.min(retryCount, 5)),
+        CCTV_RECONNECT_MAX_DELAY_MS
+      );
+      retryCount += 1;
+      setRetryAttempt(retryCount);
+
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        void start();
+      }, delay);
+    };
+
+    const markPlaybackLive = () => {
+      if (disposed) return;
+      lastProgressAt = Date.now();
+      lastVideoTime = video.currentTime;
+      setPlaybackState('live');
+
+      if (stableTimer !== null) window.clearTimeout(stableTimer);
+      stableTimer = window.setTimeout(() => {
+        retryCount = 0;
+        setRetryAttempt(0);
+      }, 15_000);
+    };
+
+    const handleTimeUpdate = () => {
+      if (video.currentTime > lastVideoTime + 0.05) {
+        lastVideoTime = video.currentTime;
+        lastProgressAt = Date.now();
+      }
+    };
+
+    const handleVideoError = () => scheduleReconnect();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now();
+        return;
+      }
+
+      const hiddenDuration = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      hiddenAt = null;
+      if (hiddenDuration >= CCTV_BACKGROUND_RECONNECT_MS) {
+        scheduleReconnect();
+      } else if (!video.paused) {
+        void video.play().catch(() => scheduleReconnect());
+      }
+    };
+
+    const handleOnline = () => scheduleReconnect();
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) scheduleReconnect();
+    };
+
+    const start = async () => {
+      if (disposed || unsupported) return;
+      setPlaybackState(retryCount === 0 ? 'connecting' : 'reconnecting');
+      lastProgressAt = Date.now();
+      lastVideoTime = video.currentTime;
+
+      const controller = new AbortController();
+      sessionController = controller;
+      try {
+        const session = await startCctvHlsSession(entityId, controller.signal);
+        if (disposed || sessionController !== controller) {
+          closeCctvHlsSession(session.streamId);
+          return;
+        }
+
+        streamId = session.streamId;
+        activeCctvHlsSessions.add(streamId);
+
+        if (Hls.isSupported()) {
+          const player = new Hls({
+            enableWorker: true,
+            lowLatencyMode: true,
+            backBufferLength: 12,
+            manifestLoadingTimeOut: 10_000,
+            manifestLoadingMaxRetry: 3,
+            levelLoadingTimeOut: 10_000,
+            levelLoadingMaxRetry: 3,
+            fragLoadingTimeOut: 20_000,
+            fragLoadingMaxRetry: 3,
+          });
+          hls = player;
+          player.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal && !disposed && hls === player) scheduleReconnect();
+          });
+          player.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (disposed || hls !== player) return;
+            void video.play().catch(() => scheduleReconnect());
+          });
+          player.loadSource(session.url);
+          player.attachMedia(video);
+        } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = session.url;
+          video.load();
+          void video.play().catch(() => scheduleReconnect());
+        } else {
+          unsupported = true;
+          setPlaybackState('unsupported');
+          stopCurrentAttempt();
+        }
+      } catch (error) {
+        if (!disposed && !(error instanceof Error && error.name === 'AbortError')) {
+          scheduleReconnect();
+        }
+      }
+    };
+
+    video.addEventListener('playing', markPlaybackLive);
+    video.addEventListener('timeupdate', handleTimeUpdate);
+    video.addEventListener('error', handleVideoError);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('pageshow', handlePageShow);
+
+    watchdogTimer = window.setInterval(() => {
+      if (disposed || document.visibilityState !== 'visible' || video.paused || video.ended) return;
+      if (Date.now() - lastProgressAt >= CCTV_STALL_TIMEOUT_MS) scheduleReconnect();
+    }, 10_000);
+
+    void start();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (watchdogTimer !== null) window.clearInterval(watchdogTimer);
+      if (stableTimer !== null) window.clearTimeout(stableTimer);
+      video.removeEventListener('playing', markPlaybackLive);
+      video.removeEventListener('timeupdate', handleTimeUpdate);
+      video.removeEventListener('error', handleVideoError);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pageshow', handlePageShow);
+      stopCurrentAttempt();
+    };
+  }, [entityId]);
 
   return (
-    <video
-      ref={videoRef}
-      aria-label={name + ' live camera stream'}
-      autoPlay
-      muted
-      playsInline
-      controls={focused}
-      preload="auto"
-      className="h-full w-full bg-black object-contain"
-    />
+    <div className="relative h-full w-full bg-black">
+      <video
+        ref={videoRef}
+        aria-label={name + ' live camera stream'}
+        autoPlay
+        muted
+        playsInline
+        controls={focused}
+        preload="auto"
+        className="h-full w-full bg-black object-contain"
+      />
+      {playbackState !== 'live' && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/65 px-3 text-center text-xs text-white/80">
+          {playbackState === 'unsupported' ? (
+            <span>This browser does not support the camera stream format.</span>
+          ) : (
+            <>
+              <RefreshCw className="h-4 w-4 animate-spin" />
+              <span>{playbackState === 'connecting' ? 'Connecting to camera…' : 'Reconnecting to camera…'}</span>
+              {retryAttempt > 0 && <span className="text-[10px] text-white/50">Retry {retryAttempt} · automatic retry enabled</span>}
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -332,7 +471,6 @@ export function CctvViewer({
   const [status, setStatus] = useState<CctvBackendStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [streamErrors, setStreamErrors] = useState<Record<string, boolean>>({});
   const [retryVersions, setRetryVersions] = useState<Record<string, number>>({});
   const [snapshotCamera, setSnapshotCamera] = useState<string | null>(null);
 
@@ -430,7 +568,6 @@ export function CctvViewer({
     setDisplayCount(nextCameras.length);
     setFocusedCamera(null);
     setSnapshotCamera(null);
-    setStreamErrors({});
   };
 
   const changeCamera = (slot: number, nextEntityId: string) => {
@@ -441,23 +578,9 @@ export function CctvViewer({
     if (existingSlot >= 0) next[existingSlot] = previous;
     next[slot] = nextEntityId;
     setSelected(next);
-    setStreamErrors(current => {
-      const copy = { ...current };
-      delete copy[nextEntityId];
-      return copy;
-    });
   };
 
-  const reportStreamError = useCallback((entityId: string) => {
-    setStreamErrors(current => ({ ...current, [entityId]: true }));
-  }, []);
-
-  const retryStream = (entityId: string) => {
-    setStreamErrors(current => {
-      const copy = { ...current };
-      delete copy[entityId];
-      return copy;
-    });
+  const retrySnapshot = (entityId: string) => {
     setRetryVersions(current => ({ ...current, [entityId]: (current[entityId] || 0) + 1 }));
   };
 
@@ -469,7 +592,6 @@ export function CctvViewer({
   const rows = Math.ceil(displayCount / columns);
 
   const renderFeed = (entityId: string, name: string, focusedView: boolean) => {
-    const failed = Boolean(streamErrors[entityId]);
     if (!canStream) {
       const message = status?.haStatus === 'unauthorized'
         ? 'Home Assistant rejected the Bearer token'
@@ -485,24 +607,11 @@ export function CctvViewer({
         </div>
       );
     }
-    if (failed) {
-      return (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-black/80 p-4 text-center text-xs text-red-300">
-          <ShieldAlert className="h-5 w-5" />
-          <span>Live stream unavailable</span>
-          <button type="button" onClick={() => retryStream(entityId)} className="rounded border border-white/20 px-2.5 py-1 text-white hover:bg-white/10">
-            Retry stream
-          </button>
-        </div>
-      );
-    }
     return (
       <CctvHlsPlayer
-        key={entityId + ':' + (retryVersions[entityId] || 0)}
         entityId={entityId}
         name={name}
         focused={focusedView}
-        onError={reportStreamError}
       />
     );
   };
@@ -581,7 +690,7 @@ export function CctvViewer({
                 ? <CctvSnapshot
                     entityId={focused.entityId}
                     retryVersion={retryVersions[focused.entityId] || 0}
-                    onRetry={() => retryStream(focused.entityId)}
+                    onRetry={() => retrySnapshot(focused.entityId)}
                   />
                 : renderFeed(focused.entityId, focused.name, true)}
             </div>
