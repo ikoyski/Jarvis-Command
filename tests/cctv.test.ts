@@ -306,6 +306,54 @@ class MockHaWebSocket extends EventTarget {
   }
 }
 
+test('CCTV HLS proxy preserves Home Assistant 429 responses and Retry-After', async () => {
+  const oldUrl = process.env.HOME_ASSISTANT_URL;
+  const oldToken = process.env.HOME_ASSISTANT_TOKEN;
+  process.env.HOME_ASSISTANT_URL = 'http://127.0.0.1:8123';
+  process.env.HOME_ASSISTANT_TOKEN = 'test-token';
+  const logMessages: string[] = [];
+  const fetchImpl: typeof fetch = async input => {
+    const url = new URL(String(input));
+    assert.equal(url.pathname, '/api/hls/abcdef0123456789/master_playlist.m3u8');
+    return new Response(JSON.stringify({ error: 'rate limited' }), {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'retry-after': '5' },
+    });
+  };
+
+  try {
+    await withCctvServer({
+      fetchImpl,
+      log: message => logMessages.push(message),
+      createWebSocket: url => new MockHaWebSocket(url) as unknown as WebSocket,
+    } as Parameters<typeof withCctvServer>[0] & { log?: (message: string) => void }, async baseUrl => {
+      const started = await fetch(
+        baseUrl + '/api/cctv/cameras/' + encodeURIComponent(CCTV_CAMERA_OVERRIDES[0].entityId) + '/hls',
+        { method: 'POST', headers: authHeaders }
+      );
+      assert.equal(started.status, 201);
+      const session = await started.json() as { streamId: string; url: string };
+
+      const response = await fetch(baseUrl + session.url, { headers: authHeaders });
+      assert.equal(response.status, 429);
+      assert.equal(response.headers.get('retry-after'), '5');
+      const body = await response.json() as { error: string };
+      assert.match(body.error, /rate-limited/i);
+      assert.ok(logMessages.some(message => message.includes('Home Assistant rate-limited HLS resource')));
+
+      await fetch(baseUrl + '/api/cctv/hls/' + session.streamId, {
+        method: 'DELETE',
+        headers: authHeaders,
+      });
+    });
+  } finally {
+    if (oldUrl === undefined) delete process.env.HOME_ASSISTANT_URL;
+    else process.env.HOME_ASSISTANT_URL = oldUrl;
+    if (oldToken === undefined) delete process.env.HOME_ASSISTANT_TOKEN;
+    else process.env.HOME_ASSISTANT_TOKEN = oldToken;
+  }
+});
+
 test('CCTV HLS route authenticates with HA WebSocket and rewrites playlists through Jarvis', async () => {
   const oldUrl = process.env.HOME_ASSISTANT_URL;
   const oldToken = process.env.HOME_ASSISTANT_TOKEN;
