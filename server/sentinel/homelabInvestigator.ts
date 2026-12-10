@@ -49,7 +49,7 @@ function alertLabelCandidates(alert: SentinelAlert, keys: string[]): AlertLabelC
 }
 
 function normalizeContainerName(value: string): string {
-  return value.replace(/^\\/+/, '').trim().toLowerCase();
+  return value.replace(/^\/+/, '').trim().toLowerCase();
 }
 
 function parseObject(value: unknown): Record<string, unknown> | undefined {
