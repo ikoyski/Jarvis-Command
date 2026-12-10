@@ -58,6 +58,16 @@ Playwright tools are inserted into native MCP tool-calling engine contexts only 
 
 The separate Claude Code CLI path generates its own MCP configuration and does not consume the built-in Playwright client. Auto mode therefore skips Claude Code CLI for a task requiring Playwright. Manually selecting Claude Code CLI for such a task produces an explicit unsupported-mode error.
 
+## Sentinel connectivity override
+
+Sentinel monitors outbound internet reachability locally, independently of any AI provider. Its periodic probes use two independent public endpoints; state transitions require consecutive failures or successes to avoid switching on a single transient request.
+
+When connectivity is offline and Agent Engine is set to Auto, the existing Auto AI Provider Router routes directly to configured Ollama Local and skips cloud providers. When connectivity recovers, the saved Auto priority is used again. If Ollama Local is not configured, the request returns a clear availability error rather than repeatedly trying cloud providers. Manual engine selection remains an explicit override.
+
+Provider availability is still distinct from internet connectivity. When internet is online but one configured provider is unavailable or rate-limited, the existing Auto router continues to the next configured provider. Sentinel does not maintain a second AI provider registry or make test calls to cloud models merely to announce that connectivity has returned.
+
+Sentinel incident diagnosis reuses this provider router in text-only mode, disables Claude Code CLI and all tool execution for the diagnosis step, and feeds it only the Grafana payload plus bounded read-only evidence gathered before the model call.
+
 ## TTS Auto Router
 
 TTS is independent of the selected AI agent. Voice Studio offers:
