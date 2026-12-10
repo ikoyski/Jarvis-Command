@@ -334,7 +334,7 @@ test('Sentinel notifications prefer application labels and omit probe endpoints'
   assert.equal(events.length, 1);
   assert.equal(events[0].status, 'resolved');
   assert.match(events[0].text, /Service\(s\) Down — Jarvis Command/);
-  assert.match(events[0].text, /http:\/\/192\.168\.0\.21:8087\/actuator\/health/);
+  assert.doesNotMatch(events[0].text, /https?:\/\//i);
   assert.doesNotMatch(events[0].text, /dev-pve/);
 });
 
@@ -361,5 +361,5 @@ test('Sentinel notifications use app/service labels without instance URLs', asyn
   await new Promise<void>((resolve) => setImmediate(resolve));
 
   assert.match(events[0].text, /Service\(s\) Down — Zipkin/);
-  assert.match(events[0].text, /http:\/\/192\.168\.0\.22:9411\/health/);
+  assert.doesNotMatch(events[0].text, /https?:\/\//i);
 });
