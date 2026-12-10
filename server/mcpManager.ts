@@ -1628,14 +1628,13 @@ export class McpHubManager {
     bearerToken: string;
   }): Promise<McpServerSummary> {
     const trustedUrl = validateTrustedInternalHomelabMcpUrl(input.url);
-    return this.addRemoteMcpServer({
+    return this.connectRemoteMcpServer({
       id: 'ext-sentinel-homelab',
       name: input.name,
       transport: 'streamable-http',
       url: trustedUrl.toString(),
       bearerToken: input.bearerToken,
-      trustedInternalDocker: true,
-    });
+    }, trustedUrl);
   }
 
   async addRemoteMcpServer(input: {
@@ -1648,12 +1647,22 @@ export class McpHubManager {
     clientSecret?: string;
     headerMode?: 'auto' | 'cloudflare-access' | 'custom';
     customHeaders?: Record<string, string>;
-    /** Internal-only escape hatch; callers must use the strict wrapper above. */
-    trustedInternalDocker?: boolean;
   }): Promise<McpServerSummary> {
-    const validatedUrl = input.trustedInternalDocker
-      ? new URL(input.url)
-      : await validateExternalUrlWithDns(input.url);
+    const validatedUrl = await validateExternalUrlWithDns(input.url);
+    return this.connectRemoteMcpServer(input, validatedUrl);
+  }
+
+  private async connectRemoteMcpServer(input: {
+    id?: string;
+    name: string;
+    transport: 'streamable-http' | 'stateless-http' | 'sse';
+    url: string;
+    bearerToken?: string;
+    clientId?: string;
+    clientSecret?: string;
+    headerMode?: 'auto' | 'cloudflare-access' | 'custom';
+    customHeaders?: Record<string, string>;
+  }, validatedUrl: URL): Promise<McpServerSummary> {
     const generatedId = `ext-${input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
