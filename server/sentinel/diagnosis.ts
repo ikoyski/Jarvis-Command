@@ -4,6 +4,7 @@ import { executeAssistantTurn } from '../agentOrchestrator.ts';
 import type { GrafanaWebhookEvent, SentinelAlert } from './types.ts';
 import type { HomelabEvidence } from './homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from './report.ts';
+import type { SentinelIncidentReport } from '../../src/types/sentinel.ts';
 
 const MAX_PROMPT_CHARS = 24_000;
 
@@ -58,7 +59,7 @@ export async function diagnoseSentinelIncident(
   alerts: SentinelAlert[],
   webhook: GrafanaWebhookEvent,
   evidence: HomelabEvidence
-): Promise<{ text: string; engineUsed: string }> {
+): Promise<{ text: string; engineUsed: string; report: SentinelIncidentReport }> {
   const prompt = [
     'Analyze the following infrastructure incident. Return a spoken-ready assessment, not a tool plan.',
     'Return only a concise spoken summary of the alert, the strongest confirmed finding, whether the root cause is known, and the safest next verification. Do not include a confidence percentage.',
