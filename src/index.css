@@ -2209,3 +2209,15 @@
     font-size: 6px;
   }
 }
+
+/* Global application width: Wide mode applies to the shell, header and every workspace. */
+[data-app-layout="wide"] header > div,
+[data-app-layout="wide"] .lcars-frame,
+[data-app-layout="wide"] .stark-hud-frame,
+[data-app-layout="wide"] .standard-telemetry-frame,
+[data-app-layout="wide"] .themed-telemetry-frame,
+[data-app-layout="wide"] .faction-frame,
+[data-app-layout="wide"] main[class*="max-w-"] {
+  max-width: none;
+  width: 100%;
+}
