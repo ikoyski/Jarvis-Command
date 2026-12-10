@@ -549,11 +549,11 @@ async function startServer() {
     res.flushHeaders();
 
     const sendEvent = (event: ReturnType<typeof createSentinelEvent>) => {
-      if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\\n\\n`);
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
     };
     const unsubscribe = subscribeSentinelEvents(sendEvent);
     const heartbeat = setInterval(() => {
-      if (!res.writableEnded) res.write(': keep-alive\\n\\n');
+      if (!res.writableEnded) res.write(': keep-alive\n\n');
     }, 20_000);
     heartbeat.unref?.();
     res.on('close', () => {
