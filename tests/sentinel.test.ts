@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { normalizeGrafanaWebhook } from '../server/sentinel/grafanaWebhook.ts';
 import { ConnectivityMonitor } from '../server/sentinel/connectivityMonitor.ts';
 import { SentinelService } from '../server/sentinel/service.ts';
+import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
 import { validateTrustedInternalHomelabMcpUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
@@ -31,6 +32,58 @@ test('Grafana webhook normalization accepts firing alerts and bounds untrusted f
   assert.equal(webhook.alerts[0].startsAt, '2026-12-09T00:00:00.000Z');
   assert.throws(() => normalizeGrafanaWebhook({ status: 'pending', alerts: [] }), /status must be firing or resolved/i);
   assert.throws(() => normalizeGrafanaWebhook({ status: 'firing', alerts: [] }), /at least one alert/i);
+});
+
+test('Sentinel matches app labels to stopped containers with exact host scoping', () => {
+  const webhook = normalizeGrafanaWebhook({
+    status: 'firing',
+    alerts: [{
+      status: 'firing',
+      fingerprint: 'zipkin-down',
+      labels: { alertname: 'ServiceDown', app: 'zipkin', host: 'util-pve', job: 'util-pve' },
+      annotations: { summary: 'Zipkin health probe failed' },
+      startsAt: '2026-12-10T01:37:50Z',
+    }],
+  });
+  const result = findExactDockerContainerMatches(webhook.alerts[0], {
+    containers: [
+      { hostKey: 'util-pve', name: 'zipkin', state: 'exited', status: 'Exited (0) 2 minutes ago' },
+      { hostKey: 'media-pve', name: 'zipkin', state: 'running', status: 'Up 2 days' },
+      { hostKey: 'util-pve', name: 'zipkin-sidecar', state: 'running', status: 'Up 2 days' },
+    ],
+  });
+
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.matches[0].name, 'zipkin');
+  assert.equal(result.matches[0].hostKey, 'util-pve');
+  assert.equal(result.matches[0].state, 'exited');
+  assert.deepEqual(result.matchedTargetLabels, ['app=zipkin']);
+  assert.deepEqual(result.matchedHostLabels, ['host=util-pve', 'job=util-pve']);
+});
+
+test('Sentinel refuses fuzzy or ambiguous container matches', () => {
+  const webhook = normalizeGrafanaWebhook({
+    status: 'firing',
+    alerts: [{
+      status: 'firing',
+      fingerprint: 'ambiguous-container',
+      labels: { alertname: 'ServiceDown', app: 'zipkin' },
+      annotations: {},
+      startsAt: '2026-12-10T01:37:50Z',
+    }],
+  });
+  const fuzzyOnly = findExactDockerContainerMatches(webhook.alerts[0], {
+    containers: [{ hostKey: 'util-pve', name: 'zipkin-sidecar', state: 'running' }],
+  });
+  assert.equal(fuzzyOnly.matches.length, 0);
+
+  const ambiguous = findExactDockerContainerMatches(webhook.alerts[0], {
+    containers: [
+      { hostKey: 'util-pve', name: 'zipkin', state: 'exited' },
+      { hostKey: 'media-pve', name: 'zipkin', state: 'running' },
+    ],
+  });
+  assert.equal(ambiguous.matches.length, 2);
 });
 
 test('Sentinel accepts only its fixed internal Docker Homelab MCP address', () => {
