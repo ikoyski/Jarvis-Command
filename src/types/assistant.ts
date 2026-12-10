@@ -1,3 +1,5 @@
+import type { SentinelIncidentReport } from './sentinel.ts';
+
 export type PrebuiltVoiceName = 'Charon' | 'Fenrir' | 'Kore' | 'Puck' | 'Zephyr';
 
 export interface VoicePersona {
@@ -190,6 +192,12 @@ export type WebUiPayload =
       summary: string;
       sections: BriefingSection[];
       actions: BriefingAction[];
+    }
+  | {
+      kind: 'incident_report';
+      title: string;
+      subtitle: string;
+      report: SentinelIncidentReport;
     }
   | {
       kind: 'web_embed';
