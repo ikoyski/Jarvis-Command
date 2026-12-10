@@ -11,7 +11,7 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 - **Playwright Browser Automation** — Operates websites in a separate managed headless Chromium browser. It is distinct from desktop Browser Control, Web Search, and Web Research.
 - **Browser Control** — Opens supported destinations in the user's desktop browser and controls WebUI visibility; it does not interact with page elements.
 - **Web Search and Web Research** — Tavily search/extract tools plus an agent-managed workflow for multi-query research and synthesis.
-- **Dynamic WebUI** — Collapsible stage for home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and preflight-checked webpage embeds.\n- **Sentinel** — Stateless Grafana Alerting webhook processing, optional read-only Homelab MCP investigation, AI diagnosis through the existing provider router, realtime Console/voice notifications, and local Ollama fallback when internet connectivity is lost.
+- **Dynamic WebUI** — Collapsible stage for home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and preflight-checked webpage embeds.\n- **Sentinel** — Stateless Grafana Alerting webhook processing, optional read-only Homelab MCP investigation, evidence-grounded AI diagnosis, and an automatically opened structured Console incident report with voice notifications. Auto AI routing can use Ollama Local during internet outages. See the [Sentinel operations guide](docs/sentinel.md).
 - **Ten visual themes** — Dark and Light lightweight themes, plus Dark v2, Light v2, Matrix, Star Trek LCARS, Stark HUD, StarCraft Terran, Zerg, and Protoss animated themes.
 
 ## Feature boundaries
@@ -125,6 +125,7 @@ GitHub Actions currently uses Bun with `bun.lock` and runs the typecheck, tests,
 - [System Architecture](docs/architecture.md) — Application layers, agent routing, browser boundaries, MCP services, OAuth, WebUI, and voice pipeline.
 - [Provider Routing](docs/provider-routing.md) — AI Auto Router, TTS Auto Router, Web Search, Web Research, and persistence.
 - [HTTP API Reference](docs/api-reference.md) — API routes and request contracts.
+- [Sentinel Operations](docs/sentinel.md) — Grafana webhook setup, optional Homelab MCP, read-only investigation, report interpretation, offline routing, and troubleshooting.
 - [Security and Operations](docs/security-and-operations.md) — Authentication, secrets, URL validation, Playwright safety, Docker operations, and CI.
 - [Claude Code project guidance](CLAUDE.md) — Repository architecture, invariants, and verification requirements.
 - [MCP Integration skill](.claude/skills/mcp-integration/SKILL.md) — Built-in/remote MCP and OAuth implementation guidance.

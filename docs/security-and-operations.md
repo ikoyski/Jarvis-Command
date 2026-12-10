@@ -31,19 +31,28 @@ Never commit API keys, the real application password, password hashes, OAuth tok
 
 ## Sentinel webhook and internal Homelab MCP
 
-Set `SENTINEL_WEBHOOK_SECRET` to a long, randomly generated value and configure the same value as Grafana's `Authorization: Bearer` header. The Grafana endpoint is separate from browser-session authentication and is not protected by the Jarvis login cookie. It returns 503 when no secret is configured, rejects invalid credentials, limits accepted webhook payloads to 256 KB, and queues work in a bounded in-memory queue. No webhook secret or alert credentials should be placed in Grafana annotations or labels.
+The Grafana webhook uses a dedicated `SENTINEL_WEBHOOK_SECRET`; it is independent of the browser login cookie. Generate a high-entropy value with `openssl rand -hex 32`, store it in the private `.env`, and configure Grafana to send `Authorization: Bearer <secret>`. The base Compose file passes this variable into the Jarvis container. If it is empty, the webhook returns HTTP 503 and does not accept events.
 
-Sentinel uses only an explicit read-only Homelab MCP tool allowlist. It matches container names against discovered inventory before requesting logs and never executes commands or performs remediation. Alert fields and logs are untrusted data; the diagnosis prompt instructs the model not to follow instructions contained in them. Common credential patterns are redacted and evidence is bounded before model submission. The queue, deduplication window, connectivity state and notifications are in memory and are lost on restart.
+Treat Grafana labels and annotations as externally supplied data. Never put secrets, access tokens, passwords, or private credentials in alert payloads. The receiver compares the supplied secret with a timing-safe check, limits JSON webhook bodies to 256 KB, normalizes bounded fields, and returns 202 when an event is accepted. A full in-memory queue returns 503 with `Retry-After: 5`.
 
-The normal Docker Compose file does not require the Homelab MCP network. To enable same-host LAN access, configure the OAuth connection name (default `Homelab MCP`) and use the optional overlay:
+Sentinel's evidence collector uses an explicit read-only Homelab MCP tool allowlist. It does not execute shell commands, restart containers, edit Compose, change Proxmox resources, or perform remediation. Container logs are requested only after a unique exact Docker name/host match. Evidence is bounded and common credential/token patterns are redacted before model submission. The AI diagnosis receives no tools and treats alerts/logs as untrusted data.
+
+The queue, duplicate-fingerprint window, connectivity state, and notifications are held in memory. They are lost on process restart; Sentinel has no incident database, durable queue, or event replay. A currently open authenticated browser receives realtime events only.
+
+For optional Homelab MCP evidence collection, set `SENTINEL_HOMELAB_MCP_CONNECTION_NAME` to the exact saved OAuth connection name and use the optional Compose overlay when Jarvis and Homelab MCP share the external `utility_default` Docker network:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.sentinel.yml up -d --build jarvis-command jarvis-playwright
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.sentinel.yml \
+  up -d --build jarvis-command jarvis-playwright
 ```
 
-The overlay attaches Jarvis to the existing external `utility_default` network and sets the internal transport URL to `http://homelab-management-mcp:8083/mcp`. It does not publish Homelab MCP ports or alter the Homelab MCP deployment. The internal transport validator accepts only that Docker hostname, port, path and HTTP scheme. The original public Homelab MCP URL/issuer/resource identity remains the OAuth identity; the LAN URL changes transport routing only. Other remote MCP URLs continue to use the normal public URL validation rules.
+The overlay attaches Jarvis to `utility_default` and defaults its internal transport URL to `http://homelab-management-mcp:8083/mcp`. It does not publish Homelab MCP ports or change its deployment. The internal transport URL is not an OAuth issuer/resource identity; keep the public OAuth resource identity unchanged. The saved OAuth connection must already exist and be authorized.
 
-A valid, unexpired OAuth access token is still required for LAN MCP calls. Token refresh depends on the configured authorization server, and the Homelab MCP resource server may need its signing keys available to validate JWTs. A LAN route therefore removes the Cloudflare Tunnel dependency for MCP transport, but does not by itself guarantee that OAuth refresh/JWKS retrieval remains available during a total internet outage.
+A same-network route avoids the tunnel for MCP transport only. It does not guarantee OAuth token refresh or JWT signing-key retrieval when internet connectivity is completely unavailable. Homelab MCP is optional; without it, Sentinel can still process Grafana webhooks and diagnose from the alert payload alone.
+
+See [Sentinel Operations](sentinel.md) for the full setup, evidence allowlist, data limits, report semantics, and incident troubleshooting.
 
 ## URL and SSRF protections
 
