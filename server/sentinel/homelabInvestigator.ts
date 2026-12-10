@@ -36,12 +36,95 @@ function redactSensitiveText(value: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[JWT REDACTED]');
 }
 
-function alertTarget(alert: SentinelAlert, keys: string[]): string | undefined {
-  for (const key of keys) {
+interface AlertLabelCandidate {
+  key: string;
+  value: string;
+}
+
+function alertLabelCandidates(alert: SentinelAlert, keys: string[]): AlertLabelCandidate[] {
+  return keys.flatMap((key) => {
     const value = alert.labels[key]?.trim();
-    if (value) return value;
-  }
-  return undefined;
+    return value ? [{ key, value }] : [];
+  });
+}
+
+function normalizeContainerName(value: string): string {
+  return value.replace(/^\\/+/, '').trim().toLowerCase();
+}
+
+function parseObject(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as Record<string, unknown>;
+}
+
+export interface ExactDockerContainerMatch {
+  containerTargets: AlertLabelCandidate[];
+  hostLabels: AlertLabelCandidate[];
+  matchedTargetLabels: string[];
+  matchedHostLabels: string[];
+  matches: Array<Record<string, unknown>>;
+}
+
+/**
+ * Match supported Grafana container labels against the full Docker inventory.
+ * Matching is exact and remains host-scoped whenever host labels are present.
+ */
+export function findExactDockerContainerMatches(
+  alert: SentinelAlert,
+  dockerInventory: Record<string, unknown>,
+): ExactDockerContainerMatch {
+  const containerTargets = alertLabelCandidates(alert, [
+    'container',
+    'container_name',
+    'containerName',
+    'docker_container',
+    'service',
+    'app',
+    'name',
+  ]);
+  const hostLabels = alertLabelCandidates(alert, [
+    'hostKey',
+    'host_key',
+    'docker_host',
+    'node',
+    'host',
+    'job',
+    'instance',
+  ]);
+  const rawContainers = Array.isArray(dockerInventory.containers)
+    ? dockerInventory.containers
+    : Array.isArray(dockerInventory.items)
+      ? dockerInventory.items
+      : [];
+  const containers = rawContainers
+    .map(parseObject)
+    .filter((container): container is Record<string, unknown> => Boolean(container));
+
+  const matches = containers.filter((container) => {
+    if (typeof container.name !== 'string') return false;
+    const exactNameMatch = containerTargets.some(
+      (target) => normalizeContainerName(container.name as string) === normalizeContainerName(target.value),
+    );
+    if (!exactNameMatch) return false;
+    if (hostLabels.length === 0) return true;
+    if (typeof container.hostKey !== 'string') return false;
+    return hostLabels.some((label) => (container.hostKey as string).toLowerCase() === label.value.toLowerCase());
+  });
+
+  const matchedTargetLabels = containerTargets
+    .filter((target) => matches.some(
+      (container) => typeof container.name === 'string' &&
+        normalizeContainerName(container.name) === normalizeContainerName(target.value),
+    ))
+    .map((target) => `${target.key}=${target.value}`);
+  const matchedHostLabels = hostLabels
+    .filter((label) => matches.some(
+      (container) => typeof container.hostKey === 'string' &&
+        container.hostKey.toLowerCase() === label.value.toLowerCase(),
+    ))
+    .map((label) => `${label.key}=${label.value}`);
+
+  return { containerTargets, hostLabels, matchedTargetLabels, matchedHostLabels, matches };
 }
 
 function normalizeContainerName(value: string): string {
@@ -126,42 +209,67 @@ export class SentinelHomelabInvestigator {
     let logInspections = 0;
     for (const alert of alerts) {
       if (logInspections >= MAX_CONTAINER_LOG_INSPECTIONS) break;
-      const containerTarget = alertTarget(alert, ['container', 'container_name', 'containerName', 'docker_container', 'service', 'name']);
-      if (!containerTarget || !dockerInventory) continue;
-      const containers = Array.isArray(dockerInventory.containers) ? dockerInventory.containers : [];
-      const matches = containers
-        .map(parseObject)
-        .filter((container): container is Record<string, unknown> => Boolean(container))
-        .filter((container) => typeof container.name === 'string' &&
-          normalizeContainerName(container.name) === normalizeContainerName(containerTarget));
+      if (!dockerInventory) continue;
 
-      const hostTarget = alertTarget(alert, ['hostKey', 'host_key', 'docker_host', 'node', 'host', 'instance']);
-      const scopedMatches = hostTarget
-        ? matches.filter((container) => typeof container.hostKey === 'string' &&
-            container.hostKey.toLowerCase() === hostTarget.toLowerCase())
-        : matches;
-
-      if (scopedMatches.length !== 1) {
+      const selection = findExactDockerContainerMatches(alert, dockerInventory);
+      const { containerTargets, hostLabels, matches } = selection;
+      if (matches.length !== 1) {
+        const targetDescription = containerTargets.length > 0
+          ? containerTargets.map((target) => `${target.key}=${target.value}`).join(', ')
+          : 'no supported container identity labels';
+        const hostDescription = hostLabels.length > 0
+          ? ` using host labels [${hostLabels.map((label) => `${label.key}=${label.value}`).join(', ')}]`
+          : '';
         sections.push({
           name: 'container-log-selection',
-          content: scopedMatches.length === 0
-            ? `No exact container/host inventory match was found for "${containerTarget}"${hostTarget ? ` on host "${hostTarget}"` : ''}. No log request was made.`
-            : `The name "${containerTarget}" matches multiple hosts. No log request was made to avoid inspecting the wrong container.`,
+          content: matches.length === 0
+            ? `No exact container/host inventory match was found for [${targetDescription}]${hostDescription}. No log request was made.`
+            : `Alert labels [${targetDescription}]${hostDescription} match multiple Docker containers. No log request was made to avoid inspecting the wrong container.`,
         });
         continue;
       }
 
-      const container = scopedMatches[0];
+      const container = matches[0];
       if (typeof container.hostKey !== 'string' || typeof container.name !== 'string') continue;
+      const state = typeof container.state === 'string' ? container.state.trim() : '';
+      const status = typeof container.status === 'string' ? container.status : '';
+      const image = typeof container.image === 'string' ? container.image : '';
+      sections.push({
+        name: 'container-target-match',
+        content: toBoundedJson({
+          match: 'exact',
+          matchedAlertLabels: selection.matchedTargetLabels,
+          matchedHostLabels: selection.matchedHostLabels,
+          container: {
+            hostKey: container.hostKey,
+            name: container.name,
+            state: state || 'unknown',
+            status: status || undefined,
+            health: typeof container.health === 'string' ? container.health : undefined,
+            image: image || undefined,
+            restartCount: typeof container.restartCount === 'number' ? container.restartCount : undefined,
+          },
+        }, 2_000),
+      });
+
+      // Docker returns logs for exited containers too, but live stats are only
+      // meaningful for running containers.
       await call('get_docker_container_logs', {
         hostKey: container.hostKey,
         containerName: container.name,
         tail: LOG_TAIL,
       });
-      await call('get_docker_container_stats', {
-        hostKey: container.hostKey,
-        containerName: container.name,
-      });
+      if (state.toLowerCase() === 'running') {
+        await call('get_docker_container_stats', {
+          hostKey: container.hostKey,
+          containerName: container.name,
+        });
+      } else {
+        sections.push({
+          name: 'container-stats',
+          content: `Live stats were skipped for "${container.name}" on "${container.hostKey}" because its Docker state is "${state || 'unknown'}". Docker stats are only collected for running containers.`,
+        });
+      }
       logInspections += 1;
     }
 
