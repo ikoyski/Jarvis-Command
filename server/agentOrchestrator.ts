@@ -1491,6 +1491,9 @@ export async function executeAssistantTurn(params: {
   voicePersona: VoicePersona;
   preferredMode: EngineMode;
   autoProviderOrder?: AiProviderId[];
+  toolsEnabled?: boolean;
+  allowClaudeCodeCli?: boolean;
+  systemInstructionOverride?: string;
 }): Promise<OrchestratorTurnResult> {
   const directAction = resolveDirectBrowserCommand(params.prompt);
   if (directAction) {
@@ -1508,14 +1511,28 @@ export async function executeAssistantTurn(params: {
     };
     return { text, engineUsed: 'Browser Control', toolCalls: [toolCall], browserActions: [action] };
   }
-  const needsPlaywright = shouldExposePlaywrightTools(params.prompt, params.history);
-  const status = await getEngineStatus(params.preferredMode);
+  const needsPlaywright = params.toolsEnabled === false
+    ? false
+    : shouldExposePlaywrightTools(params.prompt, params.history);
+  const status = await getEngineStatus(params.preferredMode, params.autoProviderOrder);
+
+  // Auto mode deliberately uses only the local model during an internet outage.
+  // Cloud fallbacks are not attempted until Sentinel confirms connectivity recovery.
+  if (params.preferredMode === 'auto' && status.internetConnectivity === 'offline') {
+    if (!status.ollamaLocalConfigured) {
+      throw new Error('Internet connectivity is offline and Ollama Local is not configured. Cloud AI providers are unavailable.');
+    }
+    return runOllamaTurn(params, 'local');
+  }
 
   if (params.preferredMode === 'claude-code-cli') {
     if (needsPlaywright) {
       throw new Error(
         'Website automation with the built-in Playwright integration is not available in Claude Code CLI mode yet. Switch to Auto or another MCP tool-calling engine for this task.'
       );
+    }
+    if (params.allowClaudeCodeCli === false) {
+      throw new Error('Claude Code CLI is not available in this execution context.');
     }
     if (!status.claudeCliAvailable) {
       throw new Error(
@@ -1539,7 +1556,7 @@ export async function executeAssistantTurn(params: {
       try {
         switch (provider) {
           case 'claude-code-cli':
-            if (status.claudeCliAvailable && !needsPlaywright) return await runClaudeCodeCliTurn(params);
+            if (params.allowClaudeCodeCli !== false && status.claudeCliAvailable && !needsPlaywright) return await runClaudeCodeCliTurn(params);
             break;
           case 'openrouter-claude': if (status.openRouterConfigured) return await runOpenRouterClaudeTurn(params); break;
           case 'ollama-local': if (status.ollamaLocalConfigured) return await runOllamaTurn(params, 'local'); break;
