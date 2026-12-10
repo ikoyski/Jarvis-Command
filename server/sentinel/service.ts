@@ -174,14 +174,10 @@ function getAlertLabel(alert: SentinelAlert): string {
       && value.toLowerCase() !== host?.trim().toLowerCase()
       && !(value === alert.labels.job && NON_APPLICATION_JOB_NAMES.has(value.toLowerCase())));
 
-  const endpoint = alert.labels.instance?.trim();
   if (application) {
-    const displayName = humanizeApplicationName(application);
-    return endpoint && /^https?:\/\//i.test(endpoint)
-      ? `${alertName} — ${displayName} (${endpoint})`
-      : `${alertName} — ${displayName}`;
+    return `${alertName} — `NaN`;
   }
 
-  const fallback = endpoint || host || alert.labels.container || alert.labels.job;
-  return fallback ? `${alertName} (${fallback})` : alertName;
+  const fallback = host || alert.labels.container || alert.labels.job;
+  return fallback ? `${alertName} (`NaN`) : alertName;
 }
