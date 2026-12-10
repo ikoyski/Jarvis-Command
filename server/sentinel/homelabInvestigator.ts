@@ -135,22 +135,17 @@ export class SentinelHomelabInvestigator {
         .filter((container) => typeof container.name === 'string' &&
           normalizeContainerName(container.name) === normalizeContainerName(containerTarget));
 
-      const hostTarget = alertTarget(alert, ['hostKey', 'host_key', 'docker_host', 'node']);
-      const hosts = Array.isArray(dockerInventory.hosts) ? dockerInventory.hosts : [];
-      const knownHost = hostTarget
-        ? hosts.map(parseObject).find((host) => typeof host?.hostKey === 'string' &&
-            host.hostKey.toLowerCase() === hostTarget.toLowerCase())
-        : undefined;
-      const scopedMatches = knownHost
+      const hostTarget = alertTarget(alert, ['hostKey', 'host_key', 'docker_host', 'node', 'host', 'instance']);
+      const scopedMatches = hostTarget
         ? matches.filter((container) => typeof container.hostKey === 'string' &&
-            container.hostKey.toLowerCase() === String(knownHost.hostKey).toLowerCase())
+            container.hostKey.toLowerCase() === hostTarget.toLowerCase())
         : matches;
 
       if (scopedMatches.length !== 1) {
         sections.push({
           name: 'container-log-selection',
           content: scopedMatches.length === 0
-            ? `No exact container inventory match was found for "${containerTarget}". No log request was made.`
+            ? `No exact container/host inventory match was found for "${containerTarget}"${hostTarget ? ` on host "${hostTarget}"` : ''}. No log request was made.`
             : `The name "${containerTarget}" matches multiple hosts. No log request was made to avoid inspecting the wrong container.`,
         });
         continue;
