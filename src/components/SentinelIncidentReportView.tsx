@@ -1,4 +1,5 @@
 import type { SentinelIncidentReport, SentinelReportFindingStatus } from '../types/sentinel.ts';
+import { formatSentinelReportTimestamp } from '../utils/sentinelReportFormatting.ts';
 
 function getStatusLabel(status: SentinelReportFindingStatus): string {
   switch (status) {
@@ -20,20 +21,6 @@ function getStatusClass(status: SentinelReportFindingStatus): string {
   }
 }
 
-function formatLocalTimestamp(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'short',
-  }).format(date);
-}
-
 export function SentinelIncidentReportView({ report }: { report: SentinelIncidentReport }) {
   return (
     <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
@@ -49,7 +36,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
             <p className="text-xs ui-text-muted mt-1 break-words">{report.subtitle}</p>
           </div>
           <span className="text-[10px] font-mono ui-text-muted whitespace-nowrap">
-            {formatLocalTimestamp(report.generatedAt)}
+            {formatSentinelReportTimestamp(report.generatedAt)}
           </span>
         </div>
         <p className="mt-3 text-sm ui-text-secondary leading-relaxed">{report.summary}</p>
@@ -81,7 +68,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
                         {row.label}
                       </th>
                       <td className="px-3 sm:px-4 py-3 ui-text-secondary whitespace-pre-wrap break-words leading-relaxed">
-                        {row.label === 'Started' ? formatLocalTimestamp(row.value) : row.value}
+                        {row.label === 'Started' ? formatSentinelReportTimestamp(row.value) : row.value}
                       </td>
                       <td className="px-3 sm:px-4 py-3 ui-text-muted break-words">
                         {row.source}

@@ -224,7 +224,7 @@ export function buildSentinelIncidentReport(
   }
   const stats = evidence.sections.find((item) => item.name === 'container-stats');
   if (stats) {
-    const wasSkipped = /\\bstats were skipped\\b/i.test(stats.content);
+    const wasSkipped = stats.content.toLowerCase().includes('stats were skipped');
     evidenceRows.push(makeRow(
       'Live container stats',
       stats.content,

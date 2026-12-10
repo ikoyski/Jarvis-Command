@@ -185,8 +185,8 @@ test('Sentinel labels Proxmox guest memory readings with guest names and VMIDs',
 
   const memoryRows = report.sections.flatMap((section) => section.rows)
     .filter((item) => item.label === 'Reported memory usage');
-  assert.ok(memoryRows.some((item) => /util-pve \\(VMID 101\\): 91.6%/.test(item.value)));
-  assert.ok(memoryRows.some((item) => /dev-pve \\(VMID 102\\): 5.4%/.test(item.value)));
+  assert.ok(memoryRows.some((item) => item.value.includes('util-pve (VMID 101): 91.6%')));
+  assert.ok(memoryRows.some((item) => item.value.includes('dev-pve (VMID 102): 5.4%')));
   assert.ok(memoryRows.some((item) => /pve: 89.8%/.test(item.value)));
   assert.ok(memoryRows.every((item) => !/^guests:/.test(item.value)));
 });
