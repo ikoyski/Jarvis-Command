@@ -16,7 +16,6 @@ const READ_ONLY_HOMELAB_TOOLS = new Set([
   'get_docker_container_logs',
 ]);
 
-const MAX_EVIDENCE_CHARS = 18_000;
 const LOG_TAIL = 80;
 
 function toBoundedJson(value: unknown, limit = 7_000): string {
@@ -106,10 +105,18 @@ export class SentinelHomelabInvestigator {
 
     await call('get_homelab_capabilities');
     const dockerInventory = await call('get_docker_inventory');
-    const proxmoxInventory = await call('get_proxmox_inventory');
+    await call('get_proxmox_inventory');
 
     if (availableTools.has('list_docker_hosts') && !dockerInventory) {
       await call('list_docker_hosts');
+    }
+    if (!dockerInventory && availableTools.has('list_docker_containers')) {
+      await call('list_docker_containers');
+    }
+    if (availableTools.has('list_proxmox_nodes') && !availableTools.has('get_proxmox_inventory')) {
+      await call('list_proxmox_nodes');
+      await call('list_proxmox_guests');
+      await call('list_proxmox_storage');
     }
 
     for (const alert of alerts) {
