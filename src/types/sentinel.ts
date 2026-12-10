@@ -1,3 +1,26 @@
+export type SentinelReportFindingStatus = 'verified' | 'caution' | 'unknown' | 'recommended';
+
+export interface SentinelReportRow {
+  label: string;
+  value: string;
+  status: SentinelReportFindingStatus;
+  source: string;
+}
+
+export interface SentinelReportSection {
+  title: string;
+  rows: SentinelReportRow[];
+}
+
+export interface SentinelIncidentReport {
+  title: string;
+  subtitle: string;
+  status: 'firing' | 'resolved';
+  summary: string;
+  generatedAt: string;
+  sections: SentinelReportSection[];
+}
+
 export type SentinelConnectivityStatus = 'unknown' | 'online' | 'offline';
 
 export interface SentinelUiEvent {
@@ -8,4 +31,5 @@ export interface SentinelUiEvent {
   text: string;
   timestamp: string;
   engineUsed?: string;
+  report?: SentinelIncidentReport;
 }
