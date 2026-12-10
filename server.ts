@@ -24,6 +24,37 @@ const sessionSyncLocks = new Map<string, Promise<void>>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
 
+function getMcpConnectionTransportUrl(connection: { name: string; url: string }): string {
+  const configuredName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP';
+  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
+  return internalUrl && connection.name.trim().toLowerCase() === configuredName.toLowerCase()
+    ? internalUrl
+    : connection.url;
+}
+
+async function connectAuthorizedMcpConnection(
+  manager: McpHubManager,
+  connection: { name: string; url: string; transport: OAuthMcpTransport },
+  accessToken: string
+): Promise<void> {
+  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
+  const transportUrl = getMcpConnectionTransportUrl(connection);
+  if (internalUrl && transportUrl === internalUrl) {
+    await manager.addTrustedInternalHomelabMcpServer({
+      name: connection.name,
+      url: internalUrl,
+      bearerToken: accessToken,
+    });
+    return;
+  }
+  await manager.addRemoteMcpServer({
+    name: connection.name,
+    transport: connection.transport,
+    url: connection.url,
+    bearerToken: accessToken,
+  });
+}
+
 function isAuthenticated(req: Request): boolean {
   if (!authGate.enabled) return true;
   const sessionId = authGate.getSessionId(req);
@@ -99,12 +130,13 @@ async function runEnsureRemoteMcpConnections(
     if (!retryConnectionId && errors.has(connection.id)) continue;
     if (retryConnectionId === connection.id) errors.delete(connection.id);
 
+    const transportUrl = getMcpConnectionTransportUrl(connection);
     let accessToken: string;
     try {
       accessToken = await oauthManager.getAccessToken(sessionId, connection.id);
     } catch (error) {
       const existing = manager.listServers().find(
-        (server) => server.name === connection.name && server.url === connection.url
+        (server) => server.name === connection.name && server.url === transportUrl
       );
       if (existing) await manager.removeServer(existing.id);
       tokens.delete(connection.id);
@@ -117,17 +149,12 @@ async function runEnsureRemoteMcpConnections(
 
     if (tokens.get(connection.id) === accessToken && retryConnectionId !== connection.id) continue;
     const existing = manager.listServers().find(
-      (server) => server.name === connection.name && server.url === connection.url
+      (server) => server.name === connection.name && server.url === transportUrl
     );
     if (existing) await manager.removeServer(existing.id);
 
     try {
-      await manager.addRemoteMcpServer({
-        name: connection.name,
-        transport: connection.transport,
-        url: connection.url,
-        bearerToken: accessToken,
-      });
+      await connectAuthorizedMcpConnection(manager, connection, accessToken);
       tokens.set(connection.id, accessToken);
       errors.delete(connection.id);
     } catch (error) {
@@ -560,7 +587,7 @@ async function startServer() {
           name: connection.name,
           transport: connection.transport,
           status: errors.has(connection.id) ? ('error' as const) : ('disconnected' as const),
-          url: connection.url,
+          url: getMcpConnectionTransportUrl(connection),
           description: 'OAuth-authorized remote MCP server',
           tools: [],
           oauthManaged: true,
@@ -860,7 +887,7 @@ async function startServer() {
       const connection = oauthManager.getConnections(sessionId).find(
         (item) =>
           requestedId === 'oauth-' + item.id ||
-          (existing && item.name === existing.name && item.url === existing.url)
+          (existing && item.name === existing.name && getMcpConnectionTransportUrl(item) === existing.url)
       );
       if (!connection) {
         return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
@@ -930,13 +957,13 @@ async function startServer() {
       const oauthConnection = oauthManager.getConnections(sessionId).find(
         (connection) =>
           requestedId === 'oauth-' + connection.id ||
-          (existing && connection.name === existing.name && connection.url === existing.url)
+          (existing && connection.name === existing.name && getMcpConnectionTransportUrl(connection) === existing.url)
       );
       if (oauthConnection) {
         await oauthManager.removeConnection(sessionId, oauthConnection.id);
         for (const [activeSessionId, entry] of sessionManagers.entries()) {
           const stale = entry.manager.listServers().find(
-            (server) => server.name === oauthConnection.name && server.url === oauthConnection.url
+            (server) => server.name === oauthConnection.name && server.url === getMcpConnectionTransportUrl(oauthConnection)
           );
           if (stale) await entry.manager.removeServer(stale.id);
           connectedTokens.get(activeSessionId)?.delete(oauthConnection.id);
