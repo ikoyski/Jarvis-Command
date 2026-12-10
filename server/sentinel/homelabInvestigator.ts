@@ -17,6 +17,7 @@ const READ_ONLY_HOMELAB_TOOLS = new Set([
 ]);
 
 const LOG_TAIL = 80;
+const MAX_CONTAINER_LOG_INSPECTIONS = 3;
 
 function toBoundedJson(value: unknown, limit = 7_000): string {
   let serialized: string;
@@ -104,14 +105,17 @@ export class SentinelHomelabInvestigator {
     };
 
     await call('get_homelab_capabilities');
-    const dockerInventory = await call('get_docker_inventory');
+    let dockerInventory = await call('get_docker_inventory');
     await call('get_proxmox_inventory');
 
     if (availableTools.has('list_docker_hosts') && !dockerInventory) {
       await call('list_docker_hosts');
     }
     if (!dockerInventory && availableTools.has('list_docker_containers')) {
-      await call('list_docker_containers');
+      dockerInventory = await call('list_docker_containers');
+    }
+    if (dockerInventory && !Array.isArray(dockerInventory.containers) && Array.isArray(dockerInventory.items)) {
+      dockerInventory = { ...dockerInventory, containers: dockerInventory.items };
     }
     if (availableTools.has('list_proxmox_nodes') && !availableTools.has('get_proxmox_inventory')) {
       await call('list_proxmox_nodes');
@@ -119,8 +123,10 @@ export class SentinelHomelabInvestigator {
       await call('list_proxmox_storage');
     }
 
+    let logInspections = 0;
     for (const alert of alerts) {
-      const containerTarget = alertTarget(alert, ['container', 'container_name', 'containerName', 'docker_container', 'name']);
+      if (logInspections >= MAX_CONTAINER_LOG_INSPECTIONS) break;
+      const containerTarget = alertTarget(alert, ['container', 'container_name', 'containerName', 'docker_container', 'service', 'name']);
       if (!containerTarget || !dockerInventory) continue;
       const containers = Array.isArray(dockerInventory.containers) ? dockerInventory.containers : [];
       const matches = containers
@@ -130,9 +136,14 @@ export class SentinelHomelabInvestigator {
           normalizeContainerName(container.name) === normalizeContainerName(containerTarget));
 
       const hostTarget = alertTarget(alert, ['hostKey', 'host_key', 'docker_host', 'node']);
-      const scopedMatches = hostTarget
+      const hosts = Array.isArray(dockerInventory.hosts) ? dockerInventory.hosts : [];
+      const knownHost = hostTarget
+        ? hosts.map(parseObject).find((host) => typeof host?.hostKey === 'string' &&
+            host.hostKey.toLowerCase() === hostTarget.toLowerCase())
+        : undefined;
+      const scopedMatches = knownHost
         ? matches.filter((container) => typeof container.hostKey === 'string' &&
-            container.hostKey.toLowerCase() === hostTarget.toLowerCase())
+            container.hostKey.toLowerCase() === String(knownHost.hostKey).toLowerCase())
         : matches;
 
       if (scopedMatches.length !== 1) {
@@ -156,6 +167,7 @@ export class SentinelHomelabInvestigator {
         hostKey: container.hostKey,
         containerName: container.name,
       });
+      logInspections += 1;
     }
 
     if (!availableTools.has('get_docker_inventory') && !availableTools.has('get_proxmox_inventory')) {
