@@ -6,12 +6,12 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 
 - **Voice console** — Push-to-Talk and Open Convo interaction, adaptive voice-activity detection, optional configurable wake-phrase filtering (custom assistant name and aliases), 11 voice personas, and a Custom Voice Designer. Wake-phrase filtering applies while voice capture is active; it is not an idle-state wake-word detector.
 - **Independent speech routing** — Voice Studio supports Auto or manual ElevenLabs/Gemini TTS selection with configurable priority and fallback. Speech recognition currently uses Gemini; browser speech synthesis is the playback fallback. Wake-phrase filtering runs after transcription and before the AI Agent Engine.
-- **AI Agent Engine** — Auto or manual selection across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent. Auto priority is configurable independently of TTS.
+- **AI Agent Engine** — Auto or manual selection across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent. Auto priority is configurable independently of TTS; Sentinel can route Auto mode to Ollama Local during internet outages.
 - **MCP Hub** — Six built-in MCP services, including dynamic Home Assistant entity discovery and controls, a grouped Smart Home WebUI dashboard, and Media Stack MCP for Jellyfin, Sonarr, Radarr, Lidarr, Prowlarr, and qBittorrent. Home Assistant discovery resolves live states and Areas, exposes safe controls for lights/switches, climate and locks, and keeps sensors read-only. Recognized smart plugs require an explicit one-time confirmation before power-off; the Server plug warns that it cuts power to the Proxmox host. Media Stack supports movie/TV/music discovery, Jellyfin client discovery and playback controls, Radarr movie additions, Sonarr series additions, and Lidarr artist additions. Arr additions use the configured root folders and profiles, perform a duplicate check, and require a one-time confirmation code before adding an item and triggering its missing-media search. Download/import queues can be inspected across Sonarr, Radarr, Lidarr, and qBittorrent. The hub also supports user-configured remote MCP connections, OAuth 2.1 + PKCE, direct tool execution, per-server tool discovery, retry controls, and recent tool logs.
 - **Playwright Browser Automation** — Operates websites in a separate managed headless Chromium browser. It is distinct from desktop Browser Control, Web Search, and Web Research.
 - **Browser Control** — Opens supported destinations in the user's desktop browser and controls WebUI visibility; it does not interact with page elements.
 - **Web Search and Web Research** — Tavily search/extract tools plus an agent-managed workflow for multi-query research and synthesis.
-- **Dynamic WebUI** — Collapsible stage for home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and preflight-checked webpage embeds.
+- **Dynamic WebUI** — Collapsible stage for home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and preflight-checked webpage embeds.\n- **Sentinel** — Stateless Grafana Alerting webhook processing, optional read-only Homelab MCP investigation, AI diagnosis through the existing provider router, realtime Console/voice notifications, and local Ollama fallback when internet connectivity is lost.
 - **Ten visual themes** — Dark and Light lightweight themes, plus Dark v2, Light v2, Matrix, Star Trek LCARS, Stark HUD, StarCraft Terran, Zerg, and Protoss animated themes.
 
 ## Feature boundaries
@@ -24,7 +24,7 @@ Jarvis Command is a voice-first AI command console built with React, TypeScript,
 | Web Research | Orchestrates sub-questions, search, extraction, comparison, and synthesis. |
 | Browser Control | Opens a URL in the user's desktop browser or toggles the WebUI. |
 | Playwright | Navigates and interacts with pages in a separate managed browser. |
-| Dynamic WebUI | Renders supported structured content inside Jarvis. |
+| Dynamic WebUI | Renders supported structured content inside Jarvis. |\n| Sentinel | Reacts to Grafana alerts, investigates read-only evidence, diagnoses, and notifies; it does not store incident history or perform remediation. |
 
 These are separate capability paths. Connected MCP tools are shared across the API-based agent engines through Jarvis’s provider-specific tool-calling adapters; Claude Code CLI instead receives a generated MCP configuration and manages its own MCP tool loop. Do not use Playwright as a replacement for Search/Research, or Browser Control as a replacement for website automation.
 
@@ -75,12 +75,18 @@ Start or update the application and browser worker together:
 docker compose up -d --build jarvis-command jarvis-playwright
 ```
 
-See [Security and Operations](docs/security-and-operations.md) for secrets, backups, network controls, browser limitations, and operational checks.
+To enable the optional same-host Homelab MCP LAN route, first configure `SENTINEL_WEBHOOK_SECRET` in `.env` for Grafana. Then use the additional Compose overlay (the `utility_default` network must already exist):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.sentinel.yml up -d --build jarvis-command jarvis-playwright
+```
+
+The overlay does not publish Homelab MCP ports or change the base Compose deployment. See [Security and Operations](docs/security-and-operations.md) for secrets, backups, network controls, browser limitations, and operational checks.
 
 ## Project structure
 
 ```text
-server.ts                         Express server, auth middleware, HTTP API
+server.ts                         Express server, auth middleware, HTTP API\nserver/sentinel/                  Grafana webhook, investigation and connectivity modules
 server/
   agentOrchestrator.ts            AI engine routing and MCP/WebUI tool loops
   authGate.ts                     App password, signed sessions, Origin checks

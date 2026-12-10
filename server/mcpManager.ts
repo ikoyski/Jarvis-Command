@@ -210,6 +210,30 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+export function validateTrustedInternalHomelabMcpUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('The internal Homelab MCP URL is invalid.');
+  }
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.hostname !== 'homelab-management-mcp' ||
+    parsed.port !== '8083' ||
+    parsed.pathname !== '/mcp' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error('Sentinel internal Homelab MCP must use http://homelab-management-mcp:8083/mcp on the trusted Docker network.');
+  }
+  return parsed;
+}
+
+
+
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) {
     return (await res.text()).slice(0, maxBytes);
@@ -1598,6 +1622,21 @@ export class McpHubManager {
     return parsed.result;
   }
 
+  async addTrustedInternalHomelabMcpServer(input: {
+    name: string;
+    url: string;
+    bearerToken: string;
+  }): Promise<McpServerSummary> {
+    const trustedUrl = validateTrustedInternalHomelabMcpUrl(input.url);
+    return this.connectRemoteMcpServer({
+      id: 'ext-sentinel-homelab',
+      name: input.name,
+      transport: 'streamable-http',
+      url: trustedUrl.toString(),
+      bearerToken: input.bearerToken,
+    }, trustedUrl);
+  }
+
   async addRemoteMcpServer(input: {
     id?: string;
     name: string;
@@ -1610,6 +1649,20 @@ export class McpHubManager {
     customHeaders?: Record<string, string>;
   }): Promise<McpServerSummary> {
     const validatedUrl = await validateExternalUrlWithDns(input.url);
+    return this.connectRemoteMcpServer(input, validatedUrl);
+  }
+
+  private async connectRemoteMcpServer(input: {
+    id?: string;
+    name: string;
+    transport: 'streamable-http' | 'stateless-http' | 'sse';
+    url: string;
+    bearerToken?: string;
+    clientId?: string;
+    clientSecret?: string;
+    headerMode?: 'auto' | 'cloudflare-access' | 'custom';
+    customHeaders?: Record<string, string>;
+  }, validatedUrl: URL): Promise<McpServerSummary> {
     const generatedId = `ext-${input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')

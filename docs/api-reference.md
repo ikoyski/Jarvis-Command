@@ -4,7 +4,7 @@ The API is implemented in `server.ts`. This page records the current routes and 
 
 ## Authentication and request protection
 
-When `JARVIS_APP_PASSWORD_HASH` is configured, the application requires a signed `jarvis.sid` cookie for the SPA and protected APIs. The sign-in, authentication-status, OAuth callback, and public client-metadata routes are exceptions. Successful sign-in rotates the session.
+When `JARVIS_APP_PASSWORD_HASH` is configured, the application requires a signed `jarvis.sid` cookie for the SPA and protected APIs. The sign-in, authentication-status, OAuth callback, public client-metadata, and Grafana Sentinel webhook routes are exceptions. The Grafana webhook does not use the browser session; it requires its dedicated Bearer secret. Successful sign-in rotates the session.
 
 Mutating `/api/*` requests are checked against the request Origin when an Origin header is present. Requests with a mismatched or malformed Origin are rejected. The app password gate is optional in development, but a password hash is required in production.
 
@@ -18,7 +18,7 @@ Mutating `/api/*` requests are checked against the request Origin when an Origin
 | POST | `/api/auth/logout` | Revokes the current session, tears down its MCP manager, and clears the cookie. |
 | GET | `/oauth/client-metadata.json` | Serves the CIMD document when the deployment is configured with a public HTTPS URL. |
 | GET | `/auth/callback` | Completes MCP OAuth authorization and returns a popup/redirect completion page. |
-| GET | `/api/status?mode=auto` | Returns engine readiness, MCP server summaries, recent tool logs, Home Assistant entities, and Claude Code MCP config. |
+| GET | `/api/status?mode=auto` | Returns engine readiness, internet connectivity state, MCP server summaries, recent tool logs, Home Assistant entities, and Claude Code MCP config. |\n| POST | `/api/sentinel/grafana` | Accepts authenticated Grafana Alerting webhook payloads and queues a bounded, in-memory investigation. |\n| GET | `/api/sentinel/events` | Streams realtime Sentinel incident/connectivity notifications to the authenticated browser using Server-Sent Events. |
 | POST | `/api/assistant/chat` | Executes an agent turn and returns the response, tool-call logs, and any visual/browser handoff payloads. |
 | GET | `/api/tts/providers` | Returns configured TTS providers and, when available, the ElevenLabs voice catalog. |
 | POST | `/api/tts` | Synthesizes speech using the selected or automatically routed TTS provider. |
@@ -36,6 +36,20 @@ Mutating `/api/*` requests are checked against the request Origin when an Origin
 | POST | `/api/mcp/media-stack/test/:service` | Tests connectivity and authentication for one configured Media Stack service. |
 
 The server attaches the current browser session's MCP manager to `/api/status`, `/api/assistant/*`, and `/api/mcp/*` requests.
+
+### Grafana Sentinel webhook
+
+`POST /api/sentinel/grafana`
+
+Configure a Grafana Alerting webhook contact point with:
+
+- URL: `https://<jarvis-host>/api/sentinel/grafana` (or the private LAN URL reachable by Grafana).
+- HTTP header: `Authorization: Bearer <SENTINEL_WEBHOOK_SECRET>`.
+- Body: Grafana's standard webhook JSON payload.
+
+The server accepts firing/resolved alert groups and returns HTTP 202 when accepted. It returns 401 for an invalid secret, 503 when the secret is not configured or the bounded queue is full, and 400 for an invalid payload. Keep your existing email contact point and notification policies; add the Jarvis webhook as an additional receiver.
+
+`GET /api/sentinel/events` is an authenticated SSE stream. It sends transient connectivity and incident updates while a browser is connected. The server does not persist or replay missed events.
 
 ## Request payloads
 

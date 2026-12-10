@@ -76,7 +76,7 @@ Theme chrome consumes this shared model and may arrange or style the fields diff
 | `anthropic-api` | Anthropic API Agent; Anthropic Messages API with Jarvis-managed MCP tool execution. |
 | `gemini-mcp` | Gemini Agent; Gemini function-calling loop with Jarvis-managed MCP tool execution. |
 
-Auto AI priority defaults to Claude Code CLI Agent, OpenRouter Agent, Ollama Local Agent, Ollama Cloud Agent, Anthropic API Agent, then Gemini Agent. The user can reorder the list. Unconfigured providers are skipped; runtime failures allow Auto mode to continue. Local Ollama is opt-in and has no baked-in LAN address.
+Auto AI priority defaults to Claude Code CLI Agent, OpenRouter Agent, Ollama Local Agent, Ollama Cloud Agent, Anthropic API Agent, then Gemini Agent. The user can reorder the list. Unconfigured providers are skipped; runtime failures allow Auto mode to continue. Local Ollama is opt-in and has no baked-in LAN address. When Sentinel reports internet offline, Auto mode uses configured Ollama Local exclusively until connectivity recovers.
 
 MCP is a shared capability across the API-based agents, not a Gemini-specific feature. Jarvis adapts connected MCP tools to each provider’s native tool-calling format and executes the calls in its server-side orchestration loop. Claude Code CLI is different: Jarvis supplies a generated MCP configuration and Claude Code manages its own MCP tool loop. The internal mode ID `gemini-mcp` is retained for compatibility; the user-facing engine name is **Gemini Agent**.
 
@@ -94,6 +94,27 @@ The AI Agent router does not own every capability:
 - **Dynamic WebUI** displays structured content in the application; it is not the browser automation engine.
 
 Do not merge these provider registries or collapse these responsibilities when extending the system.
+
+## Sentinel incident response and connectivity
+
+Sentinel is a lightweight subsystem inside Jarvis-Command, not a separate deployment or MCP server. Grafana Alerting remains responsible for alert rules, grouping, notification policies, and existing email contact points. A dedicated Grafana contact point sends a webhook to `POST /api/sentinel/grafana`; the webhook uses a separate Bearer secret and does not require a browser session.
+
+The webhook receiver validates and normalizes firing/resolved alerts, deduplicates repeated fingerprints for a short in-memory window, and places investigations into a bounded in-memory queue. There is no incident database, durable queue, or incident history. A process restart loses in-flight/queued work. Resolved events are announced without an AI investigation.
+
+For firing alerts, Sentinel gathers evidence before invoking AI. Homelab MCP is optional. When available, Sentinel uses a dedicated background MCP client and an existing encrypted OAuth connection; it calls only this read-only allowlist:
+
+- `get_homelab_capabilities`
+- `get_docker_inventory`, `list_docker_hosts`, `list_docker_containers`, `list_docker_networks`
+- `get_docker_container_logs`, `get_docker_container_stats`
+- `get_proxmox_inventory`, `list_proxmox_nodes`, `list_proxmox_guests`, `list_proxmox_storage`
+
+Container logs are requested only after an exact container-name match in discovered inventory, with a host match applied when the alert provides an exact configured host key. Only a small number of containers are inspected per webhook. Tool output is bounded and common credential/token patterns are redacted before it is sent to the model. The AI diagnosis runs in text-only mode and cannot invoke MCP, browser, or infrastructure-control tools. If Homelab MCP is absent, the diagnosis uses the Grafana payload and clearly states the evidence limitation. Home Assistant is not part of Sentinel.
+
+A local connectivity monitor probes two independent public endpoints every 15 seconds and changes state after consecutive failures/recoveries. In Auto Agent mode, an offline state routes requests directly to configured Ollama Local and skips cloud providers; after connectivity is restored, normal Auto priority resumes. Manual engine selection remains an explicit user override. Individual cloud provider failures while internet is online continue to be handled by the existing provider fallback logic. The monitoring and routing signal run locally and do not require cloud AI.
+
+Sentinel events are sent to connected browser sessions over authenticated Server-Sent Events. They appear in the Console and use the existing Voice Studio playback configuration; if server-side TTS is unreachable, the existing browser speech-synthesis fallback is used. Notifications are realtime only: a closed browser cannot speak, and events are not replayed after a reconnect.
+
+For deployments where Homelab MCP shares a Docker host/network, the optional `docker-compose.sentinel.yml` overlay attaches Jarvis to `utility_default` and routes the configured OAuth connection named `Homelab MCP` to `http://homelab-management-mcp:8083/mcp`. The public MCP URL remains the OAuth resource/audience identity; the LAN URL is only the transport route. The normal Compose file does not require this external network, so deployments without Homelab MCP remain unaffected.
 
 ## Browser capabilities and boundaries
 

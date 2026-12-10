@@ -553,6 +553,7 @@ test('theme catalog cleanly separates Lightweight and Animated tiers and dark-mo
 test('system telemetry derives truthful engine, MCP, voice, and recent activity values', () => {
   const status: AgentEngineStatus = {
     preferredMode: 'auto',
+    internetConnectivity: 'online',
     effectiveEngine: 'OpenRouter Agent',
     autoProviderCandidate: 'Gemini Agent',
     claudeCliAvailable: false,
@@ -679,6 +680,7 @@ test('system telemetry keeps missing status unknown and separates manually selec
     engineMode: 'anthropic-api',
     engineStatus: {
       preferredMode: 'anthropic-api',
+      internetConnectivity: 'online',
       effectiveEngine: 'Anthropic API Agent',
       autoProviderCandidate: 'Gemini Agent',
       claudeCliAvailable: false,

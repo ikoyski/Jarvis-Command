@@ -183,6 +183,24 @@ export function EngineConfigView({
           <h2 className="text-base font-semibold ui-text-primary">Host & LAN Connections</h2>
           <div className="divide-y ui-border text-xs">
             <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="ui-text-muted">Internet Connectivity</span>
+              <span className={
+                status?.internetConnectivity === 'online'
+                  ? 'ui-status-ok'
+                  : status?.internetConnectivity === 'offline'
+                    ? 'ui-status-warn'
+                    : 'ui-text-secondary'
+              }>
+                {status?.internetConnectivity === 'online'
+                  ? 'Online · Cloud providers available'
+                  : status?.internetConnectivity === 'offline'
+                    ? status.ollamaLocalConfigured
+                      ? 'Offline · Ollama Local fallback active'
+                      : 'Offline · Ollama Local not configured'
+                    : 'Checking connectivity'}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-3">
               <span className="ui-text-muted">Ollama Local</span>
               <span className={status?.ollamaLocalConfigured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
                 {status?.ollamaLocalConfigured ? `${status.ollamaLocalModel} · ${status.ollamaLocalBaseUrl}` : 'Not configured'}

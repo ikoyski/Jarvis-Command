@@ -2,6 +2,7 @@ import 'dotenv/config';
 import type { NextFunction, Request, Response } from 'express';
 import express from 'express';
 import path from 'path';
+import crypto from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrator.ts';
 import { AppAuthGate } from './server/authGate.ts';
@@ -12,6 +13,12 @@ import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManage
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import { registerCctvRoutes } from './server/cctv.ts';
+import { connectivityMonitor } from './server/sentinel/connectivityMonitor.ts';
+import { publishSentinelEvent, subscribeSentinelEvents, createSentinelEvent } from './server/sentinel/eventBus.ts';
+import { normalizeGrafanaWebhook } from './server/sentinel/grafanaWebhook.ts';
+import { SentinelService } from './server/sentinel/service.ts';
+import { SentinelHomelabInvestigator } from './server/sentinel/homelabInvestigator.ts';
+import { diagnoseSentinelIncident } from './server/sentinel/diagnosis.ts';
 import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
 import type { EngineMode, HomeEntity, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
@@ -23,6 +30,37 @@ const sessionInitLocks = new Map<string, Promise<McpHubManager>>();
 const sessionSyncLocks = new Map<string, Promise<void>>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
+
+function getMcpConnectionTransportUrl(connection: { name: string; url: string }): string {
+  const configuredName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP';
+  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
+  return internalUrl && connection.name.trim().toLowerCase() === configuredName.toLowerCase()
+    ? internalUrl
+    : connection.url;
+}
+
+async function connectAuthorizedMcpConnection(
+  manager: McpHubManager,
+  connection: { name: string; url: string; transport: OAuthMcpTransport },
+  accessToken: string
+): Promise<void> {
+  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
+  const transportUrl = getMcpConnectionTransportUrl(connection);
+  if (internalUrl && transportUrl === internalUrl) {
+    await manager.addTrustedInternalHomelabMcpServer({
+      name: connection.name,
+      url: internalUrl,
+      bearerToken: accessToken,
+    });
+    return;
+  }
+  await manager.addRemoteMcpServer({
+    name: connection.name,
+    transport: connection.transport,
+    url: connection.url,
+    bearerToken: accessToken,
+  });
+}
 
 function isAuthenticated(req: Request): boolean {
   if (!authGate.enabled) return true;
@@ -99,12 +137,13 @@ async function runEnsureRemoteMcpConnections(
     if (!retryConnectionId && errors.has(connection.id)) continue;
     if (retryConnectionId === connection.id) errors.delete(connection.id);
 
+    const transportUrl = getMcpConnectionTransportUrl(connection);
     let accessToken: string;
     try {
       accessToken = await oauthManager.getAccessToken(sessionId, connection.id);
     } catch (error) {
       const existing = manager.listServers().find(
-        (server) => server.name === connection.name && server.url === connection.url
+        (server) => server.name === connection.name && (server.url === transportUrl || server.url === connection.url)
       );
       if (existing) await manager.removeServer(existing.id);
       tokens.delete(connection.id);
@@ -117,17 +156,12 @@ async function runEnsureRemoteMcpConnections(
 
     if (tokens.get(connection.id) === accessToken && retryConnectionId !== connection.id) continue;
     const existing = manager.listServers().find(
-      (server) => server.name === connection.name && server.url === connection.url
+      (server) => server.name === connection.name && server.url === transportUrl
     );
     if (existing) await manager.removeServer(existing.id);
 
     try {
-      await manager.addRemoteMcpServer({
-        name: connection.name,
-        transport: connection.transport,
-        url: connection.url,
-        bearerToken: accessToken,
-      });
+      await connectAuthorizedMcpConnection(manager, connection, accessToken);
       tokens.set(connection.id, accessToken);
       errors.delete(connection.id);
     } catch (error) {
@@ -267,9 +301,75 @@ async function startServer() {
   await mcpManager.init();
   await oauthManager.initialize();
 
+  const homelabInvestigator = new SentinelHomelabInvestigator(oauthManager);
+  const sentinelService = new SentinelService(async (alerts, webhook) => {
+    const evidence = await homelabInvestigator.collectEvidence(alerts);
+    return diagnoseSentinelIncident(alerts, webhook, evidence);
+  }, publishSentinelEvent);
+
+  connectivityMonitor.subscribe((status, previous) => {
+    if (status === 'offline') {
+      publishSentinelEvent(createSentinelEvent({
+        type: 'connectivity',
+        status: 'offline',
+        title: 'Internet connection lost',
+        text: 'Sir, internet connectivity appears to be unavailable. Auto AI Provider Router will use Ollama Local while the connection is down, and Sentinel will continue checking connectivity.',
+      }));
+    } else if (status === 'online' && previous === 'offline') {
+      publishSentinelEvent(createSentinelEvent({
+        type: 'connectivity',
+        status: 'online',
+        title: 'Internet connection restored',
+        text: 'Sir, internet connectivity has been restored. Normal AI provider routing is available again. Individual cloud providers will still be checked by the Auto AI Provider Router when used.',
+      }));
+    }
+  });
+  connectivityMonitor.start();
+  await connectivityMonitor.checkNow();
+
   const app = express();
   app.set('trust proxy', 1);
+  app.use('/api/sentinel/grafana', express.json({ limit: '256kb' }));
   app.use(express.json({ limit: '15mb' }));
+
+  // Grafana is a server-to-server caller, so this endpoint uses its own shared
+  // secret and is intentionally independent of a browser login session.
+  app.post('/api/sentinel/grafana', (req, res) => {
+    const expectedSecret = process.env.SENTINEL_WEBHOOK_SECRET?.trim() || '';
+    if (!expectedSecret) {
+      return res.status(503).json({ error: 'Sentinel webhook is not configured.' });
+    }
+    const authorization = req.get('authorization') || '';
+    const suppliedSecret = authorization.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length).trim()
+      : '';
+    const expected = Buffer.from(expectedSecret);
+    const supplied = Buffer.from(suppliedSecret);
+    if (
+      !suppliedSecret ||
+      supplied.length !== expected.length ||
+      !crypto.timingSafeEqual(supplied, expected)
+    ) {
+      return res.status(401).json({ error: 'Invalid Sentinel webhook credentials.' });
+    }
+
+    try {
+      if (Buffer.byteLength(JSON.stringify(req.body ?? null), 'utf8') > 256 * 1024) {
+        return res.status(413).json({ error: 'Grafana webhook payload exceeds the 256 KB limit.' });
+      }
+      const webhook = normalizeGrafanaWebhook(req.body);
+      const accepted = sentinelService.enqueue(webhook);
+      if (!accepted.accepted) {
+        res.setHeader('Retry-After', '5');
+        return res.status(503).json({ error: 'Sentinel investigation queue is full. Grafana may retry.' });
+      }
+      return res.status(202).json(accepted);
+    } catch (error) {
+      return res.status(400).json({
+        error: error instanceof Error ? error.message : 'Invalid Grafana webhook payload.',
+      });
+    }
+  });
 
   app.get('/login', (req, res) => {
     if (isAuthenticated(req)) return res.redirect('/');
@@ -442,6 +542,27 @@ async function startServer() {
     next();
   });
 
+  app.get('/api/sentinel/events', (req, res) => {
+    if (!isAuthenticated(req)) return res.status(401).end();
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    const sendEvent = (event: ReturnType<typeof createSentinelEvent>) => {
+      if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    const unsubscribe = subscribeSentinelEvents(sendEvent);
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': keep-alive\n\n');
+    }, 20_000);
+    heartbeat.unref?.();
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  });
+
   // Reuse Jarvis's authenticated browser session; HA credentials remain server-side.
   registerCctvRoutes(app, { isAuthenticated });
 
@@ -550,17 +671,17 @@ async function startServer() {
       const oauthManagedServers = listedServers.map((server) => ({
         ...server,
         oauthManaged: oauthConnections.some(
-          (connection) => connection.name === server.name && connection.url === server.url
+          (connection) => connection.name === server.name && getMcpConnectionTransportUrl(connection) === server.url
         ),
       }));
       const pendingOAuthServers = oauthConnections
-        .filter((connection) => !registeredServers.has(connection.name + '|' + connection.url))
+        .filter((connection) => !registeredServers.has(connection.name + '|' + getMcpConnectionTransportUrl(connection)))
         .map((connection) => ({
           id: 'oauth-' + connection.id,
           name: connection.name,
           transport: connection.transport,
           status: errors.has(connection.id) ? ('error' as const) : ('disconnected' as const),
-          url: connection.url,
+          url: getMcpConnectionTransportUrl(connection),
           description: 'OAuth-authorized remote MCP server',
           tools: [],
           oauthManaged: true,
@@ -860,7 +981,7 @@ async function startServer() {
       const connection = oauthManager.getConnections(sessionId).find(
         (item) =>
           requestedId === 'oauth-' + item.id ||
-          (existing && item.name === existing.name && item.url === existing.url)
+          (existing && item.name === existing.name && getMcpConnectionTransportUrl(item) === existing.url)
       );
       if (!connection) {
         return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
@@ -868,7 +989,7 @@ async function startServer() {
 
       await ensureRemoteMcpConnections(sessionId, manager, connection.id);
       const server = manager.listServers().find(
-        (item) => item.name === connection.name && item.url === connection.url
+        (item) => item.name === connection.name && item.url === getMcpConnectionTransportUrl(connection)
       );
       if (!server) {
         const message =
@@ -893,7 +1014,7 @@ async function startServer() {
       const connection = oauthManager.getConnections(sessionId).find(
         (item) =>
           requestedId === 'oauth-' + item.id ||
-          (existing && item.name === existing.name && item.url === existing.url)
+          (existing && item.name === existing.name && getMcpConnectionTransportUrl(item) === existing.url)
       );
       if (!connection) {
         return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
@@ -930,13 +1051,13 @@ async function startServer() {
       const oauthConnection = oauthManager.getConnections(sessionId).find(
         (connection) =>
           requestedId === 'oauth-' + connection.id ||
-          (existing && connection.name === existing.name && connection.url === existing.url)
+          (existing && connection.name === existing.name && getMcpConnectionTransportUrl(connection) === existing.url)
       );
       if (oauthConnection) {
         await oauthManager.removeConnection(sessionId, oauthConnection.id);
         for (const [activeSessionId, entry] of sessionManagers.entries()) {
           const stale = entry.manager.listServers().find(
-            (server) => server.name === oauthConnection.name && server.url === oauthConnection.url
+            (server) => server.name === oauthConnection.name && server.url === getMcpConnectionTransportUrl(oauthConnection)
           );
           if (stale) await entry.manager.removeServer(stale.id);
           connectedTokens.get(activeSessionId)?.delete(oauthConnection.id);

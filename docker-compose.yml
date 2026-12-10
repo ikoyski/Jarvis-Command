@@ -30,6 +30,7 @@ services:
       - HOME_ASSISTANT_URL=${HOME_ASSISTANT_URL:-}
       - HOME_ASSISTANT_TOKEN=${HOME_ASSISTANT_TOKEN:-}
       - PLAYWRIGHT_MCP_URL=http://jarvis-playwright:8931/mcp
+      - SENTINEL_WEBHOOK_SECRET=${SENTINEL_WEBHOOK_SECRET:-}
     depends_on:
       jarvis-playwright:
         condition: service_started
