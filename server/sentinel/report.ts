@@ -112,8 +112,8 @@ export function buildSentinelIncidentReport(
       : undefined;
   const oomKilled = typeof container?.oomKilled === 'boolean' ? container.oomKilled : undefined;
   const runningFlag = typeof container?.running === 'boolean' ? container.running : undefined;
-  const statusSaysRunning = /^\\s*up\\b/i.test(statusText);
-  const statusSaysExited = /^\\s*exited\\b/i.test(statusText);
+  const statusSaysRunning = /^\s*up\b/i.test(statusText);
+  const statusSaysExited = /^\s*exited\b/i.test(statusText);
 
   const targetRows: SentinelReportRow[] = [];
   if (host) targetRows.push(makeRow('Host', host, 'verified', 'Exact Docker inventory match'));
