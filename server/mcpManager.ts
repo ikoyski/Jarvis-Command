@@ -1598,6 +1598,39 @@ export class McpHubManager {
     return parsed.result;
   }
 
+  async addTrustedInternalHomelabMcpServer(input: {
+    name: string;
+    url: string;
+    bearerToken: string;
+  }): Promise<McpServerSummary> {
+    let trustedUrl: URL;
+    try {
+      trustedUrl = new URL(input.url);
+    } catch {
+      throw new Error('The internal Homelab MCP URL is invalid.');
+    }
+    if (
+      trustedUrl.protocol !== 'http:' ||
+      trustedUrl.hostname !== 'homelab-management-mcp' ||
+      trustedUrl.port !== '8083' ||
+      trustedUrl.pathname !== '/mcp' ||
+      trustedUrl.username ||
+      trustedUrl.password ||
+      trustedUrl.search ||
+      trustedUrl.hash
+    ) {
+      throw new Error('Sentinel internal Homelab MCP must use http://homelab-management-mcp:8083/mcp on the trusted Docker network.');
+    }
+    return this.addRemoteMcpServer({
+      id: 'ext-sentinel-homelab',
+      name: input.name,
+      transport: 'streamable-http',
+      url: trustedUrl.toString(),
+      bearerToken: input.bearerToken,
+      trustedInternalDocker: true,
+    });
+  }
+
   async addRemoteMcpServer(input: {
     id?: string;
     name: string;
@@ -1608,8 +1641,12 @@ export class McpHubManager {
     clientSecret?: string;
     headerMode?: 'auto' | 'cloudflare-access' | 'custom';
     customHeaders?: Record<string, string>;
+    /** Internal-only escape hatch; callers must use the strict wrapper above. */
+    trustedInternalDocker?: boolean;
   }): Promise<McpServerSummary> {
-    const validatedUrl = await validateExternalUrlWithDns(input.url);
+    const validatedUrl = input.trustedInternalDocker
+      ? new URL(input.url)
+      : await validateExternalUrlWithDns(input.url);
     const generatedId = `ext-${input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
