@@ -581,16 +581,38 @@ export class JarvisOAuthManager {
   }
 
   async getAccessToken(sessionId: string, connectionId: string): Promise<string> {
-    this.requireSession(sessionId);
+    const session = this.requireSession(sessionId);
+    const accessToken = await this.resolveAccessToken(connectionId);
+    session.lastActivityAt = Date.now();
+    return accessToken;
+  }
+
+  /**
+   * Server-side integrations such as Sentinel may use an already-authorized,
+   * encrypted MCP connection without impersonating a browser session.
+   * This method is deliberately internal and is not exposed by an HTTP route.
+   */
+  async getSystemAccessToken(connectionName: string): Promise<{
+    connection: OAuthMcpConnection;
+    accessToken: string;
+  }> {
+    const requestedName = connectionName.trim().toLowerCase();
+    if (!requestedName) throw new Error('An OAuth MCP connection name is required.');
+    const connection = [...this.connections.values()].find(
+      (candidate) => candidate.name.trim().toLowerCase() === requestedName
+    );
+    if (!connection) throw new Error(`The OAuth MCP connection "${connectionName}" is not configured.`);
+    const accessToken = await this.resolveAccessToken(connection.id);
+    return { connection: { ...connection }, accessToken };
+  }
+
+  private async resolveAccessToken(connectionId: string): Promise<string> {
     const connection = this.connections.get(connectionId);
     const current = this.tokens.get(connectionId);
     if (!connection || !current) {
       throw new Error('This shared MCP connection has not been authorized yet.');
     }
-    if (current.expiresAt > Date.now() + TOKEN_EXPIRY_SKEW_MS) {
-      this.requireSession(sessionId).lastActivityAt = Date.now();
-      return current.accessToken;
-    }
+    if (current.expiresAt > Date.now() + TOKEN_EXPIRY_SKEW_MS) return current.accessToken;
     if (!current.refreshToken) {
       throw new Error('The access token expired and this provider did not issue a refresh token. Reconnect the MCP server.');
     }
