@@ -872,16 +872,22 @@ interface OrchestratorTurnResult {
   browserActions?: BrowserAction[];
 }
 
+interface AgentExecutionOptions {
+  toolsEnabled?: boolean;
+  systemInstructionOverride?: string;
+}
+
 async function runGeminiMcpTurn(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
-}): Promise<OrchestratorTurnResult> {
+} & AgentExecutionOptions): Promise<OrchestratorTurnResult> {
   const ai = getGeminiClient();
-  const mcpTools = getMcpToolsForTurn(params.prompt, params.history);
-  const systemInstruction = buildSystemInstruction(params.voicePersona, mcpTools);
+  const toolsEnabled = params.toolsEnabled !== false;
+  const mcpTools = toolsEnabled ? getMcpToolsForTurn(params.prompt, params.history) : [];
+  const systemInstruction = params.systemInstructionOverride || buildSystemInstruction(params.voicePersona, mcpTools);
 
-  const functionDeclarations: FunctionDeclaration[] = [
+  const functionDeclarations: FunctionDeclaration[] = toolsEnabled ? [
     ...mcpTools.map((tool) => ({
       name: tool.name,
       description: tool.description || `MCP tool from ${tool.serverId}`,
@@ -899,7 +905,7 @@ async function runGeminiMcpTurn(params: {
         PRESENT_WEBUI_JSON_SCHEMA
       ) as unknown as FunctionDeclaration['parameters'],
     },
-  ];
+  ] : [];
 
   const contents: Content[] = [
     ...params.history.slice(-10).map((m) => ({
@@ -926,7 +932,7 @@ async function runGeminiMcpTurn(params: {
             contents,
             config: {
               systemInstruction,
-              tools: [{ functionDeclarations }],
+              ...(toolsEnabled ? { tools: [{ functionDeclarations }] } : {}),
             },
           }),
         2,
@@ -943,7 +949,7 @@ async function runGeminiMcpTurn(params: {
                 contents,
                 config: {
                   systemInstruction,
-                  tools: [{ functionDeclarations }],
+                  ...(toolsEnabled ? { tools: [{ functionDeclarations }] } : {}),
                 },
               }),
             2,
@@ -964,6 +970,7 @@ async function runGeminiMcpTurn(params: {
       finalText = (response.text || '').trim();
       break;
     }
+    if (!toolsEnabled) throw new Error('This execution does not permit tool calls.');
 
     if (candidateContent) {
       contents.push(candidateContent);
@@ -1016,15 +1023,16 @@ async function runAnthropicApiTurn(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
-}): Promise<OrchestratorTurnResult> {
+} & AgentExecutionOptions): Promise<OrchestratorTurnResult> {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('ANTHROPIC_API_KEY is not configured.');
   }
 
-  const mcpTools = getMcpToolsForTurn(params.prompt, params.history);
-  const system = buildSystemInstruction(params.voicePersona, mcpTools);
-  const tools = [
+  const toolsEnabled = params.toolsEnabled !== false;
+  const mcpTools = toolsEnabled ? getMcpToolsForTurn(params.prompt, params.history) : [];
+  const system = params.systemInstructionOverride || buildSystemInstruction(params.voicePersona, mcpTools);
+  const tools = toolsEnabled ? [
     ...mcpTools.map((t) => ({
       name: t.name,
       description: t.description || `MCP tool from ${t.serverId}`,
@@ -1040,7 +1048,7 @@ async function runAnthropicApiTurn(params: {
       description: PRESENT_WEBUI_JSON_SCHEMA.description,
       input_schema: PRESENT_WEBUI_JSON_SCHEMA,
     },
-  ];
+  ] : [];
 
   const messages: Array<{ role: 'user' | 'assistant'; content: unknown }> = [
     ...params.history.slice(-10).map((m) => ({
@@ -1069,7 +1077,7 @@ async function runAnthropicApiTurn(params: {
         model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-20250514',
         max_tokens: 1500,
         system,
-        tools,
+        ...(toolsEnabled ? { tools } : {}),
         messages,
       }),
     });
@@ -1095,6 +1103,7 @@ async function runAnthropicApiTurn(params: {
       finalText = textBlocks.join('\n').trim();
       break;
     }
+    if (!toolsEnabled) throw new Error('This execution does not permit tool calls.');
 
     messages.push({ role: 'assistant', content: data.content });
 
@@ -1216,11 +1225,12 @@ async function runOpenAiStyleToolTurn(params: {
   voicePersona: VoicePersona;
   responseMode: 'ollama' | 'openai';
   errorPrefix: string;
-}): Promise<OrchestratorTurnResult> {
-  const mcpTools = getMcpToolsForTurn(params.prompt, params.history);
-  const systemInstruction = buildSystemInstruction(params.voicePersona, mcpTools);
+} & AgentExecutionOptions): Promise<OrchestratorTurnResult> {
+  const toolsEnabled = params.toolsEnabled !== false;
+  const mcpTools = toolsEnabled ? getMcpToolsForTurn(params.prompt, params.history) : [];
+  const systemInstruction = params.systemInstructionOverride || buildSystemInstruction(params.voicePersona, mcpTools);
 
-  const tools = [
+  const tools = toolsEnabled ? [
     ...mcpTools.map((t) => ({
       type: 'function',
       function: {
@@ -1245,7 +1255,7 @@ async function runOpenAiStyleToolTurn(params: {
         parameters: PRESENT_WEBUI_JSON_SCHEMA,
       },
     },
-  ];
+  ] : [];
 
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: systemInstruction },
@@ -1273,7 +1283,7 @@ async function runOpenAiStyleToolTurn(params: {
         body: JSON.stringify({
           ...params.bodyBase,
           messages,
-          tools,
+          ...(toolsEnabled ? { tools } : {}),
         }),
         signal: controller.signal,
       });
@@ -1303,6 +1313,7 @@ async function runOpenAiStyleToolTurn(params: {
       const message = data.message;
       if (!message) throw new Error('Ollama returned an empty chat response.');
       const calls = message.tool_calls || [];
+      if (calls.length > 0 && !toolsEnabled) throw new Error('This execution does not permit tool calls.');
       if (calls.length === 0) {
         finalText = (message.content || '').trim();
         break;
@@ -1354,6 +1365,7 @@ async function runOpenAiStyleToolTurn(params: {
       const msg = data.choices?.[0]?.message;
       if (!msg) break;
       const calls = msg.tool_calls || [];
+      if (calls.length > 0 && !toolsEnabled) throw new Error('This execution does not permit tool calls.');
       if (calls.length === 0) {
         finalText = (msg.content || '').trim();
         break;
@@ -1403,7 +1415,7 @@ async function runOllamaTurn(
     prompt: string;
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     voicePersona: VoicePersona;
-  },
+  } & AgentExecutionOptions,
   connection: 'local' | 'cloud'
 ): Promise<OrchestratorTurnResult> {
   const settings = getOllamaSettings();
@@ -1437,6 +1449,8 @@ async function runOllamaTurn(
     voicePersona: params.voicePersona,
     responseMode: 'ollama',
     errorPrefix: isCloud ? 'Ollama Cloud' : 'Ollama Local',
+    toolsEnabled: params.toolsEnabled,
+    systemInstructionOverride: params.systemInstructionOverride,
   });
 }
 
@@ -1444,7 +1458,7 @@ async function runOpenRouterClaudeTurn(params: {
   prompt: string;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
-}): Promise<OrchestratorTurnResult> {
+} & AgentExecutionOptions): Promise<OrchestratorTurnResult> {
   const apiKey = process.env.OPENROUTER_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('OPENROUTER_API_KEY is not configured in server secrets.');
@@ -1466,6 +1480,8 @@ async function runOpenRouterClaudeTurn(params: {
     voicePersona: params.voicePersona,
     responseMode: 'openai',
     errorPrefix: 'OpenRouter',
+    toolsEnabled: params.toolsEnabled,
+    systemInstructionOverride: params.systemInstructionOverride,
   });
 }
 
