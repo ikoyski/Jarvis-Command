@@ -10,7 +10,7 @@ Configure these values for production:
 - `JARVIS_SESSION_SECRET`: at least 32 characters; signs the session cookie.
 - `JARVIS_PUBLIC_URL`: exact externally visible scheme, hostname, and port. This also determines the OAuth callback URL.
 - `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted remote MCP/OAuth registry. It also encrypts the built-in Media Stack service configuration.
-- `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).\n- `SENTINEL_WEBHOOK_SECRET`: optional shared Bearer secret for Grafana Alerting webhooks. Keep it private; the webhook receiver remains disabled when this is empty.
+- `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).
 
 The server compares password hashes using a timing-safe comparison. Failed sign-in attempts are rate-limited. The `jarvis.sid` cookie is HttpOnly, signed, and valid for 12 hours. HTTPS deployments use Secure and Partitioned cookie attributes with SameSite=None; HTTP LAN deployments use SameSite=Lax. Keep `JARVIS_SESSION_SECRET` stable across restarts, but note that the in-memory authenticated-session registry is not a distributed session store.
 
@@ -82,7 +82,9 @@ The agent system instruction treats website content as untrusted and asks for co
 
 ## Docker Compose operations
 
-The Compose deployment contains:\n\n- Optional `docker-compose.sentinel.yml`: attaches only the Jarvis application to an existing `utility_default` Docker network for internal Homelab MCP access. It is opt-in and not part of the default Compose stack.
+The Compose deployment contains:
+
+- Optional `docker-compose.sentinel.yml`: attaches only the Jarvis application to an existing `utility_default` Docker network for internal Homelab MCP access. It is opt-in and not part of the default Compose stack.
 
 - `jarvis-command`: Express/React application, published as host port 8087 to container port 3000.
 - `jarvis-playwright`: separate Microsoft Playwright MCP worker. Port 8931 is exposed only on the Compose network and is not published to the host.
