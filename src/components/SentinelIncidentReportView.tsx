@@ -86,7 +86,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
           </section>
         ))}
         <p className="text-[11px] ui-text-muted border-t ui-border pt-3">
-          Verified observations come from the alert or collected inventory. Caution items are interpretations, not confirmed root causes. Unknown means the available evidence is insufficient.
+          Verified observations come from the alert or collected inventory. Caution items are interpretations, not confirmed root causes. Not collected means a check was intentionally skipped; Unknown means available evidence was insufficient.
         </p>
       </div>
     </div>

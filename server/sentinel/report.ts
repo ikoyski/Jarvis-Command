@@ -24,11 +24,16 @@ function parseSectionJson(evidence: HomelabEvidence, name: string): JsonRecord |
   }
 }
 
+interface LocatedRecord {
+  record: JsonRecord;
+  path: string[];
+}
+
 interface KeyEntryContext {
   value: unknown;
   path: string[];
   record: JsonRecord;
-  ancestors: JsonRecord[];
+  ancestors: LocatedRecord[];
 }
 
 function findKeyEntries(
@@ -36,7 +41,7 @@ function findKeyEntries(
   key: string,
   path: string[] = [],
   depth = 0,
-  ancestors: JsonRecord[] = []
+  ancestors: LocatedRecord[] = []
 ): KeyEntryContext[] {
   if (depth > 8) return [];
   if (Array.isArray(value)) {
@@ -52,7 +57,7 @@ function findKeyEntries(
   return [
     ...found,
     ...Object.entries(record).flatMap(([childKey, child]) =>
-      findKeyEntries(child, key, [...path, childKey], depth + 1, [...ancestors, record])
+      findKeyEntries(child, key, [...path, childKey], depth + 1, [...ancestors, { record, path }])
     ),
   ];
 }
@@ -84,26 +89,32 @@ function describeMemorySubject(entry: KeyEntryContext, fallbackHost: string): st
     /^(guests|vms|virtualmachines|virtual-machines|virtual_machines)$/i.test(part)
   );
   const isGuest = guestCollectionIndex >= 0;
-  const records = [entry.record, ...entry.ancestors.slice().reverse()];
-  const name = firstRecordString(
-    records,
-    isGuest
-      ? ['name', 'guestName', 'vmName', 'hostname', 'hostName', 'displayName']
-      : ['hostName', 'hostname', 'nodeName', 'name', 'displayName']
-  );
+  const locatedRecords = [
+    { record: entry.record, path: entry.path },
+    ...entry.ancestors.slice().reverse(),
+  ];
+  const contextualRecords = isGuest
+    ? locatedRecords.filter(({ path }) =>
+        path.slice(guestCollectionIndex + 1).some((part) => /^\d+$/.test(part))
+      )
+    : locatedRecords;
+  const nameKeys = isGuest
+    ? ['name', 'guestName', 'vmName', 'hostname', 'hostName', 'displayName']
+    : ['hostName', 'hostname', 'nodeName', 'name', 'displayName'];
 
-  if (!isGuest) return name || fallbackHost || 'Host';
+  if (!isGuest) {
+    return firstRecordString(contextualRecords.map(({ record }) => record), nameKeys) || fallbackHost || 'Host';
+  }
 
-  const vmId = firstRecordIdentifier(records, ['vmid', 'vmId', 'guestId', 'id']);
-  if (name) return name + (vmId ? ' (VMID ' + vmId + ')' : '');
-  if (vmId) return 'VMID ' + vmId;
+  for (const { record } of contextualRecords) {
+    const name = firstRecordString([record], nameKeys);
+    const vmId = firstRecordIdentifier([record], ['vmid', 'vmId', 'guestId'])
+      || (name ? firstRecordIdentifier([record], ['id']) : undefined);
+    if (name) return name + (vmId ? ' (VMID ' + vmId + ')' : '');
+    if (vmId) return 'VMID ' + vmId;
+  }
 
-  const inventoryIndex = entry.path
-    .slice(guestCollectionIndex + 1)
-    .find((part) => /^\d+$/.test(part));
-  return inventoryIndex === undefined
-    ? 'Unidentified guest'
-    : 'Unidentified guest (inventory index ' + (Number(inventoryIndex) + 1) + ')';
+  return 'Unidentified guest';
 }
 
 function makeRow(
