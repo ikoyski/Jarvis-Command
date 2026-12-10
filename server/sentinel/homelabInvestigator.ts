@@ -36,7 +36,7 @@ function redactSensitiveText(value: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[JWT REDACTED]');
 }
 
-interface AlertLabelCandidate {
+export interface AlertLabelCandidate {
   key: string;
   value: string;
 }
@@ -82,15 +82,18 @@ export function findExactDockerContainerMatches(
     'app',
     'name',
   ]);
-  const hostLabels = alertLabelCandidates(alert, [
+  // Use one highest-priority host identity. Some alert rules also carry
+  // instance/job labels that describe a probe target rather than the Docker host.
+  const preferredHost = alertLabelCandidates(alert, [
     'hostKey',
     'host_key',
     'docker_host',
     'node',
     'host',
-    'job',
     'instance',
-  ]);
+    'job',
+  ])[0];
+  const hostLabels = preferredHost ? [preferredHost] : [];
   const rawContainers = Array.isArray(dockerInventory.containers)
     ? dockerInventory.containers
     : Array.isArray(dockerInventory.items)
