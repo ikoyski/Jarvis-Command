@@ -22,6 +22,7 @@ import { filterHomeEntitiesForView } from '../webui/homeFilters.ts';
 import type { DirectDashboardId } from '../webui/registry.ts';
 import { CctvViewer } from './CctvViewer.tsx';
 import { WebUiHomepage } from './WebUiHomepage.tsx';
+import { SentinelIncidentReportView } from './SentinelIncidentReportView.tsx';
 
 interface SmartPlugPowerOffConfirmation {
   confirmationId: string;
@@ -140,6 +141,10 @@ export function DynamicWebUiStage({
 
   if (!webUi) {
     return <WebUiHomepage homeEntityCount={homeEntities.length} onSendPrompt={onSendPrompt} onOpenDashboard={onOpenDashboard} />;
+  }
+
+  if (webUi.kind === 'incident_report') {
+    return <SentinelIncidentReportView report={webUi.report} />;
   }
 
   if (webUi.kind === 'home_dashboard') {

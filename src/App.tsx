@@ -271,6 +271,19 @@ export default function App() {
         };
         setMessages((previous) => [...previous, assistantMessage]);
 
+        if (event.type === 'incident' && event.status === 'diagnosed' && event.report) {
+          const reportPayload: WebUiPayload = {
+            kind: 'incident_report',
+            title: event.report.title,
+            subtitle: event.report.subtitle,
+            report: event.report,
+          };
+          setActiveTab('console');
+          setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, reportPayload));
+          setActiveWebUiTabId(getWebUiTabId(reportPayload));
+          setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
+        }
+
         if (event.type === 'connectivity') {
           setEngineStatus((previous) => previous
             ? { ...previous, internetConnectivity: event.status === 'offline' ? 'offline' : 'online' }

@@ -1,9 +1,11 @@
+import type { SentinelIncidentReport } from '../../src/types/sentinel.ts';
 import type { GrafanaWebhookEvent, SentinelAlert, SentinelUiEvent } from './types.ts';
 import { createSentinelEvent } from './eventBus.ts';
 
 export interface SentinelInvestigationResult {
   text: string;
   engineUsed?: string;
+  report?: SentinelIncidentReport;
 }
 
 type Investigator = (alerts: SentinelAlert[], webhook: GrafanaWebhookEvent) => Promise<SentinelInvestigationResult>;
@@ -122,6 +124,7 @@ export class SentinelService {
         title: 'Incident investigation complete',
         text: result.text,
         ...(result.engineUsed ? { engineUsed: result.engineUsed } : {}),
+        ...(result.report ? { report: result.report } : {}),
       }));
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 500) : 'Unknown investigation error.';
