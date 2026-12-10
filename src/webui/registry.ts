@@ -35,6 +35,11 @@ export const WEBUI_VIEW_REGISTRY = {
     description: 'Structured summaries, sections, and suggested actions.',
     group: 'workspace',
   },
+  incident_report: {
+    label: 'Sentinel Report',
+    description: 'Evidence-grounded Grafana incident report with verified findings and next checks.',
+    group: 'dashboard',
+  },
   web_embed: {
     label: 'Webpage',
     description: 'Preflight-checked webpage or YouTube embed.',
