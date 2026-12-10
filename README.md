@@ -123,6 +123,10 @@ npm run start     # Run the Express server
 
 GitHub Actions currently uses Bun with `bun.lock` and runs the typecheck, tests, and production build on pushes and pull requests targeting `main`.
 
+## Project website
+
+The [Jarvis Command project site](https://ikoyski.github.io/Jarvis-Command/) introduces the main capabilities and Sentinel. See [GitHub Pages publishing](docs/website-publishing.md) for the one-time repository setup.
+
 ## Documentation
 
 - [System Architecture](docs/architecture.md) — Application layers, agent routing, browser boundaries, MCP services, OAuth, WebUI, and voice pipeline.
