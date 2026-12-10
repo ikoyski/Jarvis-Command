@@ -308,7 +308,7 @@ test('Sentinel suppresses duplicate firing alerts while an investigation is runn
 });
 
 
-test('Sentinel notifications prefer application labels and retain probe endpoints', async () => {
+test('Sentinel notifications prefer application labels and omit probe endpoints', async () => {
   const events: Array<{ status: string; text: string }> = [];
   const webhook = normalizeGrafanaWebhook({
     status: 'resolved',
@@ -334,11 +334,11 @@ test('Sentinel notifications prefer application labels and retain probe endpoint
   assert.equal(events.length, 1);
   assert.equal(events[0].status, 'resolved');
   assert.match(events[0].text, /Service\(s\) Down — Jarvis Command/);
-  assert.match(events[0].text, /http:\/\/192\.168\.0\.21:8087\/actuator\/health/);
+  assert.doesNotMatch(events[0].text, /https?:\/\//i);
   assert.doesNotMatch(events[0].text, /dev-pve/);
 });
 
-test('Sentinel notifications use app/service labels before instance URLs', async () => {
+test('Sentinel notifications use app/service labels without instance URLs', async () => {
   const events: Array<{ text: string }> = [];
   const webhook = normalizeGrafanaWebhook({
     status: 'resolved',
@@ -361,5 +361,5 @@ test('Sentinel notifications use app/service labels before instance URLs', async
   await new Promise<void>((resolve) => setImmediate(resolve));
 
   assert.match(events[0].text, /Service\(s\) Down — Zipkin/);
-  assert.match(events[0].text, /http:\/\/192\.168\.0\.22:9411\/health/);
+  assert.doesNotMatch(events[0].text, /https?:\/\//i);
 });
