@@ -243,6 +243,14 @@ export class SentinelHomelabInvestigator {
             health: typeof container.health === 'string' ? container.health : undefined,
             image: image || undefined,
             restartCount: typeof container.restartCount === 'number' ? container.restartCount : undefined,
+            id: typeof container.id === 'string'
+              ? container.id
+              : typeof container.containerId === 'string'
+                ? container.containerId
+                : undefined,
+            exitCode: typeof container.exitCode === 'number' ? container.exitCode : undefined,
+            oomKilled: typeof container.oomKilled === 'boolean' ? container.oomKilled : undefined,
+            running: typeof container.running === 'boolean' ? container.running : undefined,
           },
         }, 2_000),
       });
