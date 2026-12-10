@@ -136,7 +136,7 @@ async function runEnsureRemoteMcpConnections(
       accessToken = await oauthManager.getAccessToken(sessionId, connection.id);
     } catch (error) {
       const existing = manager.listServers().find(
-        (server) => server.name === connection.name && server.url === transportUrl
+        (server) => server.name === connection.name && (server.url === transportUrl || server.url === connection.url)
       );
       if (existing) await manager.removeServer(existing.id);
       tokens.delete(connection.id);
@@ -577,11 +577,11 @@ async function startServer() {
       const oauthManagedServers = listedServers.map((server) => ({
         ...server,
         oauthManaged: oauthConnections.some(
-          (connection) => connection.name === server.name && connection.url === server.url
+          (connection) => connection.name === server.name && getMcpConnectionTransportUrl(connection) === server.url
         ),
       }));
       const pendingOAuthServers = oauthConnections
-        .filter((connection) => !registeredServers.has(connection.name + '|' + connection.url))
+        .filter((connection) => !registeredServers.has(connection.name + '|' + getMcpConnectionTransportUrl(connection)))
         .map((connection) => ({
           id: 'oauth-' + connection.id,
           name: connection.name,
@@ -895,7 +895,7 @@ async function startServer() {
 
       await ensureRemoteMcpConnections(sessionId, manager, connection.id);
       const server = manager.listServers().find(
-        (item) => item.name === connection.name && item.url === connection.url
+        (item) => item.name === connection.name && item.url === getMcpConnectionTransportUrl(connection)
       );
       if (!server) {
         const message =
@@ -920,7 +920,7 @@ async function startServer() {
       const connection = oauthManager.getConnections(sessionId).find(
         (item) =>
           requestedId === 'oauth-' + item.id ||
-          (existing && item.name === existing.name && item.url === existing.url)
+          (existing && item.name === existing.name && getMcpConnectionTransportUrl(item) === existing.url)
       );
       if (!connection) {
         return res.status(404).json({ error: 'The saved OAuth MCP connection could not be found.' });
