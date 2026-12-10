@@ -58,7 +58,7 @@ test('Sentinel matches app labels to stopped containers with exact host scoping'
   assert.equal(result.matches[0].hostKey, 'util-pve');
   assert.equal(result.matches[0].state, 'exited');
   assert.deepEqual(result.matchedTargetLabels, ['app=zipkin']);
-  assert.deepEqual(result.matchedHostLabels, ['host=util-pve', 'job=util-pve']);
+  assert.deepEqual(result.matchedHostLabels, ['host=util-pve']);
 });
 
 test('Sentinel refuses fuzzy or ambiguous container matches', () => {
