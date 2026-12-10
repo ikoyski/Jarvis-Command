@@ -328,6 +328,7 @@ async function startServer() {
 
   const app = express();
   app.set('trust proxy', 1);
+  app.use('/api/sentinel/grafana', express.json({ limit: '256kb' }));
   app.use(express.json({ limit: '15mb' }));
 
   // Grafana is a server-to-server caller, so this endpoint uses its own shared
