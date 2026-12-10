@@ -241,7 +241,7 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
   };
 
   return (
-    <div className="max-w-[1200px] mx-auto space-y-8">
+    <div className="w-full min-w-0 space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b ui-border">
         <div>
           <h1 className="text-2xl font-semibold ui-text-primary">MCP Server Hub</h1>
