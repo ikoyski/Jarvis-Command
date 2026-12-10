@@ -830,6 +830,7 @@ export default function App() {
   return (
     <div
       data-webui-layout={activeTab === 'console' ? webUiLayout : undefined}
+      data-app-layout={webUiLayout === 'wide' ? 'wide' : 'standard'}
       className={`${
         activeTab === 'console' ? 'lg:h-dvh lg:overflow-hidden min-h-dvh' : 'min-h-dvh'
       } relative flex flex-col ui-canvas`}
