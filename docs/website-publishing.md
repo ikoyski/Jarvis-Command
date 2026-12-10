@@ -1,26 +1,23 @@
 # GitHub Pages site
 
-The public Jarvis Command project site is a static HTML showcase published from the repository's `docs/` directory.
+The public Jarvis Command project site is published at:
 
-## One-time repository setup
+https://pages.ikoyski.top/Jarvis-Command/
 
-After merging the site and workflow:
+The site is a static HTML showcase served from the repository's `docs/` directory by GitHub Pages.
 
-1. Open the repository's **Settings → Pages**.
-2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
-3. The `Deploy GitHub Pages` workflow will publish the site on the next push to `main` that changes `docs/**`, or when run manually from **Actions → Deploy GitHub Pages → Run workflow**.
+## Publishing
 
-The expected project URL is:
+GitHub Pages is configured to use **GitHub Actions** as its build and deployment source. The `Deploy GitHub Pages` workflow publishes when changes to `docs/**` or the workflow itself reach `main`, and it can also be run manually from **Actions → Deploy GitHub Pages → Run workflow**.
 
-`https://ikoyski.github.io/Jarvis-Command/`
+Pull requests do not publish the site. Merge changes to `main` to trigger deployment.
 
 ## How it works
 
 - `docs/index.html` is the standalone landing page.
 - `.github/workflows/pages.yml` uploads the `docs/` directory as a Pages artifact and deploys it.
-- The workflow deploys only from `main`; pull requests run normal CI but do not publish the site.
 - The root `index.html` remains the Vite application entry point and is not used by the Pages deployment.
-- The landing page links to the GitHub-rendered Markdown documentation and the repository. It does not embed private services, homelab addresses, or application credentials.
+- The landing page links to GitHub-rendered Markdown documentation and the repository. It does not embed private services, homelab addresses, or application credentials.
 
 ## Local preview
 
