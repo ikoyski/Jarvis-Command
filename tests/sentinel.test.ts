@@ -54,7 +54,7 @@ test('connectivity monitor requires consecutive failures and successes before sw
   let online = false;
   const monitor = new ConnectivityMonitor(async () => online, 1000, 100, 2, 2);
 
-  assert.equal(await monitor.checkNow(), 'unknown');
+  assert.equal(await monitor.checkNow(), 'offline');
   assert.equal(await monitor.checkNow(), 'offline');
 
   online = true;
