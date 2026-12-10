@@ -175,9 +175,9 @@ function getAlertLabel(alert: SentinelAlert): string {
       && !(value === alert.labels.job && NON_APPLICATION_JOB_NAMES.has(value.toLowerCase())));
 
   if (application) {
-    return `${alertName} — `NaN`;
+    return alertName + ' — ' + humanizeApplicationName(application);
   }
 
   const fallback = host || alert.labels.container || alert.labels.job;
-  return fallback ? `${alertName} (`NaN`) : alertName;
+  return fallback ? alertName + ' (' + fallback + ')' : alertName;
 }
