@@ -210,6 +210,30 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+export function validateTrustedInternalHomelabMcpUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('The internal Homelab MCP URL is invalid.');
+  }
+  if (
+    parsed.protocol !== 'http:' ||
+    parsed.hostname !== 'homelab-management-mcp' ||
+    parsed.port !== '8083' ||
+    parsed.pathname !== '/mcp' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    throw new Error('Sentinel internal Homelab MCP must use http://homelab-management-mcp:8083/mcp on the trusted Docker network.');
+  }
+  return parsed;
+}
+
+
+
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) {
     return (await res.text()).slice(0, maxBytes);
@@ -1603,24 +1627,7 @@ export class McpHubManager {
     url: string;
     bearerToken: string;
   }): Promise<McpServerSummary> {
-    let trustedUrl: URL;
-    try {
-      trustedUrl = new URL(input.url);
-    } catch {
-      throw new Error('The internal Homelab MCP URL is invalid.');
-    }
-    if (
-      trustedUrl.protocol !== 'http:' ||
-      trustedUrl.hostname !== 'homelab-management-mcp' ||
-      trustedUrl.port !== '8083' ||
-      trustedUrl.pathname !== '/mcp' ||
-      trustedUrl.username ||
-      trustedUrl.password ||
-      trustedUrl.search ||
-      trustedUrl.hash
-    ) {
-      throw new Error('Sentinel internal Homelab MCP must use http://homelab-management-mcp:8083/mcp on the trusted Docker network.');
-    }
+    const trustedUrl = validateTrustedInternalHomelabMcpUrl(input.url);
     return this.addRemoteMcpServer({
       id: 'ext-sentinel-homelab',
       name: input.name,
