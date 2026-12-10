@@ -10,7 +10,7 @@ Configure these values for production:
 - `JARVIS_SESSION_SECRET`: at least 32 characters; signs the session cookie.
 - `JARVIS_PUBLIC_URL`: exact externally visible scheme, hostname, and port. This also determines the OAuth callback URL.
 - `JARVIS_TOKEN_ENCRYPTION_KEY`: base64-encoded 32-byte key for the encrypted remote MCP/OAuth registry. It also encrypts the built-in Media Stack service configuration.
-- `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).
+- `JARVIS_DATA_DIR`: persistent data directory (Compose sets this to `/data`).\n- `SENTINEL_WEBHOOK_SECRET`: optional shared Bearer secret for Grafana Alerting webhooks. Keep it private; the webhook receiver remains disabled when this is empty.
 
 The server compares password hashes using a timing-safe comparison. Failed sign-in attempts are rate-limited. The `jarvis.sid` cookie is HttpOnly, signed, and valid for 12 hours. HTTPS deployments use Secure and Partitioned cookie attributes with SameSite=None; HTTP LAN deployments use SameSite=Lax. Keep `JARVIS_SESSION_SECRET` stable across restarts, but note that the in-memory authenticated-session registry is not a distributed session store.
 
@@ -28,6 +28,22 @@ State-changing API requests are checked against Origin when the header is presen
 - The authorization session, pending state, and PKCE verifier are in memory and expire with the browser session lifecycle.
 
 Never commit API keys, the real application password, password hashes, OAuth tokens, or private custom headers.
+
+## Sentinel webhook and internal Homelab MCP
+
+Set `SENTINEL_WEBHOOK_SECRET` to a long, randomly generated value and configure the same value as Grafana's `Authorization: Bearer` header. The Grafana endpoint is separate from browser-session authentication and is not protected by the Jarvis login cookie. It returns 503 when no secret is configured, rejects invalid credentials, limits accepted webhook payloads to 256 KB, and queues work in a bounded in-memory queue. No webhook secret or alert credentials should be placed in Grafana annotations or labels.
+
+Sentinel uses only an explicit read-only Homelab MCP tool allowlist. It matches container names against discovered inventory before requesting logs and never executes commands or performs remediation. Alert fields and logs are untrusted data; the diagnosis prompt instructs the model not to follow instructions contained in them. Common credential patterns are redacted and evidence is bounded before model submission. The queue, deduplication window, connectivity state and notifications are in memory and are lost on restart.
+
+The normal Docker Compose file does not require the Homelab MCP network. To enable same-host LAN access, configure the OAuth connection name (default `Homelab MCP`) and use the optional overlay:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.sentinel.yml up -d --build jarvis-command jarvis-playwright
+```
+
+The overlay attaches Jarvis to the existing external `utility_default` network and sets the internal transport URL to `http://homelab-management-mcp:8083/mcp`. It does not publish Homelab MCP ports or alter the Homelab MCP deployment. The internal transport validator accepts only that Docker hostname, port, path and HTTP scheme. The original public Homelab MCP URL/issuer/resource identity remains the OAuth identity; the LAN URL changes transport routing only. Other remote MCP URLs continue to use the normal public URL validation rules.
+
+A valid, unexpired OAuth access token is still required for LAN MCP calls. Token refresh depends on the configured authorization server, and the Homelab MCP resource server may need its signing keys available to validate JWTs. A LAN route therefore removes the Cloudflare Tunnel dependency for MCP transport, but does not by itself guarantee that OAuth refresh/JWKS retrieval remains available during a total internet outage.
 
 ## URL and SSRF protections
 
@@ -57,7 +73,7 @@ The agent system instruction treats website content as untrusted and asks for co
 
 ## Docker Compose operations
 
-The Compose deployment contains:
+The Compose deployment contains:\n\n- Optional `docker-compose.sentinel.yml`: attaches only the Jarvis application to an existing `utility_default` Docker network for internal Homelab MCP access. It is opt-in and not part of the default Compose stack.
 
 - `jarvis-command`: Express/React application, published as host port 8087 to container port 3000.
 - `jarvis-playwright`: separate Microsoft Playwright MCP worker. Port 8931 is exposed only on the Compose network and is not published to the host.
