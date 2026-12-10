@@ -5,6 +5,7 @@ import { ConnectivityMonitor } from '../server/sentinel/connectivityMonitor.ts';
 import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
+import { formatSentinelReportTimestamp } from '../src/utils/sentinelReportFormatting.ts';
 import { validateTrustedInternalHomelabMcpUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
@@ -158,8 +159,46 @@ test('Sentinel incident report separates verified facts from unsupported causes'
   assert.equal(row('Underlying cause')?.status, 'unknown');
   assert.match(row('proxmox connectivity')?.value || '', /reachability is unknown/i);
   assert.doesNotMatch(row('proxmox connectivity')?.value || '', /unreachable/i);
-  assert.match(row('Reported memory usage')?.value || '', /93%.*does not prove an OOM kill/i);
+  assert.match(row('Reported memory usage')?.value || '', /util-pve: 93%.*does not prove an OOM kill/i);
   assert.match(row('Container logs')?.value || '', /retrieved/i);
+  assert.equal(row('Live container stats')?.status, 'not_collected');
+});
+
+test('Sentinel labels Proxmox guest memory readings with guest names and VMIDs', () => {
+  const webhook = firingWebhook();
+  const report = buildSentinelIncidentReport(webhook.alerts, webhook, {
+    available: true,
+    sections: [{
+      name: 'get_proxmox_inventory',
+      content: JSON.stringify({
+        nodes: [{
+          id: 999,
+          name: 'pve',
+          memoryUsagePercent: 89.8,
+          guests: [
+            { vmid: 101, name: 'util-pve', memoryUsagePercent: 91.6 },
+            { name: 'dev-pve', memoryUsagePercent: 5.4 },
+          ],
+        }],
+      }),
+    }],
+  });
+
+  const memoryRows = report.sections.flatMap((section) => section.rows)
+    .filter((item) => item.label === 'Reported memory usage');
+  assert.ok(memoryRows.some((item) => item.value.includes('util-pve (VMID 101): 91.6%')));
+  assert.ok(memoryRows.some((item) => item.value.includes('dev-pve: 5.4%')));
+  assert.ok(memoryRows.every((item) => !item.value.includes('VMID 999')));
+  assert.ok(memoryRows.some((item) => /pve: 89.8%/.test(item.value)));
+  assert.ok(memoryRows.every((item) => !/^guests:/.test(item.value)));
+});
+
+test('Sentinel report timestamps use an explicit shared timezone', () => {
+  const formatted = formatSentinelReportTimestamp('2026-12-10T02:04:50.000Z', 'UTC', 'en-US');
+  assert.match(formatted, /Dec 10, 2026/);
+  assert.match(formatted, /2:04:50 AM/);
+  assert.match(formatted, /UTC/);
+  assert.equal(formatSentinelReportTimestamp('not-a-timestamp', 'UTC', 'en-US'), 'not-a-timestamp');
 });
 
 test('Sentinel report flags contradictory Docker state fields', () => {

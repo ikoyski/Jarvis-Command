@@ -24,27 +24,97 @@ function parseSectionJson(evidence: HomelabEvidence, name: string): JsonRecord |
   }
 }
 
+interface LocatedRecord {
+  record: JsonRecord;
+  path: string[];
+}
+
+interface KeyEntryContext {
+  value: unknown;
+  path: string[];
+  record: JsonRecord;
+  ancestors: LocatedRecord[];
+}
+
 function findKeyEntries(
   value: unknown,
   key: string,
   path: string[] = [],
-  depth = 0
-): Array<{ value: unknown; path: string[] }> {
+  depth = 0,
+  ancestors: LocatedRecord[] = []
+): KeyEntryContext[] {
   if (depth > 8) return [];
   if (Array.isArray(value)) {
-    return value.flatMap((item, index) => findKeyEntries(item, key, [...path, String(index)], depth + 1));
+    return value.flatMap((item, index) =>
+      findKeyEntries(item, key, [...path, String(index)], depth + 1, ancestors)
+    );
   }
   const record = asRecord(value);
   if (!record) return [];
   const found = Object.prototype.hasOwnProperty.call(record, key)
-    ? [{ value: record[key], path }]
+    ? [{ value: record[key], path, record, ancestors }]
     : [];
   return [
     ...found,
     ...Object.entries(record).flatMap(([childKey, child]) =>
-      findKeyEntries(child, key, [...path, childKey], depth + 1)
+      findKeyEntries(child, key, [...path, childKey], depth + 1, [...ancestors, { record, path }])
     ),
   ];
+}
+
+function firstRecordString(records: JsonRecord[], keys: string[]): string | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  }
+  return undefined;
+}
+
+function firstRecordIdentifier(records: JsonRecord[], keys: string[]): string | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if ((typeof value === 'string' || typeof value === 'number') && String(value).trim()) {
+        return String(value).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function describeMemorySubject(entry: KeyEntryContext, fallbackHost: string): string {
+  const guestCollectionIndex = entry.path.findIndex((part) =>
+    /^(guests|vms|virtualmachines|virtual-machines|virtual_machines)$/i.test(part)
+  );
+  const isGuest = guestCollectionIndex >= 0;
+  const locatedRecords = [
+    { record: entry.record, path: entry.path },
+    ...entry.ancestors.slice().reverse(),
+  ];
+  const contextualRecords = isGuest
+    ? locatedRecords.filter(({ path }) =>
+        path.slice(guestCollectionIndex + 1).some((part) => /^\d+$/.test(part))
+      )
+    : locatedRecords;
+  const nameKeys = isGuest
+    ? ['name', 'guestName', 'vmName', 'hostname', 'hostName', 'displayName']
+    : ['hostName', 'hostname', 'nodeName', 'name', 'displayName'];
+
+  if (!isGuest) {
+    return firstRecordString(contextualRecords.map(({ record }) => record), nameKeys) || fallbackHost || 'Host';
+  }
+
+  for (const { record } of contextualRecords) {
+    const name = firstRecordString([record], nameKeys);
+    const vmId = firstRecordIdentifier([record], ['vmid', 'vmId', 'guestId'])
+      || (name ? firstRecordIdentifier([record], ['id']) : undefined);
+    if (name) return name + (vmId ? ' (VMID ' + vmId + ')' : '');
+    if (vmId) return 'VMID ' + vmId;
+  }
+
+  return 'Unidentified guest';
 }
 
 function makeRow(
@@ -164,7 +234,15 @@ export function buildSentinelIncidentReport(
     ));
   }
   const stats = evidence.sections.find((item) => item.name === 'container-stats');
-  if (stats) evidenceRows.push(makeRow('Live container stats', stats.content, 'unknown', 'Sentinel collection policy'));
+  if (stats) {
+    const wasSkipped = stats.content.toLowerCase().includes('stats were skipped');
+    evidenceRows.push(makeRow(
+      'Live container stats',
+      stats.content,
+      wasSkipped ? 'not_collected' : 'unknown',
+      'Sentinel collection policy'
+    ));
+  }
 
   const stateStatusConflict =
     (state === 'exited' && (runningFlag === true || statusSaysRunning)) ||
@@ -226,10 +304,10 @@ export function buildSentinelIncidentReport(
   const memoryEntries = findKeyEntries(parseSectionJson(evidence, 'get_proxmox_inventory'), 'memoryUsagePercent');
   for (const entry of memoryEntries) {
     if (typeof entry.value !== 'number') continue;
-    const guestName = entry.path.find((part) => /util-pve|guest|vm/i.test(part)) || host || 'Guest';
+    const subject = describeMemorySubject(entry, host);
     evidenceRows.push(makeRow(
       'Reported memory usage',
-      `${guestName}: ${entry.value}% (contextual signal only; utilization by itself does not prove an OOM kill).`,
+      `${subject}: ${entry.value}% (contextual signal only; utilization by itself does not prove an OOM kill).`,
       'caution',
       'Proxmox inventory'
     ));

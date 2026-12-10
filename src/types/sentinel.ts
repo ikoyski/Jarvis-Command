@@ -1,4 +1,4 @@
-export type SentinelReportFindingStatus = 'verified' | 'caution' | 'unknown' | 'recommended';
+export type SentinelReportFindingStatus = 'verified' | 'caution' | 'unknown' | 'recommended' | 'not_collected';
 
 export interface SentinelReportRow {
   label: string;

@@ -1,4 +1,5 @@
 import type { SentinelIncidentReport, SentinelReportFindingStatus } from '../types/sentinel.ts';
+import { formatSentinelReportTimestamp } from '../utils/sentinelReportFormatting.ts';
 
 function getStatusLabel(status: SentinelReportFindingStatus): string {
   switch (status) {
@@ -6,6 +7,7 @@ function getStatusLabel(status: SentinelReportFindingStatus): string {
     case 'caution': return 'Caution';
     case 'unknown': return 'Unknown';
     case 'recommended': return 'Recommended';
+    case 'not_collected': return 'Not collected';
   }
 }
 
@@ -15,6 +17,7 @@ function getStatusClass(status: SentinelReportFindingStatus): string {
     case 'caution': return 'ui-status-warn';
     case 'unknown': return 'ui-text-muted';
     case 'recommended': return 'ui-accent-text';
+    case 'not_collected': return 'ui-text-muted';
   }
 }
 
@@ -33,7 +36,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
             <p className="text-xs ui-text-muted mt-1 break-words">{report.subtitle}</p>
           </div>
           <span className="text-[10px] font-mono ui-text-muted whitespace-nowrap">
-            {new Date(report.generatedAt).toLocaleString()}
+            {formatSentinelReportTimestamp(report.generatedAt)}
           </span>
         </div>
         <p className="mt-3 text-sm ui-text-secondary leading-relaxed">{report.summary}</p>
@@ -65,7 +68,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
                         {row.label}
                       </th>
                       <td className="px-3 sm:px-4 py-3 ui-text-secondary whitespace-pre-wrap break-words leading-relaxed">
-                        {row.value}
+                        {row.label === 'Started' ? formatSentinelReportTimestamp(row.value) : row.value}
                       </td>
                       <td className="px-3 sm:px-4 py-3 ui-text-muted break-words">
                         {row.source}
@@ -83,7 +86,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
           </section>
         ))}
         <p className="text-[11px] ui-text-muted border-t ui-border pt-3">
-          Verified observations come from the alert or collected inventory. Caution items are interpretations, not confirmed root causes. Unknown means the available evidence is insufficient.
+          Verified observations come from the alert or collected inventory. Caution items are interpretations, not confirmed root causes. Not collected means a check was intentionally skipped; Unknown means available evidence was insufficient.
         </p>
       </div>
     </div>
