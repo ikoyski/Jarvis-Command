@@ -306,3 +306,60 @@ test('Sentinel suppresses duplicate firing alerts while an investigation is runn
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.ok(events.some((event) => event.status === 'diagnosed'));
 });
+
+
+test('Sentinel notifications prefer application labels and retain probe endpoints', async () => {
+  const events: Array<{ status: string; text: string }> = [];
+  const webhook = normalizeGrafanaWebhook({
+    status: 'resolved',
+    alerts: [{
+      status: 'resolved',
+      fingerprint: 'jarvis-health-resolved',
+      labels: {
+        alertname: 'Service(s) Down',
+        job: 'jarvis-command',
+        host: 'dev-pve',
+        instance: 'http://192.168.0.21:8087/actuator/health',
+      },
+    }],
+  });
+  const service = new SentinelService(
+    async () => ({ text: 'No investigation expected for resolved alerts.' }),
+    (event) => events.push({ status: event.status, text: event.text })
+  );
+
+  service.enqueue(webhook);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].status, 'resolved');
+  assert.match(events[0].text, /Service\\(s\\) Down — Jarvis Command/);
+  assert.match(events[0].text, /http:\\/\\/192\\.168\\.0\\.21:8087\\/actuator\\/health/);
+  assert.doesNotMatch(events[0].text, /dev-pve/);
+});
+
+test('Sentinel notifications use app/service labels before instance URLs', async () => {
+  const events: Array<{ text: string }> = [];
+  const webhook = normalizeGrafanaWebhook({
+    status: 'resolved',
+    alerts: [{
+      status: 'resolved',
+      fingerprint: 'zipkin-health-resolved',
+      labels: {
+        alertname: 'Service(s) Down',
+        app: 'zipkin',
+        instance: 'http://192.168.0.22:9411/health',
+      },
+    }],
+  });
+  const service = new SentinelService(
+    async () => ({ text: 'No investigation expected for resolved alerts.' }),
+    (event) => events.push({ text: event.text })
+  );
+
+  service.enqueue(webhook);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+
+  assert.match(events[0].text, /Service\\(s\\) Down — Zipkin/);
+  assert.match(events[0].text, /http:\\/\\/192\\.168\\.0\\.22:9411\\/health/);
+});

@@ -138,8 +138,50 @@ export class SentinelService {
   }
 }
 
+const APPLICATION_LABEL_KEYS = [
+  'service_name',
+  'service',
+  'app_name',
+  'application',
+  'app',
+  'container_name',
+  'containerName',
+  'docker_container',
+  'container',
+  'name',
+  'job',
+] as const;
+
+const NON_APPLICATION_JOB_NAMES = new Set([
+  'blackbox',
+  'blackbox-exporter',
+  'prometheus',
+  'grafana',
+  'probe',
+]);
+
+function humanizeApplicationName(value: string): string {
+  if (/[A-Z]/.test(value)) return value;
+  return value.replace(/[-_.]+/g, ' ').replace(/\\b\\w/g, (character) => character.toUpperCase());
+}
+
 function getAlertLabel(alert: SentinelAlert): string {
   const alertName = alert.labels.alertname || alert.labels.alert || 'Unnamed alert';
-  const target = alert.labels.instance || alert.labels.host || alert.labels.container || alert.labels.job;
-  return target ? `${alertName} (${target})` : alertName;
+  const host = alert.labels.host || alert.labels.hostKey || alert.labels.host_key || alert.labels.docker_host;
+  const application = APPLICATION_LABEL_KEYS
+    .map((key) => alert.labels[key]?.trim())
+    .find((value) => value
+      && value.toLowerCase() !== host?.trim().toLowerCase()
+      && !(value === alert.labels.job && NON_APPLICATION_JOB_NAMES.has(value.toLowerCase())));
+
+  const endpoint = alert.labels.instance?.trim();
+  if (application) {
+    const displayName = humanizeApplicationName(application);
+    return endpoint && /^https?:\\/\\//i.test(endpoint)
+      ? `${alertName} — ${displayName} (${endpoint})`
+      : `${alertName} — ${displayName}`;
+  }
+
+  const fallback = endpoint || host || alert.labels.container || alert.labels.job;
+  return fallback ? `${alertName} (${fallback})` : alertName;
 }
