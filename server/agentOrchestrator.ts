@@ -27,6 +27,7 @@ import { isValidCctvEntityId } from '../src/config/cctv.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
 import { normalizeAiProviderOrder, type AiProviderId } from '../src/types/providers.ts';
 import { DASHBOARD_SHORTCUT_REGISTRY } from '../src/webui/registry.ts';
+import { getInternetConnectivityStatus } from './sentinel/connectivityMonitor.ts';
 
 const execFileAsync = promisify(execFile);
 const MAX_TOOL_STEPS = 8;
@@ -119,8 +120,14 @@ type AutoProviderReadiness = Pick<AgentEngineStatus,
 
 export function resolveAutoProviderCandidate(
   readiness: AutoProviderReadiness,
-  providerOrder?: AiProviderId[]
+  providerOrder?: AiProviderId[],
+  connectivity: 'unknown' | 'online' | 'offline' = 'unknown'
 ): string {
+  if (connectivity === 'offline') {
+    return readiness.ollamaLocalConfigured
+      ? 'Ollama Local Agent (' + readiness.ollamaLocalModel + ')'
+      : 'Internet offline · Ollama Local not configured';
+  }
   for (const provider of normalizeAiProviderOrder(providerOrder)) {
     switch (provider) {
       case 'claude-code-cli':
@@ -162,6 +169,7 @@ export async function getEngineStatus(
   const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4';
   const anthropicConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   const geminiReady = isGeminiConfigured();
+  const internetConnectivity = getInternetConnectivityStatus();
   const tavilyConfigured = Boolean(process.env.TAVILY_API_KEY?.trim());
   const haUrlConfigured = Boolean(process.env.HOME_ASSISTANT_URL?.trim());
   const haTokenConfigured = Boolean(process.env.HOME_ASSISTANT_TOKEN?.trim());
@@ -176,7 +184,7 @@ export async function getEngineStatus(
     openRouterModel,
     anthropicApiConfigured: anthropicConfigured,
     geminiConfigured: geminiReady,
-  }, autoProviderOrder);
+  }, autoProviderOrder, internetConnectivity);
 
   let effectiveEngine = 'Gemini Agent (gemini-4-hydrogen)';
   if (preferredMode === 'claude-code-cli' && cli.available) {
@@ -195,6 +203,7 @@ export async function getEngineStatus(
 
   return {
     preferredMode,
+    internetConnectivity,
     effectiveEngine,
     autoProviderCandidate,
     claudeCliAvailable: cli.available,
