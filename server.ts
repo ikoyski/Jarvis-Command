@@ -325,6 +325,7 @@ async function startServer() {
     }
   });
   connectivityMonitor.start();
+  await connectivityMonitor.checkNow();
 
   const app = express();
   app.set('trust proxy', 1);
