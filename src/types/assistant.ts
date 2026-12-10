@@ -223,6 +223,7 @@ export type EngineMode =
 
 export interface AgentEngineStatus {
   preferredMode: EngineMode;
+  internetConnectivity: 'unknown' | 'online' | 'offline';
   effectiveEngine: string;
   autoProviderCandidate: string;
   claudeCliAvailable: boolean;
