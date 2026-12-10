@@ -170,7 +170,16 @@ export class SentinelHomelabInvestigator {
       logInspections += 1;
     }
 
-    if (!availableTools.has('get_docker_inventory') && !availableTools.has('get_proxmox_inventory')) {
+    const hasInventoryCapability = [
+      'get_docker_inventory',
+      'list_docker_hosts',
+      'list_docker_containers',
+      'get_proxmox_inventory',
+      'list_proxmox_nodes',
+      'list_proxmox_guests',
+      'list_proxmox_storage',
+    ].some((toolName) => availableTools.has(toolName));
+    if (!hasInventoryCapability) {
       return {
         available: false,
         detail: 'Homelab MCP is connected but does not currently expose the required read-only inventory tools.',
