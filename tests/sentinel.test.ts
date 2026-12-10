@@ -4,6 +4,7 @@ import { normalizeGrafanaWebhook } from '../server/sentinel/grafanaWebhook.ts';
 import { ConnectivityMonitor } from '../server/sentinel/connectivityMonitor.ts';
 import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
+import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
 import { validateTrustedInternalHomelabMcpUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
@@ -84,6 +85,105 @@ test('Sentinel refuses fuzzy or ambiguous container matches', () => {
     ],
   });
   assert.equal(ambiguous.matches.length, 2);
+});
+
+test('Sentinel incident report separates verified facts from unsupported causes', () => {
+  const webhook = normalizeGrafanaWebhook({
+    status: 'firing',
+    alerts: [{
+      status: 'firing',
+      fingerprint: 'zipkin-down',
+      labels: {
+        alertname: 'Service(s) Down',
+        app: 'zipkin',
+        host: 'util-pve',
+        job: 'util-pve',
+        instance: 'http://192.168.0.22:9411/health',
+      },
+      annotations: { summary: 'Zipkin health probe failed' },
+      startsAt: '2026-12-10T01:50:50Z',
+      values: { A: 0, C: 1 },
+    }],
+  });
+  const evidence = {
+    available: true,
+    sections: [
+      {
+        name: 'get_homelab_capabilities',
+        content: JSON.stringify({
+          integrations: {
+            proxmox: { connectivityChecked: false },
+            portainer: { connectivityChecked: false },
+          },
+        }),
+      },
+      {
+        name: 'get_proxmox_inventory',
+        content: JSON.stringify({ guests: [{ name: 'util-pve', memoryUsagePercent: 93 }] }),
+      },
+      {
+        name: 'container-target-match',
+        content: JSON.stringify({
+          match: 'exact',
+          matchedAlertLabels: ['app=zipkin'],
+          matchedHostLabels: ['host=util-pve'],
+          container: {
+            hostKey: 'util-pve',
+            name: 'zipkin',
+            id: 'ef91fea16e5fc773f9832c32262b3a88a4e11c9f47bb399824bde113cca4db34',
+            state: 'exited',
+            status: 'Exited (143) 3 minutes ago',
+            health: 'unhealthy',
+            image: 'openzipkin/zipkin:latest',
+            exitCode: 143,
+            oomKilled: false,
+          },
+        }),
+      },
+      { name: 'get_docker_container_logs', content: JSON.stringify({ tail: 80, logs: 'deprecated sun.misc.Unsafe warning' }) },
+      { name: 'container-stats', content: 'Live stats were skipped for "zipkin" because its Docker state is "exited".' },
+    ],
+  };
+
+  const report = buildSentinelIncidentReport(webhook.alerts, webhook, evidence);
+  const rows = report.sections.flatMap((section) => section.rows);
+  const row = (label: string) => rows.find((item) => item.label === label);
+
+  assert.equal(report.status, 'firing');
+  assert.match(row('Docker state')?.value || '', /exited/i);
+  assert.match(row('Container ID')?.value || '', /^ef91/);
+  assert.match(row('Exit code interpretation')?.value || '', /does not identify who initiated it or why/i);
+  assert.equal(row('Exit code interpretation')?.status, 'caution');
+  assert.match(row('Underlying cause')?.value || '', /Undetermined/i);
+  assert.equal(row('Underlying cause')?.status, 'unknown');
+  assert.match(row('proxmox connectivity')?.value || '', /reachability is unknown/i);
+  assert.doesNotMatch(row('proxmox connectivity')?.value || '', /unreachable/i);
+  assert.match(row('Reported memory usage')?.value || '', /93%.*does not prove an OOM kill/i);
+  assert.match(row('Container logs')?.value || '', /retrieved/i);
+});
+
+test('Sentinel report flags contradictory Docker state fields', () => {
+  const webhook = firingWebhook();
+  const report = buildSentinelIncidentReport(webhook.alerts, webhook, {
+    available: true,
+    sections: [{
+      name: 'container-target-match',
+      content: JSON.stringify({
+        match: 'exact',
+        container: {
+          hostKey: 'util-pve',
+          name: 'jenkins',
+          state: 'exited',
+          running: true,
+          status: 'Up 2 minutes',
+        },
+      }),
+    }],
+  });
+  const finding = report.sections.flatMap((section) => section.rows)
+    .find((item) => item.label === 'Docker state consistency');
+  assert.match(finding?.value || '', /fields disagree/i);
+  assert.equal(finding?.status, 'caution');
 });
 
 test('Sentinel accepts only its fixed internal Docker Homelab MCP address', () => {
