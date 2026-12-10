@@ -1,14 +1,6 @@
-export type SentinelConnectivityStatus = 'unknown' | 'online' | 'offline';
+import type { SentinelConnectivityStatus, SentinelUiEvent } from '../../src/types/sentinel.ts';
 
-export interface SentinelUiEvent {
-  id: string;
-  type: 'incident' | 'connectivity';
-  status: 'investigating' | 'diagnosed' | 'resolved' | 'offline' | 'online' | 'error';
-  title: string;
-  text: string;
-  timestamp: string;
-  engineUsed?: string;
-}
+export type { SentinelConnectivityStatus, SentinelUiEvent };
 
 export interface SentinelAlert {
   status: 'firing' | 'resolved';
