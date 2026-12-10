@@ -130,9 +130,9 @@ The Grafana test-notification action is useful for validating connectivity and a
 
 ## Alert labels and exact Docker matching
 
-Sentinel uses Grafana labels to correlate an alert with Docker inventory and to identify the application in spoken firing/resolved notifications. Application names are selected from `service_name`, `service`, `app_name`, `application`, `app`, container-name labels, `name`, then `job` (excluding common exporter/job names and values that merely repeat the host). When an HTTP(S) `instance` label is present, it is retained after the application name as endpoint context. If no application label is available, Sentinel falls back to the endpoint or host.
+Sentinel uses Grafana labels to correlate an alert with Docker inventory and to identify the application in firing/resolved notifications. Application names are selected from `service_name`, `service`, `app_name`, `application`, `app`, container-name labels, `name`, then `job` (excluding common exporter/job names and values that merely repeat the host). Notification text intentionally omits probe/instance URLs; when no application label is available, Sentinel falls back to the host, container, or job label. Endpoint details remain available in the structured incident report.
 
-For example, labels `job="jarvis-command"` and `instance="http://192.168.0.21:8087/actuator/health"` produce a notification target like **Jarvis Command** followed by the health endpoint. This is best-effort label interpretation; configure an explicit `app` or `service` label for the most reliable application name.
+For example, labels `job="jarvis-command"` and `instance="http://192.168.0.21:8087/actuator/health"` produce the notification target **Jarvis Command** without exposing the health endpoint. This is best-effort label interpretation; configure an explicit `app` or `service` label for the most reliable application name.
 
 Sentinel uses the following labels to correlate an alert with Docker inventory. Useful container identity labels include:
 
