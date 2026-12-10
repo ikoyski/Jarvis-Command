@@ -96,8 +96,9 @@ export class ConnectivityMonitor {
     let next = previous;
 
     if (previous === 'unknown') {
-      if (online) next = 'online';
-      else if (failures >= this.failureThreshold) next = 'offline';
+      // The initial probe already checks multiple independent endpoints in
+      // parallel, so two failed endpoints are sufficient for initial offline state.
+      next = online ? 'online' : 'offline';
     } else if (previous === 'online' && failures >= this.failureThreshold) {
       next = 'offline';
     } else if (previous === 'offline' && successes >= this.recoveryThreshold) {
