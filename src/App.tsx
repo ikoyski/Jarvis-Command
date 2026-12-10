@@ -34,6 +34,7 @@ import {
 import { deriveSystemTelemetry } from './types/telemetry.ts';
 import { HOME_WEBUI_TAB, addOrUpdateWebUiTab, closeWebUiTab, getWebUiTabId, type WebUiTab } from './webui/tabs.ts';
 import type { DirectDashboardId } from './webui/registry.ts';
+import type { SentinelUiEvent } from './types/sentinel.ts';
 import type {
   AgentEngineStatus,
   BrowserAction,
@@ -211,6 +212,13 @@ export default function App() {
     onError: (msg) => setErrorBanner(msg),
   });
 
+  const voiceRef = useRef(voice);
+  const autoSpeakRef = useRef(autoSpeak);
+  const sentinelSpeechQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => { voiceRef.current = voice; }, [voice]);
+  useEffect(() => { autoSpeakRef.current = autoSpeak; }, [autoSpeak]);
+
   const activePersona =
     VOICE_PERSONAS.find((v) => v.id === selectedVoiceId) || VOICE_PERSONAS[0];
   const activeVoiceLabel = useCustomVoice
@@ -244,6 +252,42 @@ export default function App() {
 
   useEffect(() => {
     void refreshStatus();
+  }, [refreshStatus]);
+
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return;
+    const stream = new EventSource('/api/sentinel/events');
+    stream.onmessage = (message) => {
+      try {
+        const event = JSON.parse(message.data) as SentinelUiEvent;
+        if (!event || typeof event.text !== 'string' || !event.text.trim()) return;
+        const assistantMessage: ChatMessage = {
+          id: event.id || `sentinel-${Date.now()}`,
+          role: 'assistant',
+          text: event.text,
+          timestamp: event.timestamp || new Date().toISOString(),
+          engineUsed: event.engineUsed || 'Jarvis Sentinel',
+          toolCalls: [],
+        };
+        setMessages((previous) => [...previous, assistantMessage]);
+
+        if (event.type === 'connectivity') {
+          setEngineStatus((previous) => previous
+            ? { ...previous, internetConnectivity: event.status === 'offline' ? 'offline' : 'online' }
+            : previous);
+          void refreshStatus();
+        }
+
+        if (autoSpeakRef.current) {
+          sentinelSpeechQueueRef.current = sentinelSpeechQueueRef.current
+            .then(() => voiceRef.current.playTtsAudio({ text: event.text }))
+            .catch(() => undefined);
+        }
+      } catch {
+        // Ignore malformed events; the stream reconnects independently.
+      }
+    };
+    return () => stream.close();
   }, [refreshStatus]);
 
   useEffect(() => {
