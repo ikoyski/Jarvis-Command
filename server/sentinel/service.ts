@@ -162,7 +162,7 @@ const NON_APPLICATION_JOB_NAMES = new Set([
 
 function humanizeApplicationName(value: string): string {
   if (/[A-Z]/.test(value)) return value;
-  return value.replace(/[-_.]+/g, ' ').replace(/\\b\\w/g, (character) => character.toUpperCase());
+  return value.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
 function getAlertLabel(alert: SentinelAlert): string {
@@ -177,7 +177,7 @@ function getAlertLabel(alert: SentinelAlert): string {
   const endpoint = alert.labels.instance?.trim();
   if (application) {
     const displayName = humanizeApplicationName(application);
-    return endpoint && /^https?:\\/\\//i.test(endpoint)
+    return endpoint && /^https?:\/\//i.test(endpoint)
       ? `${alertName} — ${displayName} (${endpoint})`
       : `${alertName} — ${displayName}`;
   }
