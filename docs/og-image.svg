@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+  <rect width="1200" height="630" fill="#080d18"/>
+  <rect x="48" y="45" width="1104" height="540" rx="24" fill="none" stroke="#28465e" stroke-width="2"/>
+  <path d="M48 112H1152" stroke="#20384d"/>
+  <g stroke="#68e0ee" stroke-width="2">
+    <path d="M63 78V60H81M1137 60h-18m18 0v18M63 552v18h18m1056-18v18h-18"/>
+  </g>
+  <rect x="86" y="78" width="42" height="42" rx="10" fill="#102638" stroke="#438a9d"/>
+  <text x="95" y="110" fill="#68e0ee" font-family="DejaVu Sans,Arial,sans-serif" font-size="29" font-weight="700">J</text>
+  <text x="145" y="100" fill="#edf4ff" font-family="DejaVu Sans,Arial,sans-serif" font-size="17" font-weight="700" letter-spacing="1.1">JARVIS COMMAND</text>
+  <text x="145" y="117" fill="#9fb5c9" font-family="DejaVu Sans Mono,monospace" font-size="8" letter-spacing="1.2">SELF-HOSTED  /  VOICE-FIRST  /  EXTENSIBLE</text>
+  <text x="86" y="217" fill="#edf4ff" font-family="DejaVu Sans,Arial,sans-serif" font-size="39" font-weight="700">ONE COMMAND CONSOLE.</text>
+  <text x="86" y="268" fill="#68e0ee" font-family="DejaVu Sans,Arial,sans-serif" font-size="34" font-weight="700">MANY CONNECTED SYSTEMS.</text>
+  <text x="86" y="324" fill="#c2d1df" font-family="DejaVu Sans,Arial,sans-serif" font-size="15">AI orchestration  •  Voice  •  MCP integrations</text>
+  <text x="86" y="354" fill="#c2d1df" font-family="DejaVu Sans,Arial,sans-serif" font-size="15">Browser automation  •  Dynamic WebUI  •  Sentinel</text>
+  <rect x="86" y="420" width="322" height="44" rx="22" fill="#102638" stroke="#438a9d"/>
+  <text x="106" y="447" fill="#68e0ee" font-family="DejaVu Sans Mono,monospace" font-size="9" letter-spacing=".5">PAGES.IKOYSKI.TOP / JARVIS-COMMAND</text>
+  <rect x="690" y="164" width="395" height="366" rx="20" fill="#0d1929" stroke="#41627d" stroke-width="2"/>
+  <text x="718" y="200" fill="#9fb5c9" font-family="DejaVu Sans Mono,monospace" font-size="10" letter-spacing="1.1">COMMAND SYSTEMS</text>
+  <text x="1031" y="200" fill="#7ce3bc" font-family="DejaVu Sans Mono,monospace" font-size="8">ONLINE</text>
+  <path d="M714 219H1060" stroke="#28465e"/>
+  <g font-family="DejaVu Sans,Arial,sans-serif">
+    <g><rect x="714" y="244" width="323" height="58" rx="10" fill="#152a40" stroke="#385670"/><rect x="728" y="257" width="4" height="32" rx="2" fill="#68e0ee"/><text x="745" y="268" fill="#68e0ee" font-size="10" font-weight="700">AI AGENT ROUTER</text><text x="745" y="287" fill="#9fb5c9" font-size="8">Multi-provider · Auto fallback</text></g>
+    <g><rect x="714" y="316" width="323" height="58" rx="10" fill="#152a40" stroke="#385670"/><rect x="728" y="329" width="4" height="32" rx="2" fill="#7aaeff"/><text x="745" y="340" fill="#7aaeff" font-size="10" font-weight="700">VOICE STUDIO</text><text x="745" y="359" fill="#9fb5c9" font-size="8">Personas · Independent TTS</text></g>
+    <g><rect x="714" y="388" width="323" height="58" rx="10" fill="#152a40" stroke="#385670"/><rect x="728" y="401" width="4" height="32" rx="2" fill="#aa9cff"/><text x="745" y="412" fill="#aa9cff" font-size="10" font-weight="700">MCP HUB</text><text x="745" y="431" fill="#9fb5c9" font-size="8">Built-in · Remote · OAuth</text></g>
+    <g><rect x="714" y="460" width="323" height="58" rx="10" fill="#152a40" stroke="#385670"/><rect x="728" y="473" width="4" height="32" rx="2" fill="#ffbd72"/><text x="745" y="484" fill="#ffbd72" font-size="10" font-weight="700">SENTINEL</text><text x="745" y="503" fill="#9fb5c9" font-size="8">Grafana · Evidence · Reports</text></g>
+  </g>
+</svg>

@@ -28,6 +28,14 @@ jobs:
         uses: actions/checkout@v4
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
+      - name: Render social preview and app icons
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes librsvg2-bin
+          rsvg-convert --format=png --width=1200 --height=630 --output=docs/og-image.png docs/og-image.svg
+          rsvg-convert --format=png --width=32 --height=32 --output=docs/favicon-32x32.png docs/favicon.svg
+          rsvg-convert --format=png --width=180 --height=180 --output=docs/apple-touch-icon.png docs/apple-touch-icon.svg
+          rsvg-convert --format=png --width=192 --height=192 --output=docs/icon-192.png docs/apple-touch-icon.svg
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:

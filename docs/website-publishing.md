@@ -14,9 +14,11 @@ Pull requests do not publish the site. Merge changes to `main` to trigger deploy
 
 ## How it works
 
-- `docs/index.html` is the standalone landing page.
-- `.github/workflows/pages.yml` uploads the `docs/` directory as a Pages artifact and deploys it.
+- `docs/index.html` is the standalone landing page, with canonical URL, Open Graph, Twitter Card, and SoftwareApplication metadata.
+- `docs/favicon.svg` and `docs/apple-touch-icon.svg` are the source brand icons; `docs/og-image.svg` is the 1200×630 social-preview source.
+- `.github/workflows/pages.yml` uses `librsvg2-bin` to generate the PNG social preview, browser favicon, Apple touch icon, and app icon before uploading the `docs/` artifact.
 - The root `index.html` remains the Vite application entry point and is not used by the Pages deployment.
+- Link-preview crawlers receive an absolute PNG at `og:image` plus large-image Twitter Card metadata. The generated image is deployed at `og-image.png`.
 - The landing page links to GitHub-rendered Markdown documentation and the repository. It does not embed private services, homelab addresses, or application credentials.
 
 ## Local preview
