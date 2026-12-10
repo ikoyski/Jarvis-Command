@@ -24,27 +24,86 @@ function parseSectionJson(evidence: HomelabEvidence, name: string): JsonRecord |
   }
 }
 
+interface KeyEntryContext {
+  value: unknown;
+  path: string[];
+  record: JsonRecord;
+  ancestors: JsonRecord[];
+}
+
 function findKeyEntries(
   value: unknown,
   key: string,
   path: string[] = [],
-  depth = 0
-): Array<{ value: unknown; path: string[] }> {
+  depth = 0,
+  ancestors: JsonRecord[] = []
+): KeyEntryContext[] {
   if (depth > 8) return [];
   if (Array.isArray(value)) {
-    return value.flatMap((item, index) => findKeyEntries(item, key, [...path, String(index)], depth + 1));
+    return value.flatMap((item, index) =>
+      findKeyEntries(item, key, [...path, String(index)], depth + 1, ancestors)
+    );
   }
   const record = asRecord(value);
   if (!record) return [];
   const found = Object.prototype.hasOwnProperty.call(record, key)
-    ? [{ value: record[key], path }]
+    ? [{ value: record[key], path, record, ancestors }]
     : [];
   return [
     ...found,
     ...Object.entries(record).flatMap(([childKey, child]) =>
-      findKeyEntries(child, key, [...path, childKey], depth + 1)
+      findKeyEntries(child, key, [...path, childKey], depth + 1, [...ancestors, record])
     ),
   ];
+}
+
+function firstRecordString(records: JsonRecord[], keys: string[]): string | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+  }
+  return undefined;
+}
+
+function firstRecordIdentifier(records: JsonRecord[], keys: string[]): string | undefined {
+  for (const record of records) {
+    for (const key of keys) {
+      const value = record[key];
+      if ((typeof value === 'string' || typeof value === 'number') && String(value).trim()) {
+        return String(value).trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function describeMemorySubject(entry: KeyEntryContext, fallbackHost: string): string {
+  const guestCollectionIndex = entry.path.findIndex((part) =>
+    /^(guests|vms|virtualmachines|virtual-machines|virtual_machines)$/i.test(part)
+  );
+  const isGuest = guestCollectionIndex >= 0;
+  const records = [entry.record, ...entry.ancestors.slice().reverse()];
+  const name = firstRecordString(
+    records,
+    isGuest
+      ? ['name', 'guestName', 'vmName', 'hostname', 'hostName', 'displayName']
+      : ['hostName', 'hostname', 'nodeName', 'name', 'displayName']
+  );
+
+  if (!isGuest) return name || fallbackHost || 'Host';
+
+  const vmId = firstRecordIdentifier(records, ['vmid', 'vmId', 'guestId', 'id']);
+  if (name) return name + (vmId ? ' (VMID ' + vmId + ')' : '');
+  if (vmId) return 'VMID ' + vmId;
+
+  const inventoryIndex = entry.path
+    .slice(guestCollectionIndex + 1)
+    .find((part) => /^\d+$/.test(part));
+  return inventoryIndex === undefined
+    ? 'Unidentified guest'
+    : 'Unidentified guest (inventory index ' + (Number(inventoryIndex) + 1) + ')';
 }
 
 function makeRow(
@@ -164,7 +223,15 @@ export function buildSentinelIncidentReport(
     ));
   }
   const stats = evidence.sections.find((item) => item.name === 'container-stats');
-  if (stats) evidenceRows.push(makeRow('Live container stats', stats.content, 'unknown', 'Sentinel collection policy'));
+  if (stats) {
+    const wasSkipped = /\\bstats were skipped\\b/i.test(stats.content);
+    evidenceRows.push(makeRow(
+      'Live container stats',
+      stats.content,
+      wasSkipped ? 'not_collected' : 'unknown',
+      'Sentinel collection policy'
+    ));
+  }
 
   const stateStatusConflict =
     (state === 'exited' && (runningFlag === true || statusSaysRunning)) ||
@@ -226,10 +293,10 @@ export function buildSentinelIncidentReport(
   const memoryEntries = findKeyEntries(parseSectionJson(evidence, 'get_proxmox_inventory'), 'memoryUsagePercent');
   for (const entry of memoryEntries) {
     if (typeof entry.value !== 'number') continue;
-    const guestName = entry.path.find((part) => /util-pve|guest|vm/i.test(part)) || host || 'Guest';
+    const subject = describeMemorySubject(entry, host);
     evidenceRows.push(makeRow(
       'Reported memory usage',
-      `${guestName}: ${entry.value}% (contextual signal only; utilization by itself does not prove an OOM kill).`,
+      `${subject}: ${entry.value}% (contextual signal only; utilization by itself does not prove an OOM kill).`,
       'caution',
       'Proxmox inventory'
     ));

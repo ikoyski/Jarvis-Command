@@ -6,6 +6,7 @@ function getStatusLabel(status: SentinelReportFindingStatus): string {
     case 'caution': return 'Caution';
     case 'unknown': return 'Unknown';
     case 'recommended': return 'Recommended';
+    case 'not_collected': return 'Not collected';
   }
 }
 
@@ -15,7 +16,22 @@ function getStatusClass(status: SentinelReportFindingStatus): string {
     case 'caution': return 'ui-status-warn';
     case 'unknown': return 'ui-text-muted';
     case 'recommended': return 'ui-accent-text';
+    case 'not_collected': return 'ui-text-muted';
   }
+}
+
+function formatLocalTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    timeZoneName: 'short',
+  }).format(date);
 }
 
 export function SentinelIncidentReportView({ report }: { report: SentinelIncidentReport }) {
@@ -33,7 +49,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
             <p className="text-xs ui-text-muted mt-1 break-words">{report.subtitle}</p>
           </div>
           <span className="text-[10px] font-mono ui-text-muted whitespace-nowrap">
-            {new Date(report.generatedAt).toLocaleString()}
+            {formatLocalTimestamp(report.generatedAt)}
           </span>
         </div>
         <p className="mt-3 text-sm ui-text-secondary leading-relaxed">{report.summary}</p>
@@ -65,7 +81,7 @@ export function SentinelIncidentReportView({ report }: { report: SentinelInciden
                         {row.label}
                       </th>
                       <td className="px-3 sm:px-4 py-3 ui-text-secondary whitespace-pre-wrap break-words leading-relaxed">
-                        {row.value}
+                        {row.label === 'Started' ? formatLocalTimestamp(row.value) : row.value}
                       </td>
                       <td className="px-3 sm:px-4 py-3 ui-text-muted break-words">
                         {row.source}
