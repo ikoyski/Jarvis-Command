@@ -111,6 +111,9 @@ export function buildSentinelIncidentReport(
       ? Number(exitCodeFromStatus)
       : undefined;
   const oomKilled = typeof container?.oomKilled === 'boolean' ? container.oomKilled : undefined;
+  const runningFlag = typeof container?.running === 'boolean' ? container.running : undefined;
+  const statusSaysRunning = /^\\s*up\\b/i.test(statusText);
+  const statusSaysExited = /^\\s*exited\\b/i.test(statusText);
 
   const targetRows: SentinelReportRow[] = [];
   if (host) targetRows.push(makeRow('Host', host, 'verified', 'Exact Docker inventory match'));
@@ -133,6 +136,14 @@ export function buildSentinelIncidentReport(
   }
 
   const evidenceRows: SentinelReportRow[] = [];
+  evidenceRows.push(makeRow(
+    'Homelab MCP',
+    evidence.available
+      ? 'Connected; read-only inventory evidence was collected.'
+      : evidence.detail || 'Not available for this investigation.',
+    evidence.available ? 'verified' : 'unknown',
+    'Sentinel investigation'
+  ));
   if (targetMatch?.match === 'exact') {
     evidenceRows.push(makeRow(
       'Target correlation',
@@ -154,6 +165,18 @@ export function buildSentinelIncidentReport(
   }
   const stats = evidence.sections.find((item) => item.name === 'container-stats');
   if (stats) evidenceRows.push(makeRow('Live container stats', stats.content, 'unknown', 'Sentinel collection policy'));
+
+  const stateStatusConflict =
+    (state === 'exited' && (runningFlag === true || statusSaysRunning)) ||
+    (state === 'running' && (runningFlag === false || statusSaysExited));
+  if (stateStatusConflict) {
+    evidenceRows.push(makeRow(
+      'Docker state consistency',
+      `The inventory fields disagree (state="${state}", running=${runningFlag === undefined ? 'not provided' : String(runningFlag)}, status="${statusText || 'not provided'}"). Treat the container state as inconsistent and refresh the inventory before drawing conclusions.`,
+      'caution',
+      'Docker inventory'
+    ));
+  }
 
   if (exitCode !== undefined) {
     if (exitCode === 143) {
