@@ -130,14 +130,6 @@ export function findExactDockerContainerMatches(
   return { containerTargets, hostLabels, matchedTargetLabels, matchedHostLabels, matches };
 }
 
-function normalizeContainerName(value: string): string {
-  return value.replace(/^\/+/, '').trim().toLowerCase();
-}
-
-function parseObject(value: unknown): Record<string, unknown> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  return value as Record<string, unknown>;
-}
 
 export interface HomelabEvidence {
   available: boolean;
