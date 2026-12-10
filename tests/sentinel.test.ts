@@ -308,7 +308,7 @@ test('Sentinel suppresses duplicate firing alerts while an investigation is runn
 });
 
 
-test('Sentinel notifications prefer application labels and retain probe endpoints', async () => {
+test('Sentinel notifications prefer application labels and omit probe endpoints', async () => {
   const events: Array<{ status: string; text: string }> = [];
   const webhook = normalizeGrafanaWebhook({
     status: 'resolved',
@@ -338,7 +338,7 @@ test('Sentinel notifications prefer application labels and retain probe endpoint
   assert.doesNotMatch(events[0].text, /dev-pve/);
 });
 
-test('Sentinel notifications use app/service labels before instance URLs', async () => {
+test('Sentinel notifications use app/service labels without instance URLs', async () => {
   const events: Array<{ text: string }> = [];
   const webhook = normalizeGrafanaWebhook({
     status: 'resolved',
