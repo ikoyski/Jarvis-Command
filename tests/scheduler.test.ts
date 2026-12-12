@@ -220,3 +220,46 @@ test('a fired one-time alarm can be snoozed into a new pending notification', as
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
+
+
+test('the Scheduler claims only one Home Assistant action per processing cycle', async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-scheduler-batch-'));
+  const now = Date.parse('2026-12-12T08:00:00.000Z');
+  let calls = 0;
+  const service = new SchedulerService({
+    dataDir,
+    timeZone: 'Asia/Manila',
+    clock: () => now,
+    executeHomeAssistantAction: async (action) => {
+      calls += 1;
+      if (calls === 1) throw new Error('Simulated first light action failure.');
+      return { entityName: action.entityId, state: action.action === 'turn_on' ? 'on' : 'off' };
+    },
+  });
+  try {
+    await service.initialize();
+    const first = await service.createHomeAssistantAction({
+      entityId: 'light.first',
+      action: 'turn_off',
+      dueAt: '2026-12-12T17:00:00+08:00',
+    });
+    const second = await service.createHomeAssistantAction({
+      entityId: 'light.second',
+      action: 'turn_off',
+      dueAt: '2026-12-12T17:00:00+08:00',
+    });
+    const dueAt = Date.parse(first.dueAt);
+
+    await service.processDueSchedules(dueAt);
+    assert.equal(calls, 1);
+    assert.equal(service.listSchedules({ status: 'failed' })[0]?.id, first.id);
+    assert.equal(service.listSchedules({ status: 'scheduled' })[0]?.id, second.id);
+
+    await service.processDueSchedules(dueAt);
+    assert.equal(calls, 2);
+    assert.equal(service.listSchedules({ status: 'completed' })[0]?.id, second.id);
+  } finally {
+    service.stop();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
