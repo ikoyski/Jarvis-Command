@@ -500,12 +500,12 @@ export function CctvViewer({
   initialFocusedCamera,
   onClose,
 }: CctvViewerProps) {
-  const [siteFilter, setSiteFilter] = useState<CctvSite>(initialSiteFilter);
+  const [siteFilter, setSiteFilter] = useState<CctvSite>('all');
   const [cameras, setCameras] = useState<CctvCamera[]>([]);
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>(() => initialSelectedCameras);
-  const [displayCount, setDisplayCount] = useState(() => Math.max(1, initialDisplayCount));
+  const [displayCount, setDisplayCount] = useState(4);
   const [focusedCamera, setFocusedCamera] = useState<string | null>(null);
   const [status, setStatus] = useState<CctvBackendStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -608,11 +608,8 @@ export function CctvViewer({
         const available = getCctvCamerasForSite(discovered, currentSite);
 
         if (!inventoryInitializedRef.current) {
-          setSelected(normalizeCctvSelection(initialSelectedCameras, currentSite, discovered));
-          setDisplayCount(clampDisplayCount(
-            initialDisplayCount === 0 ? available.length : initialDisplayCount,
-            available.length
-          ));
+          setSelected(normalizeCctvSelection(initialSelectedCameras, 'all', discovered));
+          setDisplayCount(clampDisplayCount(4, available.length));
           const requestedFocus = initialFocusedCamera
             ? discovered.find(camera => camera.entityId === initialFocusedCamera)
             : undefined;
