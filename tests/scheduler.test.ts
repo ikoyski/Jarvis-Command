@@ -138,7 +138,7 @@ test('scheduled Home Assistant operations reject non-light entities at the servi
         brightness: 60,
         dueAt: '2026-12-12T17:00:00+08:00',
       }),
-      /only for a scheduled turn_on/i
+      /only be set for a scheduled turn_on/i
     );
   });
 });
