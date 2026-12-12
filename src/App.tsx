@@ -314,6 +314,21 @@ export default function App() {
       }
     };
 
+    const stream = typeof EventSource === 'undefined'
+      ? null
+      : new EventSource('/api/sentinel/events');
+    if (stream) {
+      stream.onmessage = (message) => {
+        try {
+          handleEvent(JSON.parse(message.data) as SentinelUiEvent);
+        } catch {
+          // Ignore malformed events; the stream reconnects independently.
+        }
+      };
+    }
+
+    // Open the event stream before reading the durable queue to avoid a gap
+    // where a newly due notification could be published between the two.
     void fetch('/api/scheduler/notifications')
       .then((response) => response.ok ? response.json() : null)
       .then((data: { notifications?: SentinelUiEvent[] } | null) => {
@@ -323,16 +338,7 @@ export default function App() {
       })
       .catch(() => undefined);
 
-    if (typeof EventSource === 'undefined') return;
-    const stream = new EventSource('/api/sentinel/events');
-    stream.onmessage = (message) => {
-      try {
-        handleEvent(JSON.parse(message.data) as SentinelUiEvent);
-      } catch {
-        // Ignore malformed events; the stream reconnects independently.
-      }
-    };
-    return () => stream.close();
+    return () => stream?.close();
   }, [refreshStatus]);
 
   useEffect(() => {
