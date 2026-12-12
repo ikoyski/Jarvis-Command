@@ -354,12 +354,20 @@ export class SchedulerService {
         ),
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') {
+        this.state = { version: 1, schedules: [], pendingNotifications: [] };
+      } else if (
+        error instanceof SyntaxError ||
+        (error instanceof Error && error.message.includes('unsupported or invalid format'))
+      ) {
         const backupPath = this.filePath + '.corrupt-' + this.clock();
-        await fs.rename(this.filePath, backupPath).catch(() => undefined);
-        console.error('Scheduler storage could not be read. A copy was preserved at ' + backupPath, error);
+        await fs.rename(this.filePath, backupPath);
+        console.error('Scheduler storage was malformed. A copy was preserved at ' + backupPath, error);
+        this.state = { version: 1, schedules: [], pendingNotifications: [] };
+      } else {
+        throw error;
       }
-      this.state = { version: 1, schedules: [], pendingNotifications: [] };
     }
 
     const recovered: SchedulerNotification[] = [];
