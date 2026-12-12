@@ -582,6 +582,9 @@ export class SchedulerService {
     return this.exclusive(async () => {
       const schedule = this.state.schedules.find((item) => item.id === id);
       if (!schedule) throw new Error('Schedule not found. Call scheduler_list to find its exact ID.');
+      if (!['alarm', 'reminder'].includes(schedule.kind)) {
+        throw new Error('Only alarms and reminders can be rescheduled. Use scheduler_extend_timer for a timer.');
+      }
       if (schedule.status !== 'scheduled') throw new Error('Only a pending schedule can be rescheduled.');
       schedule.dueAt = validateDueAt(dueAt, this.clock());
       schedule.updatedAt = new Date(this.clock()).toISOString();
