@@ -6,7 +6,7 @@ The Scheduler supports countdown timers, one-time and recurring alarms, one-time
 
 ## Timers
 
-Timers count down from a duration and notify you when the time has elapsed. A timer can run for up to seven days.
+Timers count down from a duration and notify you when the time has elapsed. A timer can run for up to seven days. A timer is notification-only; it does not control a device when it finishes. To perform a supported light action after a delay, say “turn off the altar light in one minute” or “set a one-minute timer to turn off the altar light.” Jarvis should schedule a Home Assistant light action for that due time, after resolving the exact light entity. You do not need to create a separate timer unless you also want a timer notification.
 
 Example commands:
 
