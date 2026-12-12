@@ -121,15 +121,40 @@ test('timers can be extended and cancelled but cannot exceed seven days', async 
   });
 });
 
-test('scheduled Home Assistant operations reject non-light entities at the service boundary', async () => {
+test('scheduled Home Assistant actions accept light and ordinary switch entity IDs only', async () => {
   await withScheduler(async (service) => {
+    const switchAction = await service.createHomeAssistantAction({
+      entityId: 'switch.bedroom_relay',
+      action: 'turn_off',
+      dueAt: '2026-12-12T17:00:00+08:00',
+    });
+    assert.equal(switchAction.homeAssistantAction?.entityId, 'switch.bedroom_relay');
+    assert.equal(switchAction.homeAssistantAction?.action, 'turn_off');
+
+    const lightAction = await service.createHomeAssistantAction({
+      entityId: 'light.bedroom',
+      action: 'turn_on',
+      brightness: 60,
+      dueAt: '2026-12-12T17:00:00+08:00',
+    });
+    assert.equal(lightAction.homeAssistantAction?.brightness, 60);
+
     await assert.rejects(
       service.createHomeAssistantAction({
-        entityId: 'switch.bedroom',
+        entityId: 'fan.bedroom',
         action: 'turn_off',
         dueAt: '2026-12-12T17:00:00+08:00',
       }),
-      /limited to exact light entity IDs/i
+      /light or ordinary relay switch entity ID/i
+    );
+    await assert.rejects(
+      service.createHomeAssistantAction({
+        entityId: 'switch.bedroom_relay',
+        action: 'turn_on',
+        brightness: 60,
+        dueAt: '2026-12-12T17:00:00+08:00',
+      }),
+      /brightness can only be set for a scheduled light turn_on/i
     );
     await assert.rejects(
       service.createHomeAssistantAction({
@@ -143,7 +168,7 @@ test('scheduled Home Assistant operations reject non-light entities at the servi
   });
 });
 
-test('overdue scheduled light actions are skipped rather than replayed after an outage', async () => {
+test('overdue scheduled Home Assistant actions are skipped rather than replayed after an outage', async () => {
   await withScheduler(async (service) => {
     let calls = 0;
     const notifications: SchedulerNotification[] = [];
