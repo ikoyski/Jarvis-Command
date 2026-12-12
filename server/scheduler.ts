@@ -716,14 +716,14 @@ export class SchedulerService {
 
       this.publish(prepared.notifications);
       for (const job of prepared.jobs) {
-        await this.executeClaimedAction(job, now);
+        await this.executeClaimedAction(job);
       }
     } finally {
       this.processing = false;
     }
   }
 
-  private async executeClaimedAction(job: SchedulerEntry, startedAt: number): Promise<void> {
+  private async executeClaimedAction(job: SchedulerEntry): Promise<void> {
     let notification: SchedulerNotification | undefined;
     try {
       if (!job.homeAssistantAction) throw new Error('Scheduled Home Assistant action data is missing.');
