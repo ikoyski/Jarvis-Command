@@ -127,7 +127,7 @@ test('scheduled Home Assistant operations reject non-light entities at the servi
       service.createHomeAssistantAction({
         entityId: 'switch.bedroom',
         action: 'turn_off',
-        dueAt: '2026-12-12T09:00:00+08:00',
+        dueAt: '2026-12-12T17:00:00+08:00',
       }),
       /limited to exact light entity IDs/i
     );
@@ -136,7 +136,7 @@ test('scheduled Home Assistant operations reject non-light entities at the servi
         entityId: 'light.bedroom',
         action: 'turn_off',
         brightness: 60,
-        dueAt: '2026-12-12T09:00:00+08:00',
+        dueAt: '2026-12-12T17:00:00+08:00',
       }),
       /only for a scheduled turn_on/i
     );
