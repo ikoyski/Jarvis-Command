@@ -197,3 +197,26 @@ test('a running one-time device action is not replayed after a restart', async (
     restarted.stop();
   });
 });
+
+test('a fired one-time alarm can be snoozed into a new pending notification', async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-scheduler-snooze-'));
+  let now = Date.parse('2026-12-12T08:00:00.000Z');
+  const service = new SchedulerService({ dataDir, timeZone: 'Asia/Manila', clock: () => now });
+  try {
+    await service.initialize();
+    const alarm = await service.createAlarm({ dueAt: '2026-12-12T16:01:00+08:00' });
+    now = Date.parse(alarm.dueAt);
+    await service.processDueSchedules(now);
+    assert.equal(service.listSchedules({ status: 'completed' })[0]?.id, alarm.id);
+    const snoozed = await service.snooze(alarm.id, 5);
+    assert.equal(snoozed.status, 'scheduled');
+    assert.equal(snoozed.dueAt, '2026-12-12T08:06:00.000Z');
+    now = Date.parse(snoozed.dueAt);
+    await service.processDueSchedules(now);
+    assert.equal(service.listSchedules({ status: 'completed' }).length, 1);
+    assert.equal(service.getPendingNotifications().length, 2);
+  } finally {
+    service.stop();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
