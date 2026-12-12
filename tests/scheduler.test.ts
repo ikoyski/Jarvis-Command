@@ -100,7 +100,7 @@ test('reminders can be snoozed and rescheduled using their exact schedule ID', a
   await withScheduler(async (service) => {
     const reminder = await service.createReminder({
       message: 'Check the backup job',
-      dueAt: '2026-12-12T09:00:00+08:00',
+      dueAt: '2026-12-12T17:00:00+08:00',
     });
     const snoozed = await service.snooze(reminder.id, 10);
     assert.equal(snoozed.dueAt, '2026-12-12T00:10:00.000Z');
