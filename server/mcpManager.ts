@@ -13,7 +13,7 @@ import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
 import { registerSchedulerTools, schedulerService, type ScheduledHomeAssistantAction } from './scheduler.ts';
-import { fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, removeHomeAssistantEntityState, resolveHomeAssistantControl, upsertHomeAssistantEntityState, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
+import { assertHomeAssistantScheduledTarget, fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, removeHomeAssistantEntityState, resolveHomeAssistantControl, upsertHomeAssistantEntityState, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
   MapMarker,
@@ -748,7 +748,7 @@ export class McpHubManager {
     });
   }
 
-  async validateScheduledHomeAssistantLight(entityId: string): Promise<void> {
+  async validateScheduledHomeAssistantTarget(entityId: string): Promise<void> {
     if (!this.isLiveHomeAssistantConfigured()) {
       throw new Error('Scheduled Home Assistant actions require a live Home Assistant connection. Configure HOME_ASSISTANT_URL and HOME_ASSISTANT_TOKEN first.');
     }
@@ -757,19 +757,37 @@ export class McpHubManager {
     if (!entity) {
       throw new Error('The exact Home Assistant entity was not found in the live inventory. Call ha_list_entities and use a current entity ID.');
     }
-    if (entity.domain !== 'light' || entity.safetyClass === 'smart_plug') {
-      throw new Error('Scheduled Home Assistant actions are limited to light entities. Switches, plugs, locks, climate devices, scenes, and other entities are not supported.');
-    }
+    assertHomeAssistantScheduledTarget({
+      entityId: entity.entityId,
+      name: entity.name,
+      ...(entity.deviceName ? { deviceName: entity.deviceName } : {}),
+      ...(typeof entity.attributes.deviceClass === 'string' ? { deviceClass: entity.attributes.deviceClass } : {}),
+      domain: entity.domain,
+      ...(entity.safetyClass ? { safetyClass: entity.safetyClass } : {}),
+      ...(entity.requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
+    });
   }
 
   async executeScheduledHomeAssistantAction(
     action: ScheduledHomeAssistantAction
   ): Promise<{ entityName: string; state: string }> {
-    await this.validateScheduledHomeAssistantLight(action.entityId);
+    await this.validateScheduledHomeAssistantTarget(action.entityId);
     const inventory = await this.discoverLiveHomeEntities();
     const entity = inventory.entities.find((item) => item.entityId === action.entityId);
-    if (!entity || entity.domain !== 'light') {
-      throw new Error('The scheduled target is no longer a supported Home Assistant light.');
+    if (!entity) {
+      throw new Error('The scheduled Home Assistant target is no longer present in the live inventory.');
+    }
+    const targetDomain = assertHomeAssistantScheduledTarget({
+      entityId: entity.entityId,
+      name: entity.name,
+      ...(entity.deviceName ? { deviceName: entity.deviceName } : {}),
+      ...(typeof entity.attributes.deviceClass === 'string' ? { deviceClass: entity.attributes.deviceClass } : {}),
+      domain: entity.domain,
+      ...(entity.safetyClass ? { safetyClass: entity.safetyClass } : {}),
+      ...(entity.requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
+    });
+    if (action.entityId.split('.')[0]?.toLocaleLowerCase() !== targetDomain) {
+      throw new Error('The scheduled entity domain no longer matches the live Home Assistant target.');
     }
 
     const currentState = await this.fetchLiveHa(
@@ -782,8 +800,8 @@ export class McpHubManager {
     const serviceCall = resolveHomeAssistantControl(action.entityId, action.action, {
       ...(action.brightness !== undefined ? { brightness: action.brightness } : {}),
     });
-    if (serviceCall.domain !== 'light' || !['turn_on', 'turn_off'].includes(serviceCall.service)) {
-      throw new Error('The scheduled light action failed server-side safety validation.');
+    if (serviceCall.domain !== targetDomain || !['turn_on', 'turn_off'].includes(serviceCall.service)) {
+      throw new Error('The scheduled Home Assistant action failed server-side safety validation.');
     }
 
     await this.fetchLiveHa(`/api/services/${serviceCall.domain}/${serviceCall.service}`, {
@@ -795,7 +813,7 @@ export class McpHubManager {
       action.entityId,
       (latest) => {
         if (latest.state !== (action.action === 'turn_on' ? 'on' : 'off')) return false;
-        if (action.action === 'turn_on' && action.brightness !== undefined) {
+        if (targetDomain === 'light' && action.action === 'turn_on' && action.brightness !== undefined) {
           const rawBrightness = Number(latest.attributes?.brightness);
           return Number.isFinite(rawBrightness)
             && Math.abs(Math.round((rawBrightness / 255) * 100) - action.brightness) <= 1;
@@ -804,7 +822,7 @@ export class McpHubManager {
       }
     );
     if (!confirmed || !state) {
-      throw new Error('Home Assistant accepted the scheduled request but did not confirm the expected light state. Check the device before retrying.');
+      throw new Error('Home Assistant accepted the scheduled request but did not confirm the expected device state. Check the device before retrying.');
     }
 
     this.homeEntities = upsertHomeAssistantEntityState(
@@ -822,12 +840,12 @@ export class McpHubManager {
     registerSchedulerTools(
       server,
       schedulerService,
-      async (entityId) => this.validateScheduledHomeAssistantLight(entityId)
+      async (entityId) => this.validateScheduledHomeAssistantTarget(entityId)
     );
     await this.connectInMemoryMcp(
       'scheduler',
       'Jarvis Scheduler MCP',
-      'Persistent server-side timers, alarms, reminders, and validated Home Assistant light schedules.',
+      'Persistent server-side timers, alarms, reminders, and validated Home Assistant light or ordinary relay switch schedules.',
       server
     );
   }
