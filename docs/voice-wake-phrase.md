@@ -20,7 +20,9 @@ When enabled:
 - **Open Convo:** the first utterance is gated by local sherpa-onnx keyword spotting in the browser. Before a wake phrase is detected, audio is analyzed locally and no `/api/transcribe` request is made.
 - The initial local model supports **Jarvis**, **Hey Jarvis**, and **Okay Jarvis**. Prefix variants follow the corresponding Voice Studio checkboxes; the bare "Jarvis" keyword is always accepted.
 - The microphone recording is already running when the wake phrase is detected, so the first command spoken immediately after the phrase remains in the same recording and is passed to Gemini transcription.
-- After the first accepted utterance, follow-up turns in that Open Convo session may omit the name.
+- After each assistant response, an eight-second follow-up window opens. A new utterance that starts within that window may omit the name.
+- If no speech begins before the eight-second window expires, Open Convo returns to local sherpa-onnx wake-word detection. The next command must begin with the wake phrase.
+- Once a follow-up utterance starts within the window, it may finish normally; the eight-second deadline applies to starting the next utterance, not to completing it.
 - Repeating the name in a follow-up turn is supported; the existing transcript matcher removes it before the command reaches the agent.
 - **Push-to-Talk:** continues to use the existing Gemini transcription and transcript-matching behavior. Each Push-to-Talk recording must begin with the primary name or an alias.
 - A wake phrase by itself activates the Open Convo session without sending an empty command to the agent.

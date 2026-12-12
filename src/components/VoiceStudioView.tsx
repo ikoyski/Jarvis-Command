@@ -214,7 +214,7 @@ export function VoiceStudioView({
           transcription. The initial browser download is approximately 25 MB (WASM runtime and wake-word model) and is cached by
           the browser. The first local model currently supports “Jarvis”, “Hey Jarvis”, and “Okay Jarvis”; custom names and aliases
           remain supported by Push-to-Talk but are not yet available for local Open Convo detection. After activation, follow-up
-          turns can omit the wake phrase. Microphone processing only runs while Open Convo is enabled.
+          turns can omit the wake phrase for 8 seconds after each response. If no follow-up starts in that window, Jarvis returns to local wake-word standby. Microphone processing only runs while Open Convo is enabled.
         </p>
       </section>
 
