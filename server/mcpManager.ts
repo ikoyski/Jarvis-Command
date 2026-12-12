@@ -12,6 +12,7 @@ import os from 'os';
 import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
+import { registerSchedulerTools, schedulerService, type ScheduledHomeAssistantAction } from './scheduler.ts';
 import { fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, removeHomeAssistantEntityState, resolveHomeAssistantControl, upsertHomeAssistantEntityState, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
@@ -345,6 +346,7 @@ export class McpHubManager {
     await this.registerWebMediaMcp();
     await this.registerMediaStackMcp();
     await this.registerPlaywrightMcp();
+    await this.registerSchedulerMcp();
   }
 
   isLiveHomeAssistantConfigured(): boolean {
@@ -744,6 +746,90 @@ export class McpHubManager {
       client,
       tools,
     });
+  }
+
+  async validateScheduledHomeAssistantLight(entityId: string): Promise<void> {
+    if (!this.isLiveHomeAssistantConfigured()) {
+      throw new Error('Scheduled Home Assistant actions require a live Home Assistant connection. Configure HOME_ASSISTANT_URL and HOME_ASSISTANT_TOKEN first.');
+    }
+    const inventory = await this.discoverLiveHomeEntities();
+    const entity = inventory.entities.find((item) => item.entityId === entityId);
+    if (!entity) {
+      throw new Error('The exact Home Assistant entity was not found in the live inventory. Call ha_list_entities and use a current entity ID.');
+    }
+    if (entity.domain !== 'light' || entity.safetyClass === 'smart_plug') {
+      throw new Error('Scheduled Home Assistant actions are limited to light entities. Switches, plugs, locks, climate devices, scenes, and other entities are not supported.');
+    }
+  }
+
+  async executeScheduledHomeAssistantAction(
+    action: ScheduledHomeAssistantAction
+  ): Promise<{ entityName: string; state: string }> {
+    await this.validateScheduledHomeAssistantLight(action.entityId);
+    const inventory = await this.discoverLiveHomeEntities();
+    const entity = inventory.entities.find((item) => item.entityId === action.entityId);
+    if (!entity || entity.domain !== 'light') {
+      throw new Error('The scheduled target is no longer a supported Home Assistant light.');
+    }
+
+    const currentState = await this.fetchLiveHa(
+      `/api/states/${encodeURIComponent(action.entityId)}`
+    ) as HomeAssistantState;
+    if (currentState.entity_id !== action.entityId) {
+      throw new Error('Home Assistant returned a different entity than the scheduled target.');
+    }
+
+    const serviceCall = resolveHomeAssistantControl(action.entityId, action.action, {
+      ...(action.brightness !== undefined ? { brightness: action.brightness } : {}),
+    });
+    if (serviceCall.domain !== 'light' || !['turn_on', 'turn_off'].includes(serviceCall.service)) {
+      throw new Error('The scheduled light action failed server-side safety validation.');
+    }
+
+    await this.fetchLiveHa(`/api/services/${serviceCall.domain}/${serviceCall.service}`, {
+      method: 'POST',
+      body: JSON.stringify(serviceCall.serviceData),
+    });
+
+    const { state, confirmed } = await this.waitForHomeAssistantState(
+      action.entityId,
+      (latest) => {
+        if (latest.state !== (action.action === 'turn_on' ? 'on' : 'off')) return false;
+        if (action.action === 'turn_on' && action.brightness !== undefined) {
+          const rawBrightness = Number(latest.attributes?.brightness);
+          return Number.isFinite(rawBrightness)
+            && Math.abs(Math.round((rawBrightness / 255) * 100) - action.brightness) <= 1;
+        }
+        return true;
+      }
+    );
+    if (!confirmed || !state) {
+      throw new Error('Home Assistant accepted the scheduled request but did not confirm the expected light state. Check the device before retrying.');
+    }
+
+    this.homeEntities = upsertHomeAssistantEntityState(
+      this.homeEntities,
+      state,
+      this.homeAssistantRegistries
+    );
+    this.homeEntitiesLoaded = true;
+    this.notifyHomeEntityUpdates();
+    return { entityName: entity.name, state: state.state };
+  }
+
+  private async registerSchedulerMcp(): Promise<void> {
+    const server = new McpServer({ name: 'jarvis-scheduler-mcp', version: '1.0.0' });
+    registerSchedulerTools(
+      server,
+      schedulerService,
+      async (entityId) => this.validateScheduledHomeAssistantLight(entityId)
+    );
+    await this.connectInMemoryMcp(
+      'scheduler',
+      'Jarvis Scheduler MCP',
+      'Persistent server-side timers, alarms, reminders, and validated Home Assistant light schedules.',
+      server
+    );
   }
 
   private async registerHomeAssistantMcp(): Promise<void> {
