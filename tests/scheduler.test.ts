@@ -11,7 +11,7 @@ import {
 } from '../server/scheduler.ts';
 
 async function withScheduler(
-  run: (service: SchedulerService, dataDir: string, setNow: (value: number) => void) => Promise<void>,
+  run: (service: SchedulerService, dataDir: string) => Promise<void>,
   initialNow = Date.parse('2026-12-12T08:00:00.000Z')
 ): Promise<void> {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-scheduler-'));
@@ -23,7 +23,7 @@ async function withScheduler(
   });
   try {
     await service.initialize();
-    await run(service, dataDir, (value) => { now = value; });
+    await run(service, dataDir);
   } finally {
     service.stop();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -49,7 +49,7 @@ test('recurring schedules use the selected timezone across daylight-saving trans
 });
 
 test('timers persist across service restarts and produce an acknowledged notification when due', async () => {
-  await withScheduler(async (service, dataDir, setNow) => {
+  await withScheduler(async (service, dataDir) => {
     const created = await service.createTimer(30, 'Tea break');
     const persisted = JSON.parse(await fs.readFile(path.join(dataDir, 'scheduler.json'), 'utf8')) as {
       schedules: Array<{ id: string; kind: string }>;
@@ -77,7 +77,6 @@ test('timers persist across service restarts and produce an acknowledged notific
     await afterAck.initialize();
     assert.deepEqual(afterAck.getPendingNotifications(), []);
     afterAck.stop();
-    setNow(Date.parse(created.dueAt) + 2_000);
   });
 });
 
@@ -145,21 +144,14 @@ test('scheduled Home Assistant operations reject non-light entities at the servi
 });
 
 test('overdue scheduled light actions are skipped rather than replayed after an outage', async () => {
-  const notifications: SchedulerNotification[] = [];
-  await withScheduler(async (_service, dataDir) => {
+  await withScheduler(async (service) => {
     let calls = 0;
-    const now = Date.parse('2026-12-12T08:00:00.000Z');
-    const service = new SchedulerService({
-      dataDir,
-      timeZone: 'Asia/Manila',
-      clock: () => now,
-      executeHomeAssistantAction: async () => {
-        calls += 1;
-        return { entityName: 'Bedroom light', state: 'off' };
-      },
-      publishNotification: (notification) => notifications.push(notification),
+    const notifications: SchedulerNotification[] = [];
+    service.setHomeAssistantActionExecutor(async () => {
+      calls += 1;
+      return { entityName: 'Bedroom light', state: 'off' };
     });
-    await service.initialize();
+    service.setNotificationPublisher((notification) => notifications.push(notification));
     const schedule = await service.createHomeAssistantAction({
       entityId: 'light.bedroom',
       action: 'turn_off',
@@ -170,9 +162,8 @@ test('overdue scheduled light actions are skipped rather than replayed after an 
     assert.equal(service.listSchedules({ status: 'failed' })[0]?.id, schedule.id);
     assert.match(service.listSchedules({ status: 'failed' })[0]?.lastError || '', /more than five minutes/i);
     assert.equal(service.getPendingNotifications().length, 1);
-    service.stop();
+    assert.equal(notifications.length, 1);
   });
-  assert.equal(notifications.length, 0, 'the job was created by a second isolated service with no publisher');
 });
 
 test('a running one-time device action is not replayed after a restart', async () => {
