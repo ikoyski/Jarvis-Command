@@ -168,6 +168,35 @@ test('scheduled Home Assistant actions accept light and ordinary switch entity I
   });
 });
 
+
+test('scheduled Home Assistant relative delays are calculated from the Scheduler server clock', async () => {
+  await withScheduler(async (service) => {
+    const schedule = await service.createHomeAssistantAction({
+      entityId: 'switch.altar_relay',
+      action: 'turn_off',
+      delaySeconds: 60,
+    });
+    assert.equal(schedule.dueAt, '2026-12-12T08:01:00.000Z');
+    assert.equal(schedule.timeZone, 'Asia/Manila');
+  });
+});
+
+test('scheduled Home Assistant actions require exactly one timing mode and validate relative delays', async () => {
+  await withScheduler(async (service) => {
+    const base = { entityId: 'light.office', action: 'turn_on' as const };
+    await assert.rejects(service.createHomeAssistantAction(base), /exactly one scheduling mode/i);
+    await assert.rejects(service.createHomeAssistantAction({
+      ...base, delaySeconds: 60, dueAt: '2026-12-12T17:00:00+08:00',
+    }), /exactly one scheduling mode/i);
+    await assert.rejects(service.createHomeAssistantAction({
+      ...base, delaySeconds: 60, recurrence: { frequency: 'daily', localTime: '17:00' },
+    }), /exactly one scheduling mode/i);
+    await assert.rejects(service.createHomeAssistantAction({ ...base, delaySeconds: 0 }), /1 second up to 7 days/i);
+    await assert.rejects(service.createHomeAssistantAction({ ...base, delaySeconds: 604801 }), /1 second up to 7 days/i);
+    await assert.rejects(service.createHomeAssistantAction({ ...base, delaySeconds: 1.5 }), /1 second up to 7 days/i);
+  });
+});
+
 test('overdue scheduled Home Assistant actions are skipped rather than replayed after an outage', async () => {
   await withScheduler(async (service) => {
     let calls = 0;
