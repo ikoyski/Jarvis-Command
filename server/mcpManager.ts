@@ -857,7 +857,7 @@ export class McpHubManager {
       'ha_list_entities',
       {
         description:
-          'Discover all current Home Assistant entities, including dynamically added Smart Life switches, lights, plugs, power sensors, and their assigned Areas. Returns safe state and sensor metadata. Optionally filter by Area/room or exact entity domain.',
+          'Discover all current Home Assistant entities, including dynamically added Smart Life switches, lights, plugs, power sensors, and their assigned Areas. Returns safe state and sensor metadata plus scheduledActionEligible, a server-computed marker for unattended Scheduler actions. An exact switch entity ID in HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST is treated as a confirmed in-wall relay even when Home Assistant labels it as an outlet; protected power devices remain ineligible. Optionally filter by Area/room or exact entity domain.',
         inputSchema: {
           room: z.string().optional().describe('Optional Home Assistant Area name filter, e.g. First Floor or Office / Laundry'),
           domain: z.string().optional().describe('Optional exact entity domain filter, e.g. switch, light, sensor, binary_sensor'),
