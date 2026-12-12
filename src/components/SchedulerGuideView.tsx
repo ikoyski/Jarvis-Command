@@ -44,6 +44,7 @@ const COMMAND_GROUPS = [
       'Jarvis, set an alarm for 6:30 tomorrow morning.',
       'Jarvis, what alarms do I have?',
       'Jarvis, move my 7 PM alarm to 7:05 PM.',
+      'Jarvis, snooze my morning alarm for 5 minutes.',
       'Jarvis, cancel my 7 PM alarm.',
     ],
   },
