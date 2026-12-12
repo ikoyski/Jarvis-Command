@@ -510,6 +510,7 @@ export class SchedulerService {
 
   async createHomeAssistantAction(input: {
     dueAt?: string;
+    delaySeconds?: number;
     label?: string;
     entityId: string;
     action: 'turn_on' | 'turn_off';
@@ -547,6 +548,7 @@ export class SchedulerService {
     message: string | undefined,
     input: {
       dueAt?: string;
+      delaySeconds?: number;
       recurrence?: SchedulerRecurrence;
       timeZone?: string;
     },
@@ -559,13 +561,22 @@ export class SchedulerService {
       const timeZone = validateTimeZone(input.timeZone || this.configuredTimeZone);
       let recurrence: SchedulerRecurrence | undefined;
       let dueAt: string;
-      if (input.recurrence) {
-        if (input.dueAt) throw new Error('Provide either a one-time dueAt value or a recurrence, not both.');
-        recurrence = validateRecurrence(input.recurrence);
+      const hasDueAt = input.dueAt !== undefined;
+      const hasDelay = input.delaySeconds !== undefined;
+      const hasRecurrence = input.recurrence !== undefined;
+      if (Number(hasDueAt) + Number(hasDelay) + Number(hasRecurrence) !== 1) {
+        throw new Error('Provide exactly one scheduling mode: dueAt, delaySeconds, or recurrence.');
+      }
+      if (hasDelay) {
+        if (!Number.isInteger(input.delaySeconds) || input.delaySeconds! < 1 || input.delaySeconds! > MAX_TIMER_SECONDS) {
+          throw new Error('Scheduled action delay must be from 1 second up to 7 days.');
+        }
+        dueAt = new Date(now + input.delaySeconds! * 1000).toISOString();
+      } else if (hasRecurrence) {
+        recurrence = validateRecurrence(input.recurrence!);
         dueAt = calculateNextOccurrence(now, recurrence, timeZone).toISOString();
       } else {
-        if (!input.dueAt) throw new Error('A future dueAt date and time is required for a one-time schedule.');
-        dueAt = validateDueAt(input.dueAt, now);
+        dueAt = validateDueAt(input.dueAt!, now);
       }
       const entry: SchedulerEntry = {
         id: crypto.randomUUID(),
@@ -888,11 +899,12 @@ export function registerSchedulerTools(
   server.registerTool(
     'scheduler_schedule_home_action',
     {
-      description: 'Schedule a one-time or recurring Home Assistant action for an exact live light or eligible switch entity. Call ha_list_entities first and use only entities marked scheduledActionEligible=true. A switch classified as an outlet may be scheduled only when its exact entity ID is explicitly listed in HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST as a confirmed in-wall relay; protected power devices are always rejected. Locks, climate devices, scenes, and other domains are excluded. Use only turn_on or turn_off. Brightness is supported only for light.turn_on. Provide either dueAt (ISO-8601 with explicit offset) or a recurrence using the local timezone.',
+      description: 'Schedule a one-time or recurring Home Assistant action for an exact live light or eligible switch entity. Call ha_list_entities first and use only entities marked scheduledActionEligible=true. A switch classified as an outlet may be scheduled only when its exact entity ID is explicitly listed in HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST as a confirmed in-wall relay; protected power devices are always rejected. Locks, climate devices, scenes, and other domains are excluded. Use only turn_on or turn_off. Brightness is supported only for light.turn_on. For relative delays such as "in one minute", always provide delaySeconds and let the Scheduler calculate the timestamp from its server clock; never calculate dueAt for a relative delay. Use dueAt only for an explicit calendar/clock time, or recurrence for repeating schedules. Provide exactly one of delaySeconds, dueAt, or recurrence.'',
       inputSchema: {
         entityId: z.string().describe('Exact Home Assistant entity ID returned by ha_list_entities with scheduledActionEligible=true. Outlet-classified switches require an exact allowlist entry as a confirmed in-wall relay; protected power devices are never allowed.'),
         action: z.enum(['turn_on', 'turn_off']),
-        dueAt: z.string().optional().describe('One-time future ISO-8601 timestamp including timezone offset.'),
+        dueAt: z.string().optional().describe('One-time future ISO-8601 timestamp including timezone offset. Use only for an explicit clock/date request, never for a relative delay.'),
+        delaySeconds: z.number().int().min(1).max(MAX_TIMER_SECONDS).optional().describe('Relative delay in seconds, e.g. 60 for "in one minute". The Scheduler calculates the due timestamp using its server clock.'),
         label: z.string().max(120).optional(),
         brightness: z.number().min(1).max(100).optional().describe('Optional brightness percentage, only for turn_on.'),
         recurrence: recurrenceSchema.optional(),
@@ -902,7 +914,13 @@ export function registerSchedulerTools(
     async (input) => {
       try {
         await validateHomeAssistantTarget(input.entityId);
-        return toolSuccess(await service.createHomeAssistantAction(input));
+        const schedule = await service.createHomeAssistantAction(input);
+        const scheduledForLocal = new Intl.DateTimeFormat('en-PH', {
+          timeZone: schedule.timeZone,
+          dateStyle: 'medium',
+          timeStyle: 'short',
+        }).format(new Date(schedule.dueAt));
+        return toolSuccess({ ...schedule, scheduledForLocal });
       } catch (error) {
         return toolError(error);
       }
