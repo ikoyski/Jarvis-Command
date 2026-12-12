@@ -9,7 +9,8 @@ Jarvis uses one shared WebUI renderer for every agent provider and MCP integrati
 - `src/webui/registry.ts` is the catalog of supported view kinds and the canonical dashboard shortcut registry.
 - `src/webui/tabs.ts` owns stable tab identity, the pinned homepage invariant, de-duplication, tab limits, and close-selection behavior.
 - `src/webui/homeFilters.ts` owns pure Home Assistant Area/domain filtering.
-- `src/components/WebUiHomepage.tsx` defines the default landing page and its task shortcuts.
+- `src/components/WebUiHomepage.tsx` defines the default landing page, dashboard shortcuts, task shortcuts, and guide entry points.
+- `src/components/SchedulerGuideView.tsx` renders the in-app Scheduler command guide from the homepage. It is deliberately a local homepage subpage, not a new agent-generated WebUI payload kind.
 - `src/components/WebUiTabBar.tsx` renders the pinned homepage and closable view tabs.
 - `src/components/DynamicWebUiStage.tsx` is the shared rendering entry point. Specialized views such as CCTV can delegate to focused components, but should remain inside the same stage and visual token system.
 
@@ -22,6 +23,12 @@ Jarvis uses one shared WebUI renderer for every agent provider and MCP integrati
 - Voice and chat remain fully supported. The Agent Engine receives the same dashboard registry names and view kinds, gathers live data, and uses the existing `present_webui` contract.
 
 Direct navigation is an efficiency path, not a change to Jarvis's voice-first command-console identity. Voice and chat commands such as "go wide" are layout commands for the overall WebUI and must not be interpreted as CCTV camera-grid settings; the agent uses `browser_control` with `set_webui_layout` for those requests.
+
+## In-app guides
+
+The homepage includes a Guides & Documentation section. The Scheduler Guide opens as a local subpage with command examples and explanatory notes, and returns to the homepage without creating a closable WebUI tab. Its content is also maintained in `docs/scheduler-guide.md`.
+
+The Scheduler Guide currently labels all scheduler interactions as planned. It must not imply that timers, alarms, reminders, recurring schedules, or scheduled Home Assistant actions are operational until the corresponding backend and delivery behavior has been implemented and verified.
 
 ## View selection
 
