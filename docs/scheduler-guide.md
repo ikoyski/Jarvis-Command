@@ -26,9 +26,10 @@ Example commands:
 - “Jarvis, set an alarm for 6:30 tomorrow morning.”
 - “Jarvis, what alarms do I have?”
 - “Jarvis, move my 7 PM alarm to 7:05 PM.”
+- “Jarvis, snooze my morning alarm for 5 minutes.”
 - “Jarvis, cancel my 7 PM alarm.”
 
-An alarm is a scheduled notification; it does not continuously ring until stopped. Moving an alarm changes its next due time.
+An alarm is a scheduled notification; it does not continuously ring until stopped. Moving an alarm changes its next due time. A fired one-time alarm can be snoozed to schedule another notification a few minutes later.
 
 ## Reminders
 
