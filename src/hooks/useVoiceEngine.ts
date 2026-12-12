@@ -79,6 +79,7 @@ export function useVoiceEngine({
   const micChunksRef = useRef<Blob[]>([]);
   const levelRafRef = useRef<number>(0);
   const nextTurnTimerRef = useRef<number | null>(null);
+  const followUpWindowEndsAtRef = useRef<number | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const bufferSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -197,8 +198,14 @@ export function useVoiceEngine({
     cancelAnimationFrame(levelRafRef.current);
     setAudioLevel(0);
     if (continuousSessionActiveRef.current) {
+      // With wake gating enabled, accept follow-ups for eight seconds after
+      // each response, then return to local wake-word standby.
+      followUpWindowEndsAtRef.current = wakePhraseSettingsRef.current.enabled
+        ? performance.now() + 8_000
+        : null;
       scheduleNextContinuousTurn(280);
     } else {
+      followUpWindowEndsAtRef.current = null;
       setActivityState('idle');
     }
   }, [scheduleNextContinuousTurn, setActivityState]);
@@ -776,6 +783,7 @@ export function useVoiceEngine({
   const endContinuousSession = useCallback(() => {
     continuousSessionActiveRef.current = false;
     wakePhraseSessionActivatedRef.current = !wakePhraseSettingsRef.current.enabled;
+    followUpWindowEndsAtRef.current = null;
     continuousSessionGenerationRef.current += 1;
     setIsContinuousSession(false);
     suppressNextTranscribeRef.current = true;
@@ -900,6 +908,20 @@ export function useVoiceEngine({
         if (continuousSessionActiveRef.current) {
           const now = performance.now();
           if (!turnSpeechDetected) {
+            if (
+              wakePhraseSettingsRef.current.enabled &&
+              followUpWindowEndsAtRef.current !== null &&
+              now >= followUpWindowEndsAtRef.current
+            ) {
+              // No follow-up began within the grace period. Stop this empty
+              // capture and require the local wake phrase for the next turn.
+              followUpWindowEndsAtRef.current = null;
+              wakePhraseSessionActivatedRef.current = false;
+              cancelAnimationFrame(levelRafRef.current);
+              setAudioLevel(0);
+              recorder.stop();
+              return;
+            }
             noiseFloor = Math.min(0.04, Math.max(0.006, noiseFloor * 0.94 + rms * 0.06));
             const startThresh = Math.max(0.025, noiseFloor * 2.4);
             if (now - turnStartedAt > 180 && rms > startThresh) {
@@ -909,6 +931,7 @@ export function useVoiceEngine({
             }
             if (consecutiveSpeechFrames >= 3) {
               turnSpeechDetected = true;
+              followUpWindowEndsAtRef.current = null;
               setSpeechDetected(true);
               speechStartTime = now;
               lastSpeechTime = now;
@@ -1114,6 +1137,7 @@ export function useVoiceEngine({
       return;
     }
     wakePhraseSessionActivatedRef.current = !wakeSettings.enabled;
+    followUpWindowEndsAtRef.current = null;
 
     if (continuousVoiceRef.current) {
       continuousSessionGenerationRef.current += 1;
