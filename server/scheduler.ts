@@ -511,8 +511,8 @@ export class SchedulerService {
     recurrence?: SchedulerRecurrence;
     timeZone?: string;
   }): Promise<SchedulerEntry> {
-    if (!/^[a-z0-9_]+\.[a-z0-9_]+$/i.test(input.entityId)) {
-      throw new Error('A valid exact Home Assistant entity ID is required.');
+    if (!/^light\\.[a-z0-9_]+$/i.test(input.entityId)) {
+      throw new Error('Scheduled Home Assistant actions are limited to exact light entity IDs.');
     }
     if (input.action === 'turn_off' && input.brightness !== undefined) {
       throw new Error('Brightness can only be set for a scheduled turn_on action.');
