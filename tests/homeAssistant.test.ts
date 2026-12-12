@@ -6,6 +6,7 @@ import {
   removeHomeAssistantEntityState,
   fetchHomeAssistantRegistries,
   getHomeAssistantPowerOffWarning,
+  assertHomeAssistantScheduledTarget,
   isHomeAssistantServerPowerPlug,
   isHomeAssistantSmartPlug,
   resolveHomeAssistantControl,
@@ -232,4 +233,41 @@ test('only Smart Plug - Server requires power-off confirmation', () => {
     name: 'Server Room Outlet',
     deviceClass: 'outlet',
   }), false);
+});
+
+test('scheduled Home Assistant targets allow ordinary relays but reject smart plugs and protected power devices', () => {
+  assert.equal(assertHomeAssistantScheduledTarget({
+    entityId: 'switch.1st_floor_altar_light_switch_1',
+    name: '1st Floor Altar Light Switch 1',
+    domain: 'switch',
+  }), 'switch');
+
+  assert.equal(assertHomeAssistantScheduledTarget({
+    entityId: 'light.hallway',
+    name: 'Hallway Light',
+    domain: 'light',
+  }), 'light');
+
+  assert.throws(() => assertHomeAssistantScheduledTarget({
+    entityId: 'switch.nvr_socket',
+    name: 'Smart Plug - NVR',
+    domain: 'switch',
+    deviceClass: 'outlet',
+    safetyClass: 'smart_plug',
+  }), /cannot target smart plugs/i);
+
+  assert.throws(() => assertHomeAssistantScheduledTarget({
+    entityId: 'switch.server_socket',
+    name: 'Server Power',
+    deviceName: 'Smart Plug - Server',
+    domain: 'switch',
+    safetyClass: 'smart_plug',
+    requiresPowerOffConfirmation: true,
+  }), /protected power devices/i);
+
+  assert.throws(() => assertHomeAssistantScheduledTarget({
+    entityId: 'fan.office',
+    name: 'Office Fan',
+    domain: 'fan',
+  }), /only light and ordinary relay switch/i);
 });
