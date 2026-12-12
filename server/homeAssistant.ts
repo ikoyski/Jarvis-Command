@@ -86,19 +86,41 @@ export interface HomeAssistantScheduledTargetIdentity extends HomeAssistantSmart
   requiresPowerOffConfirmation?: boolean;
 }
 
+/**
+ * Exact switch entity IDs for confirmed in-wall relays that Home Assistant
+ * identifies as outlets. No wildcards or non-switch domains are accepted.
+ */
+export function parseHomeAssistantScheduledRelayAllowlist(
+  raw = process.env.HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST || ''
+): Set<string> {
+  return new Set(
+    raw.split(',')
+      .map((entityId) => entityId.trim().toLocaleLowerCase())
+      .filter((entityId) => /^switch\.[a-z0-9_]+$/.test(entityId))
+  );
+}
+
 export function assertHomeAssistantScheduledTarget(
-  identity: HomeAssistantScheduledTargetIdentity
+  identity: HomeAssistantScheduledTargetIdentity,
+  approvedRelayEntityIds: ReadonlySet<string> = parseHomeAssistantScheduledRelayAllowlist()
 ): 'light' | 'switch' {
   const domain = identity.domain.toLocaleLowerCase();
   if (domain !== 'light' && domain !== 'switch') {
     throw new Error('Scheduled Home Assistant actions support only light and ordinary relay switch entities.');
   }
+
+  // Protected power equipment is never eligible, even when its ID is allowlisted.
+  if (identity.requiresPowerOffConfirmation === true) {
+    throw new Error('Scheduled actions cannot target protected power devices.');
+  }
+
+  const explicitlyApprovedRelay = domain === 'switch'
+    && approvedRelayEntityIds.has(identity.entityId.toLocaleLowerCase());
   if (
-    identity.safetyClass === 'smart_plug' ||
-    identity.requiresPowerOffConfirmation === true ||
-    isHomeAssistantSmartPlug(identity)
+    !explicitlyApprovedRelay &&
+    (identity.safetyClass === 'smart_plug' || isHomeAssistantSmartPlug(identity))
   ) {
-    throw new Error('Scheduled actions cannot target smart plugs, outlets, or protected power devices. Use an ordinary relay switch or light entity.');
+    throw new Error('Scheduled actions cannot target smart plugs or outlets unless the exact switch entity is explicitly allowlisted as a confirmed in-wall relay. Protected power devices are always excluded.');
   }
   return domain;
 }
@@ -119,7 +141,8 @@ export function getHomeAssistantPowerOffWarning(identity: HomeAssistantSmartPlug
 
 export function normalizeHomeAssistantStates(
   states: HomeAssistantState[],
-  registries: HomeAssistantRegistries = {}
+  registries: HomeAssistantRegistries = {},
+  approvedRelayEntityIds: ReadonlySet<string> = parseHomeAssistantScheduledRelayAllowlist()
 ): HomeEntity[] {
   const areaNames = new Map<string, string>();
   for (const area of registries.areas || []) {
@@ -154,6 +177,11 @@ export function normalizeHomeAssistantStates(
       };
       const isSmartPlug = isHomeAssistantSmartPlug(smartPlugIdentity);
       const requiresPowerOffConfirmation = isHomeAssistantServerPowerPlug(smartPlugIdentity);
+      const explicitlyApprovedRelay = domain === 'switch'
+        && approvedRelayEntityIds.has(item.entity_id.toLocaleLowerCase());
+      const scheduledActionEligible = (domain === 'light' || domain === 'switch')
+        && !requiresPowerOffConfirmation
+        && (!isSmartPlug || explicitlyApprovedRelay);
       const rawValue = item.state;
       const numericValue = finiteNumber(rawValue);
       const unit = textValue(attributes.unit_of_measurement);
@@ -175,6 +203,7 @@ export function normalizeHomeAssistantStates(
         ...(deviceName ? { deviceName } : {}),
         ...(isSmartPlug ? { safetyClass: 'smart_plug' as const } : {}),
         ...(requiresPowerOffConfirmation ? { requiresPowerOffConfirmation: true } : {}),
+        scheduledActionEligible,
         domain,
         state: String(rawValue ?? 'unknown'),
         attributes: {
