@@ -4,7 +4,12 @@ import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
 import type { TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
 import { matchWakePhrase, type WakePhraseSettings } from '../config/wakePhrase.ts';
-import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from './continuousSessionState.ts';
+import {
+  activityStateAfterEndingContinuousSession,
+  isContinuousSessionStartCurrent,
+  isFollowUpWindowExpired,
+  OPEN_CONVO_FOLLOW_UP_WINDOW_MS,
+} from './continuousSessionState.ts';
 import {
   connectSherpaWakeWordAudio,
   createJarvisWakeWordDetector,
@@ -201,7 +206,7 @@ export function useVoiceEngine({
       // With wake gating enabled, accept follow-ups for eight seconds after
       // each response, then return to local wake-word standby.
       followUpWindowEndsAtRef.current = wakePhraseSettingsRef.current.enabled
-        ? performance.now() + 8_000
+        ? performance.now() + OPEN_CONVO_FOLLOW_UP_WINDOW_MS
         : null;
       scheduleNextContinuousTurn(280);
     } else {
@@ -910,8 +915,7 @@ export function useVoiceEngine({
           if (!turnSpeechDetected) {
             if (
               wakePhraseSettingsRef.current.enabled &&
-              followUpWindowEndsAtRef.current !== null &&
-              now >= followUpWindowEndsAtRef.current
+              isFollowUpWindowExpired(followUpWindowEndsAtRef.current, now, turnSpeechDetected)
             ) {
               // No follow-up began within the grace period. Stop this empty
               // capture and require the local wake phrase for the next turn.
