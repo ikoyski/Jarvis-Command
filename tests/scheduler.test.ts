@@ -93,23 +93,22 @@ test('one-time alarms require an explicit timezone offset and recurring alarms c
     });
     assert.equal(alarm.timeZone, 'Asia/Manila');
     assert.equal(alarm.recurrence?.frequency, 'weekdays');
-    assert.equal(alarm.dueAt, '2026-12-14T23:00:00.000Z');
+    assert.equal(alarm.dueAt, '2026-12-13T23:00:00.000Z');
   });
 });
 
 test('reminders can be snoozed and rescheduled using their exact schedule ID', async () => {
-  await withScheduler(async (service, _dataDir, setNow) => {
+  await withScheduler(async (service) => {
     const reminder = await service.createReminder({
       message: 'Check the backup job',
       dueAt: '2026-12-12T09:00:00+08:00',
     });
     const snoozed = await service.snooze(reminder.id, 10);
-    assert.equal(snoozed.dueAt, '2026-12-12T08:10:00.000Z');
+    assert.equal(snoozed.dueAt, '2026-12-12T00:10:00.000Z');
 
     const rescheduled = await service.reschedule(reminder.id, '2026-12-12T11:00:00+08:00');
     assert.equal(rescheduled.dueAt, '2026-12-12T03:00:00.000Z');
-    setNow(Date.parse('2026-12-12T03:00:00.000Z'));
-  });
+  }, Date.parse('2026-12-12T00:00:00.000Z'));
 });
 
 test('timers can be extended and cancelled but cannot exceed seven days', async () => {
