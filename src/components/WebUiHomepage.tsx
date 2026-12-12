@@ -1,5 +1,6 @@
 import {
   Activity,
+  BookOpen,
   Camera,
   Code2,
   Compass,
@@ -10,11 +11,13 @@ import {
   Youtube,
   type LucideIcon,
 } from 'lucide-react';
+import { useState } from 'react';
 import {
   DASHBOARD_SHORTCUT_REGISTRY,
   type DashboardShortcutId,
   type DirectDashboardId,
 } from '../webui/registry.ts';
+import { SchedulerGuideView } from './SchedulerGuideView.tsx';
 
 interface WebUiHomepageProps {
   homeEntityCount: number;
@@ -63,8 +66,13 @@ export function WebUiHomepage({
   onSendPrompt,
   onOpenDashboard,
 }: WebUiHomepageProps) {
+  const [showSchedulerGuide, setShowSchedulerGuide] = useState(false);
   const directDashboards = DASHBOARD_SHORTCUT_REGISTRY.filter((item) => item.mode === 'direct');
   const agentDashboards = DASHBOARD_SHORTCUT_REGISTRY.filter((item) => item.mode === 'agent');
+
+  if (showSchedulerGuide) {
+    return <SchedulerGuideView onBack={() => setShowSchedulerGuide(false)} />;
+  }
 
   return (
     <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-y-auto p-5 sm:p-6">
@@ -148,6 +156,26 @@ export function WebUiHomepage({
             </button>
           ))}
         </div>
+      </section>
+
+      <section className="mt-6">
+        <h3 className="text-xs font-semibold uppercase tracking-wider ui-text-secondary mb-3">Guides & Documentation</h3>
+        <button
+          type="button"
+          onClick={() => setShowSchedulerGuide(true)}
+          className="w-full md:max-w-xl text-left p-4 rounded-lg border ui-subsurface hover:ui-accent-border transition-colors focus-visible:outline-none focus-visible:ring-2"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 ui-text-primary font-medium text-sm">
+              <BookOpen className="w-4 h-4 ui-accent-text shrink-0" />
+              <span>Jarvis Scheduler Guide</span>
+            </div>
+            <span className="text-[9px] font-semibold uppercase tracking-wider ui-status-warn">Planned</span>
+          </div>
+          <p className="text-xs ui-text-muted mt-1.5 leading-relaxed">
+            Learn the intended voice commands for timers, alarms, reminders, and scheduled Home Assistant actions.
+          </p>
+        </button>
       </section>
 
       <footer className="mt-auto pt-5 border-t ui-border flex flex-wrap items-center justify-between gap-3 text-xs ui-text-muted">
