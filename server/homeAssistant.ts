@@ -80,6 +80,29 @@ export function isHomeAssistantSmartPlug(identity: HomeAssistantSmartPlugIdentit
     || /\b(smart[\s_-]*plug|plug|outlet|socket)\b/i.test(context);
 }
 
+export interface HomeAssistantScheduledTargetIdentity extends HomeAssistantSmartPlugIdentity {
+  domain: string;
+  safetyClass?: string;
+  requiresPowerOffConfirmation?: boolean;
+}
+
+export function assertHomeAssistantScheduledTarget(
+  identity: HomeAssistantScheduledTargetIdentity
+): 'light' | 'switch' {
+  const domain = identity.domain.toLocaleLowerCase();
+  if (domain !== 'light' && domain !== 'switch') {
+    throw new Error('Scheduled Home Assistant actions support only light and ordinary relay switch entities.');
+  }
+  if (
+    identity.safetyClass === 'smart_plug' ||
+    identity.requiresPowerOffConfirmation === true ||
+    isHomeAssistantSmartPlug(identity)
+  ) {
+    throw new Error('Scheduled actions cannot target smart plugs, outlets, or protected power devices. Use an ordinary relay switch or light entity.');
+  }
+  return domain;
+}
+
 export function isHomeAssistantServerPowerPlug(identity: HomeAssistantSmartPlugIdentity): boolean {
   const entityName = identity.entityId.split('.').pop() || '';
   const normalize = (value: string) => value.toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
