@@ -87,7 +87,7 @@ Jarvis uses the exact schedule ID returned by the Scheduler tools when changing 
 ## Timezone and notification behavior
 
 - Default timezone: **Asia/Manila**.
-- Relative timer durations are calculated by the server, not by the AI model.
+- Relative timer durations and relative delays for scheduled Home Assistant actions are calculated by the Scheduler server clock, not by the AI model. For a device command such as “turn off the hallway light in one minute,” Jarvis passes a duration in seconds; it does not calculate an absolute timestamp.
 - Absolute date/time requests are interpreted in the configured timezone. The agent supplies an ISO-8601 timestamp with an explicit offset to the Scheduler.
 - Daily, weekday, weekend, and weekly recurrence uses local wall-clock time in the schedule's timezone.
 - Due notifications are stored until a connected Jarvis browser session receives and acknowledges them. A notification that becomes due while all browsers are closed will be delivered when a browser reconnects.
