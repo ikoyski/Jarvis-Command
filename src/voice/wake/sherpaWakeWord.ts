@@ -227,9 +227,8 @@ export function connectSherpaWakeWordAudio(
 
   return {
     async flush() {
-      while (pendingTasks.size > 0) {
-        await Promise.allSettled(Array.from(pendingTasks));
-      }
+      const pending = Array.from(pendingTasks);
+      if (pending.length > 0) await Promise.allSettled(pending);
     },
     dispose: cleanup,
   };
