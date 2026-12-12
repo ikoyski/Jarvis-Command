@@ -436,7 +436,13 @@ export class SchedulerService {
     this.assertInitialized();
     return clone(this.state.schedules
       .filter((item) => (!filters.kind || item.kind === filters.kind) && (!filters.status || item.status === filters.status))
-      .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))
+      .sort((a, b) => {
+        const aActive = a.status === 'scheduled' || a.status === 'running';
+        const bActive = b.status === 'scheduled' || b.status === 'running';
+        if (aActive !== bActive) return aActive ? -1 : 1;
+        if (aActive) return Date.parse(a.dueAt) - Date.parse(b.dueAt);
+        return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+      })
       .slice(0, 100));
   }
 
@@ -674,10 +680,15 @@ export class SchedulerService {
           .sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))
           .slice(0, 50);
 
+        let actionClaimed = false;
         for (const schedule of due) {
-          changed = true;
           const lateBy = Math.max(0, now - Date.parse(schedule.dueAt));
-          if (schedule.kind === 'home_assistant_action' && lateBy > MAX_ACTION_LATENESS_MS) {
+          const overdueAction = schedule.kind === 'home_assistant_action' && lateBy > MAX_ACTION_LATENESS_MS;
+          // Persist at most one action as running per cycle. If Jarvis restarts
+          // mid-batch, this prevents later, not-yet-attempted actions being lost.
+          if (schedule.kind === 'home_assistant_action' && !overdueAction && actionClaimed) continue;
+          changed = true;
+          if (overdueAction) {
             if (schedule.recurrence) {
               schedule.dueAt = calculateNextOccurrence(now, schedule.recurrence, schedule.timeZone).toISOString();
               schedule.lastRunAt = new Date(now).toISOString();
@@ -708,14 +719,19 @@ export class SchedulerService {
             schedule.lastError = undefined;
             schedule.runCount += 1;
             schedule.updatedAt = new Date(now).toISOString();
-            if (schedule.kind === 'home_assistant_action') jobs.push(clone(schedule));
-            else notifications.push(this.addNotification(schedule, this.alertText(schedule, lateBy), 'completed', now));
+            if (schedule.kind === 'home_assistant_action') {
+              jobs.push(clone(schedule));
+              actionClaimed = true;
+            } else {
+              notifications.push(this.addNotification(schedule, this.alertText(schedule, lateBy), 'completed', now));
+            }
           } else if (schedule.kind === 'home_assistant_action') {
             schedule.status = 'running';
             schedule.lastRunAt = new Date(now).toISOString();
             schedule.lastRunStatus = 'running';
             schedule.updatedAt = new Date(now).toISOString();
             jobs.push(clone(schedule));
+            actionClaimed = true;
           } else {
             schedule.status = 'completed';
             schedule.completedAt = new Date(now).toISOString();
