@@ -888,9 +888,9 @@ export function registerSchedulerTools(
   server.registerTool(
     'scheduler_schedule_home_action',
     {
-      description: 'Schedule a one-time or recurring Home Assistant action for an exact live light or ordinary relay switch entity. Ordinary switch relays are supported, but entities identified as smart plugs/outlets or protected power devices are rejected; locks, climate devices, scenes, and other domains are also excluded. Call ha_list_entities first, use its exact entityId, and ask for clarification if the target is ambiguous. Use only turn_on or turn_off. Brightness is supported only for light.turn_on. Provide either dueAt (ISO-8601 with explicit offset) or a recurrence using the local timezone.',
+      description: 'Schedule a one-time or recurring Home Assistant action for an exact live light or eligible switch entity. Call ha_list_entities first and use only entities marked scheduledActionEligible=true. A switch classified as an outlet may be scheduled only when its exact entity ID is explicitly listed in HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST as a confirmed in-wall relay; protected power devices are always rejected. Locks, climate devices, scenes, and other domains are excluded. Use only turn_on or turn_off. Brightness is supported only for light.turn_on. Provide either dueAt (ISO-8601 with explicit offset) or a recurrence using the local timezone.',
       inputSchema: {
-        entityId: z.string().describe('Exact Home Assistant light or ordinary relay switch entity ID returned by ha_list_entities; smart plugs/outlets and protected power devices are not allowed.'),
+        entityId: z.string().describe('Exact Home Assistant entity ID returned by ha_list_entities with scheduledActionEligible=true. Outlet-classified switches require an exact allowlist entry as a confirmed in-wall relay; protected power devices are never allowed.'),
         action: z.enum(['turn_on', 'turn_off']),
         dueAt: z.string().optional().describe('One-time future ISO-8601 timestamp including timezone offset.'),
         label: z.string().max(120).optional(),
@@ -912,7 +912,7 @@ export function registerSchedulerTools(
   server.registerTool(
     'scheduler_list',
     {
-      description: 'List scheduled, running, completed, cancelled, and failed timers, alarms, reminders, and Home Assistant light or ordinary relay switch actions. Use this before changing or cancelling an existing item, and match by its ID and title. Ask the user when more than one item matches.',
+      description: 'List scheduled, running, completed, cancelled, and failed timers, alarms, reminders, and Home Assistant light or eligible switch actions. Use this before changing or cancelling an existing item, and match by its ID and title. Ask the user when more than one item matches.',
       inputSchema: {
         kind: z.enum(['timer', 'alarm', 'reminder', 'home_assistant_action']).optional(),
         status: z.enum(['scheduled', 'running', 'completed', 'cancelled', 'failed']).optional(),

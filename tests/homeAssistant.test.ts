@@ -9,6 +9,7 @@ import {
   assertHomeAssistantScheduledTarget,
   isHomeAssistantServerPowerPlug,
   isHomeAssistantSmartPlug,
+  parseHomeAssistantScheduledRelayAllowlist,
   resolveHomeAssistantControl,
   type HomeAssistantRegistries,
 } from '../server/homeAssistant.ts';
@@ -233,6 +234,65 @@ test('only Smart Plug - Server requires power-off confirmation', () => {
     name: 'Server Room Outlet',
     deviceClass: 'outlet',
   }), false);
+});
+
+test('explicit allowlist permits a confirmed in-wall relay even when Home Assistant reports an outlet', () => {
+  const allowlist = parseHomeAssistantScheduledRelayAllowlist(
+    ' switch.1st_floor_altar_light_switch_1, light.not_a_switch, fan.office, invalid id '
+  );
+  assert.deepEqual([...allowlist], ['switch.1st_floor_altar_light_switch_1']);
+
+  const altarIdentity = {
+    entityId: 'switch.1st_floor_altar_light_switch_1',
+    name: '1st Floor Altar Light Switch 1',
+    deviceName: 'Wi-Fi In-Wall Relay',
+    deviceClass: 'outlet',
+    domain: 'switch',
+    safetyClass: 'smart_plug',
+  };
+  assert.equal(assertHomeAssistantScheduledTarget(altarIdentity, allowlist), 'switch');
+  assert.throws(
+    () => assertHomeAssistantScheduledTarget(altarIdentity, new Set()),
+    /cannot target smart plugs or outlets/i
+  );
+
+  const entities = normalizeHomeAssistantStates([
+    {
+      entity_id: 'switch.1st_floor_altar_light_switch_1',
+      state: 'on',
+      attributes: { friendly_name: '1st Floor Altar Light Switch 1', device_class: 'outlet' },
+    },
+    {
+      entity_id: 'switch.office_smart_plug',
+      state: 'on',
+      attributes: { friendly_name: 'Office Smart Plug', device_class: 'outlet' },
+    },
+    {
+      entity_id: 'switch.server_power',
+      state: 'on',
+      attributes: { friendly_name: 'Smart Plug - Server', device_class: 'outlet' },
+    },
+  ], {}, allowlist);
+
+  const altar = entities.find((entity) => entity.entityId === altarIdentity.entityId);
+  const officePlug = entities.find((entity) => entity.entityId === 'switch.office_smart_plug');
+  const serverPlug = entities.find((entity) => entity.entityId === 'switch.server_power');
+
+  assert.equal(altar?.scheduledActionEligible, true);
+  assert.equal(altar?.safetyClass, 'smart_plug');
+  assert.equal(officePlug?.scheduledActionEligible, false);
+  assert.equal(serverPlug?.scheduledActionEligible, false);
+
+  assert.throws(
+    () => assertHomeAssistantScheduledTarget({
+      ...altarIdentity,
+      entityId: 'switch.server_power',
+      name: 'Smart Plug - Server',
+      deviceName: 'Smart Plug - Server',
+      requiresPowerOffConfirmation: true,
+    }, allowlist),
+    /protected power devices/i
+  );
 });
 
 test('scheduled Home Assistant targets allow ordinary relays but reject smart plugs and protected power devices', () => {

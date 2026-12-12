@@ -61,6 +61,8 @@ export interface HomeEntity {
   safetyClass?: 'smart_plug';
   /** Only Smart Plug - Server requires an explicit power-off confirmation. */
   requiresPowerOffConfirmation?: boolean;
+  /** Server-validated eligibility for unattended Scheduler actions. */
+  scheduledActionEligible?: boolean;
   /** Home Assistant entity domain, including read-only sensor and diagnostic domains. */
   domain: string;
   state: string;
