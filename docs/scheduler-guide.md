@@ -2,11 +2,11 @@
 
 > **Status: Available now.** The Scheduler is a persistent, server-side Jarvis capability. It continues to run while a browser tab or conversation is closed, as long as the Jarvis server itself remains running.
 
-The Scheduler supports countdown timers, one-time and recurring alarms, one-time and recurring reminders, and a carefully restricted set of scheduled Home Assistant light actions. Schedules are shared across browser sessions and AI providers.
+The Scheduler supports countdown timers, one-time and recurring alarms, one-time and recurring reminders, and carefully restricted scheduled Home Assistant actions for lights and ordinary relay switches. Schedules are shared across browser sessions and AI providers.
 
 ## Timers
 
-Timers count down from a duration and notify you when the time has elapsed. A timer can run for up to seven days. A timer is notification-only; it does not control a device when it finishes. To perform a supported light action after a delay, say “turn off the altar light in one minute” or “set a one-minute timer to turn off the altar light.” Jarvis should schedule a Home Assistant light action for that due time, after resolving the exact light entity. You do not need to create a separate timer unless you also want a timer notification.
+Timers count down from a duration and notify you when the time has elapsed. A timer can run for up to seven days. A timer is notification-only; it does not control a device when it finishes. To perform a supported light or ordinary relay switch action after a delay, say “turn off the altar light in one minute” or “set a one-minute timer to turn off the altar light.” Jarvis should schedule the Home Assistant action for that due time, after resolving the exact entity. You do not need to create a separate timer unless you also want a timer notification.
 
 Example commands:
 
@@ -45,7 +45,7 @@ Example commands:
 
 ## Scheduled Home Assistant actions
 
-The initial release supports only scheduled turn-on and turn-off actions for exact, currently discovered **light** entities.
+Scheduled actions support exact, currently discovered **light** entities and ordinary relay **switch** entities. Both domains support turn-on and turn-off.
 
 Example commands:
 
@@ -55,11 +55,11 @@ Example commands:
 - “Jarvis, what light actions do I have scheduled?”
 - “Jarvis, cancel the hallway light schedule.”
 
-Before creating a scheduled action, Jarvis checks the live Home Assistant inventory and validates the exact entity ID. When a device name is ambiguous, Jarvis should ask which light you mean instead of guessing.
+Before creating a scheduled action, Jarvis checks the live Home Assistant inventory, validates the exact entity ID, and re-checks the target before execution. When a device name is ambiguous, Jarvis should ask which entity you mean instead of guessing.
 
-**Scheduled actions are deliberately restricted to `light.turn_on` and `light.turn_off`.** Switches, smart plugs, locks, climate devices, scenes, and other entity domains are not supported in this first release. Brightness can optionally be set with a scheduled `turn_on` action.
+**Scheduled actions support `light.turn_on`, `light.turn_off`, `switch.turn_on`, and `switch.turn_off`.** Switches identified as smart plugs or outlets, and devices marked as protected power equipment, are excluded. This also keeps the protected Proxmox Server plug out of unattended schedules. Locks, climate devices, scenes, and all other entity domains remain unsupported. Brightness can optionally be set only with a scheduled light `turn_on` action; it is never accepted for switches.
 
-Home Assistant must be reachable when the action is due. If the server wakes up more than five minutes after a light action was due, that occurrence is skipped rather than changing a device at a stale time. An action already marked as running is not automatically retried after a Jarvis restart; this at-most-once policy avoids duplicate device changes when the server cannot know whether Home Assistant received the first request.
+Home Assistant must be reachable when the action is due. If the server wakes up more than five minutes after a light or switch action was due, that occurrence is skipped rather than changing a device at a stale time. An action already marked as running is not automatically retried after a Jarvis restart; this at-most-once policy avoids duplicate device changes when the server cannot know whether Home Assistant received the first request.
 
 ## Recurrence
 
@@ -80,7 +80,7 @@ Use follow-up commands to inspect or change an existing schedule:
 - “Jarvis, move that alarm to 7:30 PM.”
 - “Jarvis, give me another 10 minutes.”
 - “Jarvis, cancel the reminder I just created.”
-- “Jarvis, did you complete the scheduled light action?”
+- “Jarvis, did you complete the scheduled Home Assistant action?”
 
 Jarvis uses the exact schedule ID returned by the Scheduler tools when changing or cancelling an entry. When several entries could match, it should ask for clarification rather than modifying the wrong one.
 
@@ -99,6 +99,6 @@ Jarvis uses the exact schedule ID returned by the Scheduler tools when changing 
 
 The Scheduler is hosted inside the Jarvis server process and uses `JARVIS_DATA_DIR/scheduler.json` on the persistent data volume. Its file is restricted to the service account (`0600`) and the data directory is restricted (`0700`). Back up this file together with the existing Jarvis persistent data.
 
-The Scheduler worker starts with Jarvis and checks due entries every second. If the server is unavailable, timer/alarm/reminder notifications are generated after it returns. Home Assistant light actions more than five minutes overdue are skipped for safety.
+The Scheduler worker starts with Jarvis and checks due entries every second. If the server is unavailable, timer/alarm/reminder notifications are generated after it returns. Home Assistant light and ordinary relay switch actions more than five minutes overdue are skipped for safety.
 
 If Jarvis is shut down while a one-time Home Assistant action is already marked as running, Jarvis records the interrupted action as failed and does not retry it. For recurring Home Assistant actions, the interrupted occurrence is marked failed while the next scheduled occurrence remains active.
