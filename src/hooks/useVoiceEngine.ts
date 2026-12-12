@@ -861,6 +861,7 @@ export function useVoiceEngine({
         wakeSettings.enabled &&
         !wakePhraseSessionActivatedRef.current
       ) {
+        setActivityState('thinking');
         await ensureLocalWakeWord(ctx, micSourceRef.current!, wakeSettings);
         if (isStaleContinuousStart()) return;
       }
@@ -982,8 +983,17 @@ export function useVoiceEngine({
           wakePhraseSettingsRef.current.enabled &&
           !wakePhraseSessionActivatedRef.current
         ) {
-          scheduleNextContinuousTurn(150);
-          return;
+          // Let any audio blocks already queued in the KWS worker finish before
+          // deciding that this utterance did not contain the wake phrase.
+          await localWakeWordListenerRef.current?.flush();
+          if (
+            continuousSessionActiveRef.current &&
+            wakePhraseSettingsRef.current.enabled &&
+            !wakePhraseSessionActivatedRef.current
+          ) {
+            scheduleNextContinuousTurn(150);
+            return;
+          }
         }
 
         setActivityState('thinking');
