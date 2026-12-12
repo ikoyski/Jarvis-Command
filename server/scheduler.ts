@@ -517,8 +517,12 @@ export class SchedulerService {
     recurrence?: SchedulerRecurrence;
     timeZone?: string;
   }): Promise<SchedulerEntry> {
-    if (!/^light[.][a-z0-9_]+$/i.test(input.entityId)) {
-      throw new Error('Scheduled Home Assistant actions are limited to exact light entity IDs.');
+    if (!/^(?:light|switch)[.][a-z0-9_]+$/i.test(input.entityId)) {
+      throw new Error('Scheduled Home Assistant actions require an exact light or ordinary relay switch entity ID.');
+    }
+    const entityDomain = input.entityId.split('.')[0]?.toLocaleLowerCase();
+    if (input.brightness !== undefined && entityDomain !== 'light') {
+      throw new Error('Brightness can only be set for a scheduled light turn_on action.');
     }
     if (input.action === 'turn_off' && input.brightness !== undefined) {
       throw new Error('Brightness can only be set for a scheduled turn_on action.');
@@ -705,7 +709,7 @@ export class SchedulerService {
             schedule.updatedAt = new Date(now).toISOString();
             notifications.push(this.addNotification(
               schedule,
-              'Sir, the scheduled light action "' + schedule.title + '" was skipped because it was more than five minutes overdue. No device action was sent.',
+              'Sir, the scheduled Home Assistant action "' + schedule.title + '" was skipped because it was more than five minutes overdue. No device action was sent.',
               'error',
               now
             ));
@@ -792,7 +796,7 @@ export class SchedulerService {
         }
         const event = this.addNotification(
           current,
-          'Sir, I could not complete the scheduled light action "' + current.title + '". ' + message,
+          'Sir, I could not complete the scheduled Home Assistant action "' + current.title + '". ' + message,
           'error'
         );
         await this.persist();
@@ -830,7 +834,7 @@ function toolSuccess(value: unknown) {
 export function registerSchedulerTools(
   server: McpServer,
   service: SchedulerService,
-  validateHomeAssistantLight: (entityId: string) => Promise<void>
+  validateHomeAssistantTarget: (entityId: string) => Promise<void>
 ): void {
   server.registerTool(
     'scheduler_create_timer',
@@ -884,9 +888,9 @@ export function registerSchedulerTools(
   server.registerTool(
     'scheduler_schedule_home_action',
     {
-      description: 'Schedule a one-time or recurring Home Assistant light action. Only exact live Home Assistant light entities are permitted; switches, plugs, locks, climate devices, scenes, and other domains are deliberately excluded. Call ha_list_entities first, use its exact entityId, and ask for clarification if the light is ambiguous. Use only turn_on or turn_off; brightness is allowed only with turn_on. Provide either dueAt (ISO-8601 with explicit offset) or a recurrence using the local timezone.',
+      description: 'Schedule a one-time or recurring Home Assistant action for an exact live light or ordinary relay switch entity. Ordinary switch relays are supported, but entities identified as smart plugs/outlets or protected power devices are rejected; locks, climate devices, scenes, and other domains are also excluded. Call ha_list_entities first, use its exact entityId, and ask for clarification if the target is ambiguous. Use only turn_on or turn_off. Brightness is supported only for light.turn_on. Provide either dueAt (ISO-8601 with explicit offset) or a recurrence using the local timezone.',
       inputSchema: {
-        entityId: z.string().describe('Exact Home Assistant light entity ID returned by ha_list_entities.'),
+        entityId: z.string().describe('Exact Home Assistant light or ordinary relay switch entity ID returned by ha_list_entities; smart plugs/outlets and protected power devices are not allowed.'),
         action: z.enum(['turn_on', 'turn_off']),
         dueAt: z.string().optional().describe('One-time future ISO-8601 timestamp including timezone offset.'),
         label: z.string().max(120).optional(),
@@ -897,7 +901,7 @@ export function registerSchedulerTools(
     },
     async (input) => {
       try {
-        await validateHomeAssistantLight(input.entityId);
+        await validateHomeAssistantTarget(input.entityId);
         return toolSuccess(await service.createHomeAssistantAction(input));
       } catch (error) {
         return toolError(error);
@@ -908,7 +912,7 @@ export function registerSchedulerTools(
   server.registerTool(
     'scheduler_list',
     {
-      description: 'List scheduled, running, completed, cancelled, and failed timers, alarms, reminders, and Home Assistant light actions. Use this before changing or cancelling an existing item, and match by its ID and title. Ask the user when more than one item matches.',
+      description: 'List scheduled, running, completed, cancelled, and failed timers, alarms, reminders, and Home Assistant light or ordinary relay switch actions. Use this before changing or cancelling an existing item, and match by its ID and title. Ask the user when more than one item matches.',
       inputSchema: {
         kind: z.enum(['timer', 'alarm', 'reminder', 'home_assistant_action']).optional(),
         status: z.enum(['scheduled', 'running', 'completed', 'cancelled', 'failed']).optional(),
