@@ -6,7 +6,7 @@ Jarvis can optionally require users to address the assistant by a configured nam
 
 Open **Voice Studio → Voice Activation & Wake Phrase**.
 
-- **Require wake phrase** enables or disables transcript filtering. It is off by default to preserve existing voice behavior.
+- **Require wake phrase** enables or disables wake gating. It is off by default to preserve existing voice behavior.
 - **Assistant name** sets the primary name, such as Jarvis, Bob, Computer, or Optimus.
 - **Additional accepted names** accepts up to five comma-separated aliases.
 - **Hey** and **Okay** prefixes can be enabled independently.
@@ -17,25 +17,28 @@ Settings are stored in the current browser profile under `jarvis-wake-phrase`. T
 
 When enabled:
 
-- Each Push-to-Talk recording must begin with the primary name or an alias.
-- The first utterance in an Open Convo session must begin with the primary name or an alias.
-- After the first accepted utterance, follow-up turns in that same Open Convo session may omit the name.
-- Repeating the name in a follow-up turn is also supported; the name is removed before the command reaches the agent.
-- A transcript without the required name is discarded before `sendPrompt` runs. It does not invoke an AI provider or MCP tool.
-- Saying only the configured name activates the Open Convo session without sending an empty command.
+- **Open Convo:** the first utterance is gated by local sherpa-onnx keyword spotting in the browser. Before a wake phrase is detected, audio is analyzed locally and no `/api/transcribe` request is made.
+- The initial local model supports **Jarvis**, **Hey Jarvis**, and **Okay Jarvis**. Prefix variants follow the corresponding Voice Studio checkboxes; the bare "Jarvis" keyword is always accepted.
+- The microphone recording is already running when the wake phrase is detected, so the first command spoken immediately after the phrase remains in the same recording and is passed to Gemini transcription.
+- After the first accepted utterance, follow-up turns in that Open Convo session may omit the name.
+- Repeating the name in a follow-up turn is supported; the existing transcript matcher removes it before the command reaches the agent.
+- **Push-to-Talk:** continues to use the existing Gemini transcription and transcript-matching behavior. Each Push-to-Talk recording must begin with the primary name or an alias.
+- A wake phrase by itself activates the Open Convo session without sending an empty command to the agent.
 
-Matching is case-insensitive, ignores punctuation between words, and normalizes common diacritics. The configured name must be at the beginning of the transcript; a later mention in an unrelated sentence does not activate the assistant.
+The keyword detector runs in a browser Web Worker using the `@sherpaw/kws` WASM runtime. Microphone audio is processed locally until the local detector recognizes the wake phrase. Only after activation is the recorded utterance sent to Gemini for transcription.
 
-## Important limitation
+## Current limitations
 
-This feature is **transcript filtering, not an always-listening wake-word detector**. The user must first start voice capture or Open Convo through the existing UI. While the microphone is active, Jarvis records speech and uses the configured Gemini transcription service; the wake phrase is checked after transcription, before the AI Agent Engine receives the command.
-
-It does not activate the microphone from an idle browser tab, and it does not eliminate speech-to-text processing for recordings that are subsequently discarded. A future hands-free idle-state wake feature would require a separate local wake-word detection component and its own microphone lifecycle, permissions, and browser support design.
+- The initial acoustic vocabulary supports the default assistant name **Jarvis** without aliases. Custom assistant names and aliases remain available for Push-to-Talk, but Open Convo refuses to start with an unsupported local wake phrase rather than silently reverting to cloud transcription.
+- The first activation downloads the WASM runtime and model pack (approximately 25 MB combined). The browser uses its HTTP cache for subsequent loads. The model is pinned to a specific Hugging Face revision.
+- Detection accuracy and false-activation thresholds still need testing with the microphones and acoustic environments used by Jarvis. The configured KWS threshold is a starting point, not a claim of validated accuracy.
+- The browser microphone is not activated from an idle tab. The user must explicitly start Open Convo first.
 
 ## Implementation boundaries
 
-- `src/config/wakePhrase.ts` owns the settings contract, safe normalization, and pure transcript matching.
-- `src/hooks/useVoiceEngine.ts` applies the gate between transcription and the AI callback.
-- `src/components/VoiceStudioView.tsx` exposes the settings.
+- `src/config/wakePhrase.ts` owns the settings contract, normalization, and transcript matching used by Push-to-Talk and accepted command cleanup.
+- `src/voice/wake/sherpaWakeWord.ts` loads the pinned sherpa-onnx KWS model, creates the supported keyword variants, resamples microphone audio, and connects the local audio processor.
+- `src/hooks/useVoiceEngine.ts` starts and disposes the detector with the Open Convo microphone lifecycle and gates transcription until a local wake is detected.
+- `src/components/VoiceStudioView.tsx` exposes the settings and documents the initial local model limitation.
 - `src/App.tsx` persists the preferences per browser profile and passes them to the voice engine.
-- `tests/wakePhrase.test.ts` covers matching, aliases, prefixes, malformed settings, and non-leading name mentions.
+- `tests/wakePhrase.test.ts` covers transcript matching; `tests/localWakeWord.test.ts` covers supported acoustic vocabulary and audio resampling.

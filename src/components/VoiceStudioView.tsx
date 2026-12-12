@@ -210,10 +210,11 @@ export function VoiceStudioView({
         </div>
 
         <p className="text-[11px] ui-text-muted leading-relaxed">
-          With this enabled, the first utterance in an Open Convo session and every Push-to-Talk turn must begin with the assistant name.
-          Later turns in the same Open Convo session can omit it. Speech is still transcribed while the microphone is active;
-          unrelated transcripts are discarded before reaching the AI agent. This is transcript filtering, not hands-free wake-word
-          detection from an idle microphone — start voice capture or Open Convo first.
+          Open Convo uses local sherpa-onnx wake-word detection for the first utterance, so background speech is not sent for
+          transcription. The initial browser download is approximately 25 MB (WASM runtime and wake-word model) and is cached by
+          the browser. The first local model currently supports “Jarvis”, “Hey Jarvis”, and “Okay Jarvis”; custom names and aliases
+          remain supported by Push-to-Talk but are not yet available for local Open Convo detection. After activation, follow-up
+          turns can omit the wake phrase. Microphone processing only runs while Open Convo is enabled.
         </p>
       </section>
 

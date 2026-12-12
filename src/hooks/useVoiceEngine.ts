@@ -5,6 +5,12 @@ import type { PrebuiltVoiceName, VoicePersona } from '../types/assistant.ts';
 import type { TtsProviderId, TtsRouterSettings } from '../types/providers.ts';
 import { matchWakePhrase, type WakePhraseSettings } from '../config/wakePhrase.ts';
 import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from './continuousSessionState.ts';
+import {
+  connectSherpaWakeWordAudio,
+  createJarvisWakeWordDetector,
+  isLocalWakePhraseSupported,
+  type WakeWordAudioListener,
+} from '../voice/wake/sherpaWakeWord.ts';
 
 interface UseVoiceEngineOptions {
   ttsSettings: TtsRouterSettings;
@@ -87,6 +93,9 @@ export function useVoiceEngine({
   const onErrorRef = useRef(onError);
   const wakePhraseSettingsRef = useRef(wakePhraseSettings);
   const wakePhraseSessionActivatedRef = useRef(!wakePhraseSettings.enabled);
+  const localWakeWordListenerRef = useRef<WakeWordAudioListener | null>(null);
+  const localWakeWordAbortControllerRef = useRef<AbortController | null>(null);
+  const localWakeWordInitPromiseRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     onTranscriptReadyRef.current = onTranscriptReady;
@@ -138,7 +147,16 @@ export function useVoiceEngine({
     setAudioLevel(0);
   }, []);
 
+  const disposeLocalWakeWord = useCallback(() => {
+    localWakeWordAbortControllerRef.current?.abort();
+    localWakeWordAbortControllerRef.current = null;
+    localWakeWordListenerRef.current?.dispose();
+    localWakeWordListenerRef.current = null;
+    localWakeWordInitPromiseRef.current = null;
+  }, []);
+
   const releaseMicStream = useCallback(() => {
+    disposeLocalWakeWord();
     abortActiveRecording();
     if (micSourceRef.current) {
       try {
@@ -153,7 +171,7 @@ export function useVoiceEngine({
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
-  }, [abortActiveRecording]);
+  }, [abortActiveRecording, disposeLocalWakeWord]);
 
   const scheduleNextContinuousTurn = useCallback(
     (delayMs = 280) => {
@@ -675,6 +693,86 @@ export function useVoiceEngine({
     ]
   );
 
+  const ensureLocalWakeWord = useCallback((
+    context: AudioContext,
+    source: MediaStreamAudioSourceNode,
+    settings: WakePhraseSettings
+  ): Promise<void> => {
+    if (localWakeWordListenerRef.current) return Promise.resolve();
+    if (localWakeWordInitPromiseRef.current) return localWakeWordInitPromiseRef.current;
+
+    if (!isLocalWakePhraseSupported(settings)) {
+      return Promise.reject(new Error(
+        'Local Open Convo wake detection currently supports the default Jarvis name without aliases. ' +
+        'Custom names and aliases remain available with Push-to-Talk.'
+      ));
+    }
+
+    const controller = new AbortController();
+    const expectedGeneration = continuousSessionGenerationRef.current;
+    localWakeWordAbortControllerRef.current = controller;
+
+    const initialize = async () => {
+      const detector = await createJarvisWakeWordDetector(settings, controller.signal);
+      if (
+        controller.signal.aborted ||
+        !isContinuousSessionStartCurrent(
+          expectedGeneration,
+          continuousSessionActiveRef.current,
+          continuousSessionGenerationRef.current
+        ) ||
+        wakePhraseSessionActivatedRef.current
+      ) {
+        detector.dispose();
+        return;
+      }
+
+      const listener = connectSherpaWakeWordAudio(
+        context,
+        source,
+        detector,
+        () => {
+          if (controller.signal.aborted) return;
+          // The recorder is already capturing this utterance, including the wake phrase.
+          wakePhraseSessionActivatedRef.current = true;
+          localWakeWordListenerRef.current = null;
+          localWakeWordAbortControllerRef.current = null;
+        },
+        (error) => {
+          if (controller.signal.aborted) return;
+          localWakeWordListenerRef.current = null;
+          localWakeWordAbortControllerRef.current = null;
+          continuousSessionActiveRef.current = false;
+          continuousSessionGenerationRef.current += 1;
+          setIsContinuousSession(false);
+          suppressNextTranscribeRef.current = true;
+          releaseMicStream();
+          setActivityState('idle');
+          onErrorRef.current(`Local wake-word detection failed: ${error.message}`);
+        }
+      );
+
+      if (
+        controller.signal.aborted ||
+        !continuousSessionActiveRef.current ||
+        wakePhraseSessionActivatedRef.current
+      ) {
+        listener.dispose();
+        return;
+      }
+
+      localWakeWordListenerRef.current = listener;
+    };
+
+    const promise = initialize().finally(() => {
+      if (localWakeWordInitPromiseRef.current === promise) {
+        localWakeWordInitPromiseRef.current = null;
+      }
+    });
+    localWakeWordInitPromiseRef.current = promise;
+    return promise;
+  }, [releaseMicStream, setActivityState]);
+
   const endContinuousSession = useCallback(() => {
     continuousSessionActiveRef.current = false;
     wakePhraseSessionActivatedRef.current = !wakePhraseSettingsRef.current.enabled;
@@ -754,6 +852,20 @@ export function useVoiceEngine({
       }
 
       const analyser = micAnalyserRef.current;
+
+      // Open Convo uses local keyword spotting only for the first utterance.
+      // Push-to-Talk keeps its existing transcript-based wake phrase behavior.
+      const wakeSettings = wakePhraseSettingsRef.current;
+      if (
+        continuousSessionActiveRef.current &&
+        wakeSettings.enabled &&
+        !wakePhraseSessionActivatedRef.current
+      ) {
+        setActivityState('thinking');
+        await ensureLocalWakeWord(ctx, micSourceRef.current!, wakeSettings);
+        if (isStaleContinuousStart()) return;
+      }
+
       const timeDomain = new Uint8Array(analyser.fftSize);
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
         ? 'audio/webm'
@@ -863,6 +975,27 @@ export function useVoiceEngine({
           return;
         }
 
+        // Do not send background speech to Gemini while Open Convo is waiting
+        // for its local wake-word detector. The detector remains active for the
+        // next recording turn and no transcription request is made.
+        if (
+          continuousSessionActiveRef.current &&
+          wakePhraseSettingsRef.current.enabled &&
+          !wakePhraseSessionActivatedRef.current
+        ) {
+          // Let any audio blocks already queued in the KWS worker finish before
+          // deciding that this utterance did not contain the wake phrase.
+          await localWakeWordListenerRef.current?.flush();
+          if (
+            continuousSessionActiveRef.current &&
+            wakePhraseSettingsRef.current.enabled &&
+            !wakePhraseSessionActivatedRef.current
+          ) {
+            scheduleNextContinuousTurn(150);
+            return;
+          }
+        }
+
         setActivityState('thinking');
         const audioBlob = new Blob(micChunksRef.current, { type: mimeType });
         if (audioBlob.size < 250) {
@@ -938,6 +1071,7 @@ export function useVoiceEngine({
       setActivityState('listening');
       levelRafRef.current = requestAnimationFrame(updateMicAndVad);
     } catch (err) {
+      if (isStaleContinuousStart()) return;
       continuousSessionActiveRef.current = false;
       setIsContinuousSession(false);
       releaseMicStream();
@@ -948,7 +1082,7 @@ export function useVoiceEngine({
           : 'Microphone access denied. You can also type commands below.'
       );
     }
-  }, [ensureRunningAudioContext, releaseMicStream, scheduleNextContinuousTurn, setActivityState]);
+  }, [ensureLocalWakeWord, ensureRunningAudioContext, releaseMicStream, scheduleNextContinuousTurn, setActivityState]);
 
   useEffect(() => {
     startContinuousTurnRef.current = () => {
@@ -971,7 +1105,15 @@ export function useVoiceEngine({
     }
 
     stopSpeaking();
-    wakePhraseSessionActivatedRef.current = !wakePhraseSettingsRef.current.enabled;
+    const wakeSettings = wakePhraseSettingsRef.current;
+    if (continuousVoiceRef.current && wakeSettings.enabled && !isLocalWakePhraseSupported(wakeSettings)) {
+      onErrorRef.current(
+        'Local Open Convo wake detection currently supports the default Jarvis name without aliases. ' +
+        'Custom names and aliases remain available with Push-to-Talk.'
+      );
+      return;
+    }
+    wakePhraseSessionActivatedRef.current = !wakeSettings.enabled;
 
     if (continuousVoiceRef.current) {
       continuousSessionGenerationRef.current += 1;
