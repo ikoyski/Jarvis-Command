@@ -17,6 +17,8 @@ const MODEL_BASE_URL =
 let modelPackPromise: Promise<KWSModelPack> | null = null;
 
 export interface WakeWordAudioListener {
+  /** Wait for frames already submitted to the worker to finish decoding. */
+  flush(): Promise<void>;
   dispose(): void;
 }
 
@@ -175,6 +177,7 @@ export function connectSherpaWakeWordAudio(
 
   let active = true;
   let pendingFrames = 0;
+  const pendingTasks = new Set<Promise<void>>();
 
   const cleanup = () => {
     if (!active) return;
@@ -194,7 +197,7 @@ export function connectSherpaWakeWordAudio(
     if (!samples.length) return;
 
     pendingFrames++;
-    void detector.processAudio(samples, SHERPA_WAKE_SAMPLE_RATE)
+    const task = detector.processAudio(samples, SHERPA_WAKE_SAMPLE_RATE)
       .then((detections) => {
         if (!active || detections.length === 0) return;
         const label = detections[0].label;
@@ -209,6 +212,8 @@ export function connectSherpaWakeWordAudio(
       .finally(() => {
         pendingFrames = Math.max(0, pendingFrames - 1);
       });
+    pendingTasks.add(task);
+    void task.finally(() => pendingTasks.delete(task));
   };
 
   try {
@@ -220,5 +225,12 @@ export function connectSherpaWakeWordAudio(
     throw error instanceof Error ? error : new Error('Unable to connect local wake-word audio processing.');
   }
 
-  return { dispose: cleanup };
+  return {
+    async flush() {
+      while (pendingTasks.size > 0) {
+        await Promise.allSettled(Array.from(pendingTasks));
+      }
+    },
+    dispose: cleanup,
+  };
 }
