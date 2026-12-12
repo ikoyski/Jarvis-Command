@@ -1082,7 +1082,7 @@ export function useVoiceEngine({
           : 'Microphone access denied. You can also type commands below.'
       );
     }
-  }, [ensureRunningAudioContext, releaseMicStream, scheduleNextContinuousTurn, setActivityState]);
+  }, [ensureLocalWakeWord, ensureRunningAudioContext, releaseMicStream, scheduleNextContinuousTurn, setActivityState]);
 
   useEffect(() => {
     startContinuousTurnRef.current = () => {
