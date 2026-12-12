@@ -25,8 +25,8 @@ export type SentinelConnectivityStatus = 'unknown' | 'online' | 'offline';
 
 export interface SentinelUiEvent {
   id: string;
-  type: 'incident' | 'connectivity';
-  status: 'investigating' | 'diagnosed' | 'resolved' | 'offline' | 'online' | 'error';
+  type: 'incident' | 'connectivity' | 'scheduler';
+  status: 'investigating' | 'diagnosed' | 'resolved' | 'offline' | 'online' | 'error' | 'completed';
   title: string;
   text: string;
   timestamp: string;

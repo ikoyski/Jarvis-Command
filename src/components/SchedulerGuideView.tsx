@@ -40,11 +40,12 @@ const COMMAND_GROUPS = [
     description: 'Ask Jarvis to alert you at a particular local time.',
     icon: AlarmClock,
     commands: [
-      'Jarvis, wake me up at 7 PM.',
+      'Jarvis, set an alarm for 7 PM.',
       'Jarvis, set an alarm for 6:30 tomorrow morning.',
       'Jarvis, what alarms do I have?',
-      'Jarvis, snooze for 5 minutes.',
-      'Jarvis, stop the alarm.',
+      'Jarvis, move my 7 PM alarm to 7:05 PM.',
+      'Jarvis, snooze my morning alarm for 5 minutes.',
+      'Jarvis, cancel my 7 PM alarm.',
     ],
   },
   {
@@ -62,12 +63,12 @@ const COMMAND_GROUPS = [
   {
     id: 'actions',
     title: 'Scheduled Home Assistant actions',
-    description: 'Ask Jarvis to perform a supported smart-home action later.',
+    description: 'Schedule a supported Home Assistant light to turn on or off later.',
     icon: Home,
     commands: [
       'Jarvis, turn on the 3rd floor hallway light 2 at 6 PM.',
-      'Jarvis, turn off the bedroom lights in 30 minutes.',
-      'Jarvis, turn on the garden lights every day at 6 PM.',
+      'Jarvis, turn off the bedroom ceiling light in 30 minutes.',
+      'Jarvis, turn on the garden path light every day at 6 PM.',
       'Jarvis, what actions do I have scheduled?',
       'Jarvis, cancel the hallway light schedule.',
     ],
@@ -122,7 +123,7 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
             <CalendarClock className="w-5 h-5 ui-accent-text" />
             <h2 className="text-lg font-semibold ui-text-primary">Jarvis Scheduler Guide</h2>
           </div>
-          <p className="text-xs ui-text-muted mt-0.5">Learn the planned timer, alarm, reminder, and scheduled-action commands.</p>
+          <p className="text-xs ui-text-muted mt-0.5">Persistent timers, alarms, reminders, and scheduled light actions.</p>
         </div>
       </header>
 
@@ -131,12 +132,28 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
           <div className="flex items-start gap-3">
             <Info className="w-5 h-5 ui-status-warn shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-1.5">
-              <h3 className="text-sm font-semibold ui-text-primary">Planned capability — not enabled yet</h3>
+              <h3 className="text-sm font-semibold ui-text-primary">Available now</h3>
               <p className="text-xs ui-text-secondary leading-relaxed">
-                These examples describe the intended Jarvis Scheduler experience. Timer, alarm, reminder,
-                and scheduled Home Assistant action commands will become available after the Scheduler
-                service is implemented and deployed. Copying or speaking these examples now will not create
-                a schedule.
+                Jarvis now creates schedules on the server and stores them persistently. Timers, alarms,
+                and reminders continue while this browser or chat is closed, as long as the Jarvis server
+                remains running. Due notifications are queued and delivered in chat when a browser session
+                reconnects. Auto-speech requires a connected browser with Auto Speak enabled; operating-system
+                notifications are shown only when browser notification permission is already granted.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border ui-border ui-subsurface p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="w-5 h-5 ui-status-ok shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-1.5">
+              <h3 className="text-sm font-semibold ui-text-primary">Scheduled Home Assistant actions are light-only</h3>
+              <p className="text-xs ui-text-secondary leading-relaxed">
+                Jarvis verifies the exact live Home Assistant entity before saving a scheduled action.
+                Only light.turn_on and light.turn_off are supported. Switches, smart plugs, locks,
+                climate devices, and scenes are excluded from this first release. Home Assistant must
+                be reachable when the action is due; actions more than five minutes late are skipped.
               </p>
             </div>
           </div>

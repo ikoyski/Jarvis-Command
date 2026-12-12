@@ -215,6 +215,7 @@ export default function App() {
   const voiceRef = useRef(voice);
   const autoSpeakRef = useRef(autoSpeak);
   const sentinelSpeechQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const processedSchedulerNotificationIdsRef = useRef(new Set<string>());
 
   useEffect(() => { voiceRef.current = voice; }, [voice]);
   useEffect(() => { autoSpeakRef.current = autoSpeak; }, [autoSpeak]);
@@ -255,52 +256,89 @@ export default function App() {
   }, [refreshStatus]);
 
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return;
-    const stream = new EventSource('/api/sentinel/events');
-    stream.onmessage = (message) => {
-      try {
-        const event = JSON.parse(message.data) as SentinelUiEvent;
-        if (!event || typeof event.text !== 'string' || !event.text.trim()) return;
-        const assistantMessage: ChatMessage = {
-          id: event.id || `sentinel-${Date.now()}`,
-          role: 'assistant',
-          text: event.text,
-          timestamp: event.timestamp || new Date().toISOString(),
-          engineUsed: event.engineUsed || 'Jarvis Sentinel',
-          toolCalls: [],
+    const handleEvent = (event: SentinelUiEvent) => {
+      if (!event || typeof event.text !== 'string' || !event.text.trim()) return;
+      if (event.type === 'scheduler') {
+        if (!event.id || processedSchedulerNotificationIdsRef.current.has(event.id)) return;
+        processedSchedulerNotificationIdsRef.current.add(event.id);
+        if (processedSchedulerNotificationIdsRef.current.size > 500) {
+          const oldest = processedSchedulerNotificationIdsRef.current.values().next().value;
+          if (oldest) processedSchedulerNotificationIdsRef.current.delete(oldest);
+        }
+        void fetch(`/api/scheduler/notifications/${encodeURIComponent(event.id)}/ack`, {
+          method: 'POST',
+        }).catch(() => undefined);
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          try {
+            new Notification(event.title || 'Jarvis Scheduler', { body: event.text });
+          } catch {
+            // The in-app message and voice announcement remain available.
+          }
+        }
+      }
+
+      const assistantMessage: ChatMessage = {
+        id: event.id || `sentinel-${Date.now()}`,
+        role: 'assistant',
+        text: event.text,
+        timestamp: event.timestamp || new Date().toISOString(),
+        engineUsed: event.engineUsed || (event.type === 'scheduler' ? 'Jarvis Scheduler' : 'Jarvis Sentinel'),
+        toolCalls: [],
+      };
+      setMessages((previous) => [...previous, assistantMessage]);
+
+      if (event.type === 'incident' && event.status === 'diagnosed' && event.report) {
+        const reportPayload: WebUiPayload = {
+          kind: 'incident_report',
+          title: event.report.title,
+          subtitle: event.report.subtitle,
+          report: event.report,
         };
-        setMessages((previous) => [...previous, assistantMessage]);
+        setActiveTab('console');
+        setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, reportPayload));
+        setActiveWebUiTabId(getWebUiTabId(reportPayload));
+        setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
+      }
 
-        if (event.type === 'incident' && event.status === 'diagnosed' && event.report) {
-          const reportPayload: WebUiPayload = {
-            kind: 'incident_report',
-            title: event.report.title,
-            subtitle: event.report.subtitle,
-            report: event.report,
-          };
-          setActiveTab('console');
-          setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, reportPayload));
-          setActiveWebUiTabId(getWebUiTabId(reportPayload));
-          setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
-        }
+      if (event.type === 'connectivity') {
+        setEngineStatus((previous) => previous
+          ? { ...previous, internetConnectivity: event.status === 'offline' ? 'offline' : 'online' }
+          : previous);
+        void refreshStatus();
+      }
 
-        if (event.type === 'connectivity') {
-          setEngineStatus((previous) => previous
-            ? { ...previous, internetConnectivity: event.status === 'offline' ? 'offline' : 'online' }
-            : previous);
-          void refreshStatus();
-        }
-
-        if (autoSpeakRef.current) {
-          sentinelSpeechQueueRef.current = sentinelSpeechQueueRef.current
-            .then(() => voiceRef.current.playTtsAudio({ text: event.text }))
-            .catch(() => undefined);
-        }
-      } catch {
-        // Ignore malformed events; the stream reconnects independently.
+      if (autoSpeakRef.current) {
+        sentinelSpeechQueueRef.current = sentinelSpeechQueueRef.current
+          .then(() => voiceRef.current.playTtsAudio({ text: event.text }))
+          .catch(() => undefined);
       }
     };
-    return () => stream.close();
+
+    const stream = typeof EventSource === 'undefined'
+      ? null
+      : new EventSource('/api/sentinel/events');
+    if (stream) {
+      stream.onmessage = (message) => {
+        try {
+          handleEvent(JSON.parse(message.data) as SentinelUiEvent);
+        } catch {
+          // Ignore malformed events; the stream reconnects independently.
+        }
+      };
+    }
+
+    // Open the event stream before reading the durable queue to avoid a gap
+    // where a newly due notification could be published between the two.
+    void fetch('/api/scheduler/notifications')
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: { notifications?: SentinelUiEvent[] } | null) => {
+        if (Array.isArray(data?.notifications)) {
+          data.notifications.forEach(handleEvent);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => stream?.close();
   }, [refreshStatus]);
 
   useEffect(() => {
