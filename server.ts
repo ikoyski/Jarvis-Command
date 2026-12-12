@@ -19,6 +19,7 @@ import { normalizeGrafanaWebhook } from './server/sentinel/grafanaWebhook.ts';
 import { SentinelService } from './server/sentinel/service.ts';
 import { SentinelHomelabInvestigator } from './server/sentinel/homelabInvestigator.ts';
 import { diagnoseSentinelIncident } from './server/sentinel/diagnosis.ts';
+import { schedulerService } from './server/scheduler.ts';
 import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
 import type { EngineMode, HomeEntity, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
@@ -301,6 +302,13 @@ async function startServer() {
   await mcpManager.init();
   await oauthManager.initialize();
 
+  schedulerService.setNotificationPublisher((event) => publishSentinelEvent(event));
+  schedulerService.setHomeAssistantActionExecutor((action) =>
+    mcpManager.executeScheduledHomeAssistantAction(action)
+  );
+  await schedulerService.initialize();
+  schedulerService.start();
+
   const homelabInvestigator = new SentinelHomelabInvestigator(oauthManager);
   const sentinelService = new SentinelService(async (alerts, webhook) => {
     const evidence = await homelabInvestigator.collectEvidence(alerts);
@@ -561,6 +569,43 @@ async function startServer() {
       clearInterval(heartbeat);
       unsubscribe();
     });
+  });
+
+  app.get('/api/scheduler', (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({
+        timeZone: schedulerService.timeZone,
+        schedules: schedulerService.listSchedules(),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to load Scheduler entries.',
+      });
+    }
+  });
+
+  app.get('/api/scheduler/notifications', (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({ notifications: schedulerService.getPendingNotifications() });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to load Scheduler notifications.',
+      });
+    }
+  });
+
+  app.post('/api/scheduler/notifications/:id/ack', async (req, res) => {
+    try {
+      const id = String(req.params.id || '');
+      const acknowledged = await schedulerService.acknowledgeNotification(id);
+      return res.json({ acknowledged });
+    } catch (error) {
+      return res.status(500).json({
+        error: error instanceof Error ? error.message : 'Unable to acknowledge Scheduler notification.',
+      });
+    }
   });
 
   // Reuse Jarvis's authenticated browser session; HA credentials remain server-side.
