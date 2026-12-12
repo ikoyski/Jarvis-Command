@@ -289,6 +289,19 @@ export class SchedulerService {
     await fs.chmod(this.filePath, 0o600);
   }
 
+  private ensureCapacity(): void {
+    if (this.state.schedules.length < MAX_SCHEDULES) return;
+    const removable = this.state.schedules
+      .filter((item) => item.status !== 'scheduled' && item.status !== 'running')
+      .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
+    const removeCount = this.state.schedules.length - MAX_SCHEDULES + 1;
+    if (removable.length < removeCount) {
+      throw new Error('Scheduler is full because all retained entries are still active. Cancel an existing schedule before creating another.');
+    }
+    const removeIds = new Set(removable.slice(0, removeCount).map((item) => item.id));
+    this.state.schedules = this.state.schedules.filter((item) => !removeIds.has(item.id));
+  }
+
   private addNotification(
     schedule: SchedulerEntry,
     text: string,
@@ -449,7 +462,7 @@ export class SchedulerService {
       throw new Error('Timer duration must be from 1 second up to 7 days.');
     }
     return this.exclusive(async () => {
-      if (this.state.schedules.length >= MAX_SCHEDULES) throw new Error('Scheduler is full. Cancel or clear old schedules first.');
+      this.ensureCapacity();
       const now = this.clock();
       const title = label?.trim().slice(0, 120) || 'Timer';
       const entry: SchedulerEntry = {
@@ -601,11 +614,15 @@ export class SchedulerService {
     return this.exclusive(async () => {
       const schedule = this.state.schedules.find((item) => item.id === id);
       if (!schedule) throw new Error('Schedule not found. Call scheduler_list to find its exact ID.');
-      if (schedule.status !== 'scheduled' || !['alarm', 'reminder'].includes(schedule.kind)) {
-        throw new Error('Only a pending alarm or reminder can be snoozed.');
+      if (!['scheduled', 'completed'].includes(schedule.status) || !['alarm', 'reminder'].includes(schedule.kind)) {
+        throw new Error('Only an alarm or reminder that is pending or has just fired can be snoozed.');
       }
       const now = this.clock();
       schedule.dueAt = new Date(now + minutes * 60 * 1000).toISOString();
+      schedule.status = 'scheduled';
+      delete schedule.completedAt;
+      delete schedule.lastRunStatus;
+      delete schedule.lastError;
       schedule.updatedAt = new Date(now).toISOString();
       await this.persist();
       return clone(schedule);
@@ -917,7 +934,7 @@ export function registerSchedulerTools(
   server.registerTool(
     'scheduler_snooze',
     {
-      description: 'Snooze a pending alarm or reminder by moving it a number of minutes from now. Call scheduler_list first to identify the exact alarm or reminder.',
+      description: 'Snooze a pending or just-fired one-time alarm/reminder by scheduling it again a number of minutes from now. Call scheduler_list first to identify the exact item.',
       inputSchema: {
         id: z.string().uuid(),
         minutes: z.number().int().min(1).max(1440),
