@@ -365,10 +365,18 @@ export default function App() {
         }
       }
 
+      // Keep diagnosed incident findings in the dedicated report view. The chat
+      // and shared audio alert should only announce that the report is ready.
+      const notificationText = event.type === 'incident'
+        && event.status === 'diagnosed'
+        && event.report
+        ? 'The Sentinel report is ready for your review.'
+        : event.text;
+
       const assistantMessage: ChatMessage = {
         id: event.id || `sentinel-${Date.now()}`,
         role: 'assistant',
-        text: event.text,
+        text: notificationText,
         timestamp: event.timestamp || new Date().toISOString(),
         engineUsed: event.engineUsed || (event.type === 'scheduler' ? 'Jarvis Scheduler' : 'Jarvis Sentinel'),
         toolCalls: [],
@@ -399,7 +407,7 @@ export default function App() {
         void refreshStatus();
       }
 
-      enqueueAudioAlert(event.text);
+      enqueueAudioAlert(notificationText);
     };
 
     const stream = typeof EventSource === 'undefined'
