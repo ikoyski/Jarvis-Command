@@ -367,11 +367,15 @@ export function useVoiceEngine({
       text: string,
       personaOverride?: VoicePersona,
       ctxPromise?: Promise<AudioContext | null>
-    ) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-        handlePlaybackCompleted();
-        return;
+    ): Promise<void> => {
+      if (
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window) ||
+        typeof SpeechSynthesisUtterance === 'undefined'
+      ) {
+        return Promise.reject(new Error('This browser does not support built-in speech synthesis.'));
       }
+
       const persona = personaOverride || activePersona;
       if (activeUtteranceRef.current) {
         activeUtteranceRef.current.onend = null;
@@ -380,7 +384,6 @@ export function useVoiceEngine({
       }
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      activeUtteranceRef.current = utterance;
       const voices = window.speechSynthesis.getVoices();
 
       const maleHint =
@@ -435,19 +438,32 @@ export function useVoiceEngine({
 
       setActivityState('speaking');
       setAudioLevel(0.45);
-      utterance.onend = () => {
-        if (activeUtteranceRef.current === utterance) {
+
+      return new Promise<void>((resolve, reject) => {
+        utterance.onend = () => {
+          if (activeUtteranceRef.current === utterance) {
+            activeUtteranceRef.current = null;
+          }
+          handlePlaybackCompleted();
+          resolve();
+        };
+        utterance.onerror = () => {
+          if (activeUtteranceRef.current === utterance) {
+            activeUtteranceRef.current = null;
+          }
+          handlePlaybackCompleted();
+          reject(new Error('The device browser speech engine failed to speak the notification.'));
+        };
+
+        activeUtteranceRef.current = utterance;
+        try {
+          window.speechSynthesis.speak(utterance);
+        } catch (error) {
           activeUtteranceRef.current = null;
+          handlePlaybackCompleted();
+          reject(error instanceof Error ? error : new Error('Unable to start browser speech synthesis.'));
         }
-        handlePlaybackCompleted();
-      };
-      utterance.onerror = () => {
-        if (activeUtteranceRef.current === utterance) {
-          activeUtteranceRef.current = null;
-        }
-        handlePlaybackCompleted();
-      };
-      window.speechSynthesis.speak(utterance);
+      });
     },
     [activePersona, handlePlaybackCompleted, playTerranTransmissionChirp, setActivityState]
   );
@@ -638,18 +654,30 @@ export function useVoiceEngine({
           }),
         });
       } catch (err) {
-        speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
-        throw err instanceof Error
-          ? err
-          : new Error('Network error reaching TTS, playing browser speech fallback.');
+        const providerError = err instanceof Error ? err.message : 'Network error reaching TTS.';
+        try {
+          await speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+          return;
+        } catch (fallbackError) {
+          const fallbackMessage = fallbackError instanceof Error
+            ? fallbackError.message
+            : 'Unknown browser speech error.';
+          throw new Error(`${providerError} Browser speech fallback also failed: ${fallbackMessage}`);
+        }
       }
 
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-        speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
-        throw new Error(
-          errData.error || 'Gemini TTS unavailable, playing browser speech fallback.'
-        );
+        const providerError = errData.error || 'Configured TTS providers are unavailable.';
+        try {
+          await speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+          return;
+        } catch (fallbackError) {
+          const fallbackMessage = fallbackError instanceof Error
+            ? fallbackError.message
+            : 'Unknown browser speech error.';
+          throw new Error(`${providerError} Browser speech fallback also failed: ${fallbackMessage}`);
+        }
       }
 
       const data = (await res.json()) as { base64Wav: string; mimeType: string };
@@ -660,10 +688,17 @@ export function useVoiceEngine({
         const clockBeforeCheck = runningCtx.currentTime;
         await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
         if (runningCtx.state !== 'running' || runningCtx.currentTime <= clockBeforeCheck) {
-          speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
-          throw new Error(
-            'The browser audio output is stalled. Tap Resume Alerts to rebuild the audio output, then test again.'
-          );
+          try {
+            await speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+            return;
+          } catch (fallbackError) {
+            const fallbackMessage = fallbackError instanceof Error
+              ? fallbackError.message
+              : 'Unknown browser speech error.';
+            throw new Error(
+              `The browser audio output is stalled, and browser speech fallback failed: ${fallbackMessage}. Tap Resume Alerts to rebuild the audio output.`
+            );
+          }
         }
 
         try {
@@ -747,9 +782,18 @@ export function useVoiceEngine({
       } catch (error) {
         URL.revokeObjectURL(blobUrl);
         audioElRef.current = null;
-        speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
         const reason = error instanceof Error ? error.message : 'Playback was blocked by the browser.';
-        throw new Error(`Browser audio playback failed: ${reason}`);
+        try {
+          await speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+          return;
+        } catch (fallbackError) {
+          const fallbackMessage = fallbackError instanceof Error
+            ? fallbackError.message
+            : 'Unknown browser speech error.';
+          throw new Error(
+            `Browser audio playback failed: ${reason}. Browser speech fallback also failed: ${fallbackMessage}`
+          );
+        }
       }
     },
     [
