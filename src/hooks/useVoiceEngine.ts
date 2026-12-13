@@ -285,6 +285,54 @@ export function useVoiceEngine({
     }
   }, []);
 
+  // Run from an explicit user gesture. On iPadOS, an AudioContext can report
+  // "running" while its output clock is stalled; recreate it on Resume and
+  // verify that the clock advances before claiming alerts are ready.
+  const unlockAudioOutput = useCallback(async (options?: { forceRefresh?: boolean }) => {
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      let ctx = audioCtxRef.current;
+
+      if (options?.forceRefresh && !micStreamRef.current) {
+        const previousContext = ctx;
+        // Construct synchronously inside the tap handler to preserve activation.
+        ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+        if (previousContext && previousContext.state !== 'closed') {
+          void previousContext.close().catch(() => undefined);
+        }
+      } else if (!ctx || ctx.state === 'closed') {
+        ctx = new AudioCtx();
+        audioCtxRef.current = ctx;
+      }
+
+      const resumePromise = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve();
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.045;
+      oscillator.frequency.value = 880;
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        gain.disconnect();
+      };
+
+      const startedAt = ctx.currentTime;
+      oscillator.start();
+      oscillator.stop(startedAt + 0.12);
+
+      await resumePromise;
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
+
+      return ctx.state === 'running' && ctx.currentTime > startedAt ? ctx : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const playTerranTransmissionChirp = useCallback((ctx: AudioContext, destination: AudioNode) => {
     const now = ctx.currentTime;
     const chirpGain = ctx.createGain();
@@ -609,6 +657,15 @@ export function useVoiceEngine({
 
       const runningCtx = await ctxUnlockPromise;
       if (runningCtx) {
+        const clockBeforeCheck = runningCtx.currentTime;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+        if (runningCtx.state !== 'running' || runningCtx.currentTime <= clockBeforeCheck) {
+          speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+          throw new Error(
+            'The browser audio output is stalled. Tap Resume Alerts to rebuild the audio output, then test again.'
+          );
+        }
+
         try {
           const decodedBuffer = await runningCtx.decodeAudioData(bytes.buffer.slice(0));
           const source = runningCtx.createBufferSource();
@@ -685,7 +742,15 @@ export function useVoiceEngine({
         handlePlaybackCompleted();
       };
 
-      await audio.play();
+      try {
+        await audio.play();
+      } catch (error) {
+        URL.revokeObjectURL(blobUrl);
+        audioElRef.current = null;
+        speakWithWebSpeechFallback(opts.text, targetPersona, ctxUnlockPromise);
+        const reason = error instanceof Error ? error.message : 'Playback was blocked by the browser.';
+        throw new Error(`Browser audio playback failed: ${reason}`);
+      }
     },
     [
       abortActiveRecording,
@@ -1178,6 +1243,7 @@ export function useVoiceEngine({
     speechDetected,
     isContinuousActive,
     ensureRunningAudioContext,
+    unlockAudioOutput,
     abortActiveRecording,
     stopSpeaking,
     handlePlaybackCompleted,
