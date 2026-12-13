@@ -223,13 +223,11 @@ export default function App() {
   });
 
   const voiceRef = useRef(voice);
-  const autoSpeakRef = useRef(autoSpeak);
   const audioAlertsEnabledRef = useRef(audioAlertsEnabled);
   const sentinelSpeechQueueRef = useRef<Promise<void>>(Promise.resolve());
   const processedSchedulerNotificationIdsRef = useRef(new Set<string>());
 
   useEffect(() => { voiceRef.current = voice; }, [voice]);
-  useEffect(() => { autoSpeakRef.current = autoSpeak; }, [autoSpeak]);
   useEffect(() => {
     audioAlertsEnabledRef.current = audioAlertsEnabled;
     try { window.localStorage.setItem('jarvis-audio-alerts-enabled', String(audioAlertsEnabled)); }
@@ -379,7 +377,7 @@ export default function App() {
       .catch(() => undefined);
 
     return () => stream?.close();
-  }, [refreshStatus]);
+  }, [refreshStatus, enqueueAudioAlert]);
 
   useEffect(() => {
     if (activeWebUi?.kind !== 'home_dashboard' || typeof EventSource === 'undefined') return;
@@ -808,6 +806,9 @@ export default function App() {
           speechDetected={voice.speechDetected}
           onToggleContinuousMode={voice.toggleContinuousMode}
           autoSpeak={autoSpeak}
+          audioAlertsEnabled={audioAlertsEnabled}
+          audioAlertsReady={audioAlertsReady}
+          onToggleAudioAlerts={() => void toggleAudioAlerts()}
           onToggleAutoSpeak={() => {
             if (autoSpeak) voice.stopSpeaking();
             setAutoSpeak((s) => !s);
