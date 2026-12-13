@@ -94,6 +94,9 @@ interface ConsoleWorkspaceProps {
   speechDetected: boolean;
   onToggleContinuousMode: () => void;
   autoSpeak: boolean;
+  audioAlertsEnabled: boolean;
+  audioAlertsReady: boolean;
+  onToggleAudioAlerts: () => void;
   onToggleAutoSpeak: () => void;
   isWebUiOpen: boolean;
   webUiLayout: WebUiLayoutMode;
@@ -144,6 +147,9 @@ export function ConsoleWorkspace({
   speechDetected,
   onToggleContinuousMode,
   autoSpeak,
+  audioAlertsEnabled,
+  audioAlertsReady,
+  onToggleAudioAlerts,
   onToggleAutoSpeak,
   isWebUiOpen,
   webUiLayout,
