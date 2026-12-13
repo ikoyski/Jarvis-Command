@@ -312,8 +312,9 @@ export function ConsoleWorkspace({
 
             <button
               type="button"
+              aria-pressed={autoSpeak}
               onClick={onToggleAutoSpeak}
-              className="px-2.5 py-1.5 text-xs rounded-md border ui-control flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className={`px-2.5 py-1.5 text-xs rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${autoSpeak ? 'ui-accent-soft font-medium' : 'ui-control'}`}
             >
               {autoSpeak ? (
                 <Volume2 className="w-3.5 h-3.5 ui-accent-text" />
