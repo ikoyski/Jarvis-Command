@@ -440,7 +440,7 @@ export function useVoiceEngine({
       setAudioLevel(0.45);
 
       return new Promise<void>((resolve, reject) => {
-        const wordCount = Math.max(1, text.trim().split(/\\s+/).filter(Boolean).length);
+        const wordCount = Math.max(1, text.trim().split(/\s+/).filter(Boolean).length);
         const estimatedDurationMs = (wordCount * 60_000) / (165 * Math.max(0.5, utterance.rate));
         const watchdogMs = Math.min(90_000, Math.max(8_000, estimatedDurationMs + 5_000));
         let settled = false;
