@@ -33,7 +33,7 @@ export function WebUiTabBar({ tabs, activeTabId, unreadTabIds, onSelect, onClose
               <span>{tab.title}</span>
               {isUnread && (
                 <span
-                  className="rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide ui-status-warn-box"
+                  className="rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide ui-status-warn ui-subsurface border ui-border"
                   aria-label="Unread update"
                   title="Unread update"
                 >
