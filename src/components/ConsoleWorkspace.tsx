@@ -283,7 +283,7 @@ export function ConsoleWorkspace({
           </div>
 
           <div className="webui-console-header-actions flex flex-wrap items-center gap-2 shrink-0">
-            <div className="webui-toolbar-actions flex flex-wrap items-center gap-2">
+            <div className="webui-toolbar-actions grid grid-cols-3 items-center gap-1 min-w-0">
             <button
               type="button"
               aria-pressed={continuousVoice}
@@ -307,7 +307,7 @@ export function ConsoleWorkspace({
               title="Enable spoken Sentinel and future Sentry notifications. On iPad, tap again if the browser suspends audio."
             >
               <Volume2 className={`w-3.5 h-3.5 ${audioAlertsEnabled && audioAlertsReady ? 'ui-accent-text' : 'ui-text-muted'}`} />
-              <span>{audioAlertsEnabled ? (audioAlertsReady ? 'Alerts On' : 'Resume Alerts') : 'Audio Alerts'}</span>
+              <span>{audioAlertsEnabled ? (audioAlertsReady ? 'Alerts On' : 'Resume') : 'Audio Alerts'}</span>
             </button>
 
             <button
