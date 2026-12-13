@@ -440,28 +440,44 @@ export function useVoiceEngine({
       setAudioLevel(0.45);
 
       return new Promise<void>((resolve, reject) => {
-        utterance.onend = () => {
-          if (activeUtteranceRef.current === utterance) {
+        const wordCount = Math.max(1, text.trim().split(/\\s+/).filter(Boolean).length);
+        const estimatedDurationMs = (wordCount * 60_000) / (165 * Math.max(0.5, utterance.rate));
+        const watchdogMs = Math.min(90_000, Math.max(8_000, estimatedDurationMs + 5_000));
+        let settled = false;
+
+        const finish = (error?: Error, cancelIfStuck = false) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(watchdog);
+
+          const isCurrentUtterance = activeUtteranceRef.current === utterance;
+          if (isCurrentUtterance) {
             activeUtteranceRef.current = null;
+            if (cancelIfStuck) window.speechSynthesis.cancel();
+            handlePlaybackCompleted();
           }
-          handlePlaybackCompleted();
-          resolve();
+
+          if (error) reject(error);
+          else resolve();
         };
+
+        const watchdog = window.setTimeout(() => {
+          finish(
+            new Error('The device browser speech engine did not finish playback. Tap Resume Alerts to retry.'),
+            true
+          );
+        }, watchdogMs);
+
+        utterance.onend = () => finish();
         utterance.onerror = () => {
-          if (activeUtteranceRef.current === utterance) {
-            activeUtteranceRef.current = null;
-          }
-          handlePlaybackCompleted();
-          reject(new Error('The device browser speech engine failed to speak the notification.'));
+          finish(new Error('The device browser speech engine failed to speak the notification.'));
         };
 
         activeUtteranceRef.current = utterance;
         try {
           window.speechSynthesis.speak(utterance);
         } catch (error) {
-          activeUtteranceRef.current = null;
-          handlePlaybackCompleted();
-          reject(error instanceof Error ? error : new Error('Unable to start browser speech synthesis.'));
+          finish(error instanceof Error ? error : new Error('Unable to start browser speech synthesis.'));
         }
       });
     },
@@ -1293,6 +1309,7 @@ export function useVoiceEngine({
     handlePlaybackCompleted,
     scheduleNextContinuousTurn,
     playTtsAudio,
+    speakWithDeviceSpeech: speakWithWebSpeechFallback,
     toggleListening,
     toggleContinuousMode,
     endContinuousSession,
