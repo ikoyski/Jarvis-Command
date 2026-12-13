@@ -659,6 +659,37 @@
 .webui-layout-controls {
   flex: 0 0 auto;
 }
+
+/* Keep the three voice/notification toggles grouped on a single toolbar row. */
+.webui-toolbar-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 4px;
+}
+.webui-toolbar-actions > button {
+  display: inline-flex;
+  min-width: 0;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 4px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+.webui-toolbar-actions > button svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+.webui-toolbar-actions > button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .webui-layout-button {
   border-color: transparent;
   line-height: 1.2;
@@ -828,14 +859,21 @@
     display: grid;
     width: 100%;
     min-width: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
   }
   .webui-grid-wide .webui-toolbar-actions button {
     min-width: 0;
     justify-content: center;
-    padding-left: 5px;
-    padding-right: 5px;
+    gap: 4px;
+    padding: 5px 4px;
+    font-size: 10px;
+  }
+  .webui-grid-wide .webui-toolbar-actions button span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .webui-grid-wide .webui-layout-controls {
     display: grid;
