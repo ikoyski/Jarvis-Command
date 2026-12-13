@@ -94,6 +94,9 @@ interface ConsoleWorkspaceProps {
   speechDetected: boolean;
   onToggleContinuousMode: () => void;
   autoSpeak: boolean;
+  audioAlertsEnabled: boolean;
+  audioAlertsReady: boolean;
+  onToggleAudioAlerts: () => void;
   onToggleAutoSpeak: () => void;
   isWebUiOpen: boolean;
   webUiLayout: WebUiLayoutMode;
@@ -144,6 +147,9 @@ export function ConsoleWorkspace({
   speechDetected,
   onToggleContinuousMode,
   autoSpeak,
+  audioAlertsEnabled,
+  audioAlertsReady,
+  onToggleAudioAlerts,
   onToggleAutoSpeak,
   isWebUiOpen,
   webUiLayout,
@@ -291,6 +297,17 @@ export function ConsoleWorkspace({
                 className={`w-3.5 h-3.5 ${continuousVoice ? 'ui-accent-text' : 'ui-text-muted'}`}
               />
               <span>Open Convo</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={audioAlertsEnabled && audioAlertsReady}
+              onClick={onToggleAudioAlerts}
+              className={`px-2.5 py-1.5 text-xs rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${audioAlertsEnabled && audioAlertsReady ? 'ui-accent-soft font-medium' : 'ui-control'}`}
+              title="Enable spoken Sentinel and future Sentry notifications. On iPad, tap again if the browser suspends audio."
+            >
+              <Volume2 className={`w-3.5 h-3.5 ${audioAlertsEnabled && audioAlertsReady ? 'ui-accent-text' : 'ui-text-muted'}`} />
+              <span>{audioAlertsEnabled ? (audioAlertsReady ? 'Alerts On' : 'Resume Alerts') : 'Audio Alerts'}</span>
             </button>
 
             <button

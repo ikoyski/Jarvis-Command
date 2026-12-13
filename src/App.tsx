@@ -70,6 +70,11 @@ export default function App() {
   const [customPrebuiltVoice, setCustomPrebuiltVoice] = useState<PrebuiltVoiceName>('Charon');
   const [customStylePrompt, setCustomStylePrompt] = useState('');
   const [autoSpeak, setAutoSpeak] = useState(true);
+  const [audioAlertsEnabled, setAudioAlertsEnabled] = useState(() => {
+    try { return window.localStorage.getItem('jarvis-audio-alerts-enabled') === 'true'; }
+    catch { return false; }
+  });
+  const [audioAlertsReady, setAudioAlertsReady] = useState(false);
   const [wakePhraseSettings, setWakePhraseSettings] = useState<WakePhraseSettings>(() => {
     if (typeof window === 'undefined') return DEFAULT_WAKE_PHRASE_SETTINGS;
     try {
@@ -218,12 +223,40 @@ export default function App() {
   });
 
   const voiceRef = useRef(voice);
-  const autoSpeakRef = useRef(autoSpeak);
+  const audioAlertsEnabledRef = useRef(audioAlertsEnabled);
   const sentinelSpeechQueueRef = useRef<Promise<void>>(Promise.resolve());
   const processedSchedulerNotificationIdsRef = useRef(new Set<string>());
 
   useEffect(() => { voiceRef.current = voice; }, [voice]);
-  useEffect(() => { autoSpeakRef.current = autoSpeak; }, [autoSpeak]);
+  useEffect(() => {
+    audioAlertsEnabledRef.current = audioAlertsEnabled;
+    try { window.localStorage.setItem('jarvis-audio-alerts-enabled', String(audioAlertsEnabled)); }
+    catch { /* Keep the preference in memory when storage is unavailable. */ }
+  }, [audioAlertsEnabled]);
+
+  const toggleAudioAlerts = useCallback(async () => {
+    if (audioAlertsEnabled && audioAlertsReady) {
+      setAudioAlertsEnabled(false);
+      setAudioAlertsReady(false);
+      return;
+    }
+    const context = await voice.ensureRunningAudioContext();
+    setAudioAlertsEnabled(true);
+    setAudioAlertsReady(Boolean(context));
+  }, [audioAlertsEnabled, audioAlertsReady, voice.ensureRunningAudioContext]);
+
+  const enqueueAudioAlert = useCallback((text: string) => {
+    if (!audioAlertsEnabledRef.current || !text.trim()) return;
+    sentinelSpeechQueueRef.current = sentinelSpeechQueueRef.current
+      .then(async () => {
+        try {
+          await voiceRef.current.playTtsAudio({ text });
+          setAudioAlertsReady(true);
+        } catch {
+          setAudioAlertsReady(false);
+        }
+      });
+  }, []);
 
   const activePersona =
     VOICE_PERSONAS.find((v) => v.id === selectedVoiceId) || VOICE_PERSONAS[0];
@@ -316,11 +349,7 @@ export default function App() {
         void refreshStatus();
       }
 
-      if (autoSpeakRef.current) {
-        sentinelSpeechQueueRef.current = sentinelSpeechQueueRef.current
-          .then(() => voiceRef.current.playTtsAudio({ text: event.text }))
-          .catch(() => undefined);
-      }
+      enqueueAudioAlert(event.text);
     };
 
     const stream = typeof EventSource === 'undefined'
@@ -348,7 +377,7 @@ export default function App() {
       .catch(() => undefined);
 
     return () => stream?.close();
-  }, [refreshStatus]);
+  }, [refreshStatus, enqueueAudioAlert]);
 
   useEffect(() => {
     if (activeWebUi?.kind !== 'home_dashboard' || typeof EventSource === 'undefined') return;
@@ -777,6 +806,9 @@ export default function App() {
           speechDetected={voice.speechDetected}
           onToggleContinuousMode={voice.toggleContinuousMode}
           autoSpeak={autoSpeak}
+          audioAlertsEnabled={audioAlertsEnabled}
+          audioAlertsReady={audioAlertsReady}
+          onToggleAudioAlerts={() => void toggleAudioAlerts()}
           onToggleAutoSpeak={() => {
             if (autoSpeak) voice.stopSpeaking();
             setAutoSpeak((s) => !s);
