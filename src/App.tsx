@@ -129,6 +129,7 @@ export default function App() {
   const [inputText, setInputText] = useState('');
   const [webUiTabs, setWebUiTabs] = useState<WebUiTab[]>([HOME_WEBUI_TAB]);
   const [activeWebUiTabId, setActiveWebUiTabId] = useState(HOME_WEBUI_TAB.id);
+  const [unreadWebUiTabIds, setUnreadWebUiTabIds] = useState<string[]>([]);
   const activeWebUiTab = webUiTabs.find((tab) => tab.id === activeWebUiTabId) || HOME_WEBUI_TAB;
   const activeWebUi = activeWebUiTab.payload;
   const [webUiLayout, setWebUiLayout] = useState<WebUiLayoutMode>(() => {
@@ -153,6 +154,10 @@ export default function App() {
 
   const messagesRef = useRef<ChatMessage[]>(messages);
   const sendPromptRef = useRef<(prompt: string) => Promise<void>>(async () => {});
+  const activeWebUiTabIdRef = useRef(activeWebUiTabId);
+  activeWebUiTabIdRef.current = activeWebUiTabId;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -294,9 +299,13 @@ export default function App() {
           subtitle: event.report.subtitle,
           report: event.report,
         };
-        setActiveTab('console');
+        const reportTabId = getWebUiTabId(reportPayload);
         setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, reportPayload));
-        setActiveWebUiTabId(getWebUiTabId(reportPayload));
+        if (activeTabRef.current !== 'console' || activeWebUiTabIdRef.current !== reportTabId) {
+          setUnreadWebUiTabIds((previous) =>
+            previous.includes(reportTabId) ? previous : [...previous, reportTabId]
+          );
+        }
         setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
       }
 
@@ -569,9 +578,16 @@ export default function App() {
   };
 
   const handleSelectWebUi = (payload: WebUiPayload, openStage = false) => {
+    const tabId = getWebUiTabId(payload);
     setWebUiTabs((previous) => addOrUpdateWebUiTab(previous, payload));
-    setActiveWebUiTabId(getWebUiTabId(payload));
+    setActiveWebUiTabId(tabId);
+    setUnreadWebUiTabIds((previous) => previous.filter((id) => id !== tabId));
     if (openStage) setWebUiLayout((current) => current === 'hidden' ? 'split' : current);
+  };
+
+  const handleSelectWebUiTab = (tabId: string) => {
+    setActiveWebUiTabId(tabId);
+    setUnreadWebUiTabIds((previous) => previous.filter((id) => id !== tabId));
   };
 
   const handleOpenDirectDashboard = async (dashboardId: DirectDashboardId) => {
@@ -690,6 +706,7 @@ export default function App() {
     const next = closeWebUiTab(webUiTabs, activeWebUiTabId, tabId);
     setWebUiTabs(next.tabs);
     setActiveWebUiTabId(next.activeTabId);
+    setUnreadWebUiTabIds((previous) => previous.filter((id) => id !== tabId));
   };
 
   const handleCloseActiveWebUi = () => handleCloseWebUiTab(activeWebUiTabId);
@@ -799,7 +816,8 @@ export default function App() {
           activeWebUi={activeWebUi}
           webUiTabs={webUiTabs}
           activeWebUiTabId={activeWebUiTabId}
-          onSelectWebUiTab={setActiveWebUiTabId}
+          unreadWebUiTabIds={unreadWebUiTabIds}
+          onSelectWebUiTab={handleSelectWebUiTab}
           onCloseWebUiTab={handleCloseWebUiTab}
           onSelectWebUi={handleSelectWebUi}
           onOpenDashboard={handleOpenDirectDashboard}

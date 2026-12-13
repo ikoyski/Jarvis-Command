@@ -5,8 +5,6 @@ import {
   ChevronUp,
   Columns2,
   ExternalLink,
-  Mic,
-  MicOff,
   PanelRightClose,
   PanelTop,
   Radio,
@@ -118,6 +116,7 @@ interface ConsoleWorkspaceProps {
   activeWebUi: WebUiPayload | null;
   webUiTabs: WebUiTab[];
   activeWebUiTabId: string;
+  unreadWebUiTabIds: string[];
   onSelectWebUiTab: (tabId: string) => void;
   onCloseWebUiTab: (tabId: string) => void;
   onSelectWebUi: (payload: WebUiPayload, openStage?: boolean) => void;
@@ -167,6 +166,7 @@ export function ConsoleWorkspace({
   activeWebUi,
   webUiTabs,
   activeWebUiTabId,
+  unreadWebUiTabIds,
   onSelectWebUiTab,
   onCloseWebUiTab,
   onSelectWebUi,
@@ -225,7 +225,7 @@ export function ConsoleWorkspace({
         '--jarvis-panel-height': shouldExpandWideJarvis ? 'min(48dvh, 520px)' : '56px',
       } as React.CSSProperties}
     >
-      <section className={`min-w-0 flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-300 ease-in-out theme-panel-frame ${webUiLayout === 'wide' ? 'webui-console-panel' : ''}`}>
+      <section className="webui-console-panel min-w-0 flex flex-col min-h-0 h-[78dvh] lg:h-full ui-surface border rounded-xl overflow-hidden transition-all duration-300 ease-in-out theme-panel-frame">
         <div className="webui-console-header px-3 sm:px-5 py-2.5 border-b ui-border flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="webui-wide-title hidden min-w-0 items-center gap-2.5">
             <span className="text-xs font-semibold tracking-[0.14em] ui-accent-text whitespace-nowrap">JARVIS COMMAND</span>
@@ -462,31 +462,6 @@ export function ConsoleWorkspace({
           onSubmit={handleFormSubmit}
           className="webui-chat-input p-4 border-t ui-border ui-subsurface flex items-center gap-2 shrink-0"
         >
-          <button
-            type="button"
-            onClick={onToggleListening}
-            aria-label={
-              isContinuousSession
-                ? 'End open conversation'
-                : activityState === 'listening'
-                  ? 'Stop microphone'
-                  : continuousVoice
-                    ? 'Start open conversation'
-                    : 'Start microphone'
-            }
-            className={`p-2.5 rounded-lg border transition-colors shrink-0 ${
-              isContinuousSession || activityState === 'listening'
-                ? 'ui-status-error-box'
-                : 'ui-control'
-            }`}
-          >
-            {isContinuousSession || activityState === 'listening' ? (
-              <MicOff className="w-4 h-4" />
-            ) : (
-              <Mic className="w-4 h-4" />
-            )}
-          </button>
-
           <textarea
             ref={chatInputRef}
             rows={1}
@@ -524,6 +499,7 @@ export function ConsoleWorkspace({
           <WebUiTabBar
             tabs={webUiTabs}
             activeTabId={activeWebUiTabId}
+            unreadTabIds={unreadWebUiTabIds}
             onSelect={onSelectWebUiTab}
             onClose={onCloseWebUiTab}
           />

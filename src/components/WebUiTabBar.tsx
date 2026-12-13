@@ -4,15 +4,17 @@ import type { WebUiTab } from '../webui/tabs.ts';
 interface WebUiTabBarProps {
   tabs: WebUiTab[];
   activeTabId: string;
+  unreadTabIds: string[];
   onSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
 }
 
-export function WebUiTabBar({ tabs, activeTabId, onSelect, onClose }: WebUiTabBarProps) {
+export function WebUiTabBar({ tabs, activeTabId, unreadTabIds, onSelect, onClose }: WebUiTabBarProps) {
   return (
     <nav aria-label="WebUI tabs" className="flex items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0 shrink-0">
       {tabs.map((tab) => {
         const isActive = tab.id === activeTabId;
+        const isUnread = unreadTabIds.includes(tab.id);
         return (
           <div
             key={tab.id}
@@ -23,11 +25,21 @@ export function WebUiTabBar({ tabs, activeTabId, onSelect, onClose }: WebUiTabBa
             <button
               type="button"
               aria-current={isActive ? 'page' : undefined}
+              aria-label={isUnread ? `${tab.title}, unread update` : tab.title}
               onClick={() => onSelect(tab.id)}
               className="px-3 py-1.5 text-xs font-medium whitespace-nowrap inline-flex items-center gap-1.5"
             >
               {tab.kind === 'home' && <Home className="w-3.5 h-3.5 shrink-0" />}
               <span>{tab.title}</span>
+              {isUnread && (
+                <span
+                  className="rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide ui-status-warn-box"
+                  aria-label="Unread update"
+                  title="Unread update"
+                >
+                  NEW
+                </span>
+              )}
             </button>
             {tab.closable && (
               <button
