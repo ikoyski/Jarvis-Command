@@ -244,30 +244,50 @@ export default function App() {
     }
 
     setErrorBanner(null);
-    const context = await voice.unlockAudioOutput({ forceRefresh: true });
+    const confirmationText = 'Jarvis audio alerts are now enabled.';
+
+    // Start device speech synchronously in the tap handler. iPadOS may block
+    // SpeechSynthesis when it is first invoked only after an async TTS request.
+    const contextUnlockPromise = voice.unlockAudioOutput({ forceRefresh: true });
+    const deviceSpeechPromise = voice.speakWithDeviceSpeech(confirmationText)
+      .then(() => ({ error: null as string | null }))
+      .catch((error) => ({
+        error: error instanceof Error ? error.message : 'Unknown browser speech error.',
+      }));
+
+    const context = await contextUnlockPromise;
     audioAlertsEnabledRef.current = true;
     setAudioAlertsEnabled(true);
 
     if (!context) {
       setAudioAlertsReady(false);
+      const speechResult = await deviceSpeechPromise;
       setErrorBanner(
-        'The browser audio output did not start. Keep Jarvis in the foreground and tap Resume Alerts to try a fresh audio session.'
+        speechResult.error
+          ? `The browser audio output did not start, and device speech failed: ${speechResult.error}`
+          : 'The browser audio context did not start. Keep Jarvis in the foreground and tap Resume Alerts to retry.'
       );
       return;
     }
 
     setAudioAlertsReady(true);
-    try {
-      await voice.playTtsAudio({ text: 'Jarvis audio alerts are now enabled.' });
-    } catch (error) {
-      setAudioAlertsReady(false);
-      const detail = error instanceof Error ? error.message : 'Unknown playback error.';
-      setErrorBanner(`Audio Alerts test failed: ${detail}`);
+    const speechResult = await deviceSpeechPromise;
+    if (speechResult.error) {
+      // Retain the configured provider as a secondary confirmation path on
+      // browsers without a working native speech engine.
+      try {
+        await voice.playTtsAudio({ text: confirmationText });
+      } catch (error) {
+        setAudioAlertsReady(false);
+        const detail = error instanceof Error ? error.message : speechResult.error;
+        setErrorBanner(`Audio Alerts test failed: ${detail}`);
+      }
     }
   }, [
     audioAlertsEnabled,
     audioAlertsReady,
     voice.unlockAudioOutput,
+    voice.speakWithDeviceSpeech,
     voice.playTtsAudio,
   ]);
 
