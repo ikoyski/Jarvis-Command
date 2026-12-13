@@ -68,7 +68,7 @@ fi
 
 if [ -f ".env" ]; then
   if grep -qE '^GEMINI_API_KEY="?(MY_GEMINI_API_KEY|"")?' .env; then
-    echo "[ACTION NEEDED] Set GEMINI_API_KEY in .env for Gemini TTS, STT, and Gemini 4 orchestration."
+    echo "[ACTION NEEDED] Set GEMINI_API_KEY for the Gemini Agent and speech transcription. Gemini TTS uses the separate GEMINI_TTS_API_KEY."
   fi
   if grep -qE '^JARVIS_TOKEN_ENCRYPTION_KEY=""' .env; then
     echo "[NOTE] Generate JARVIS_TOKEN_ENCRYPTION_KEY (openssl rand -base64 32) before persisting OAuth MCP tokens."
@@ -78,7 +78,7 @@ fi
 echo ""
 echo "=== Setup Complete ==="
 echo "Next steps:"
-echo "  1. Review .env and add GEMINI_API_KEY (plus optional OPENROUTER_API_KEY, OLLAMA_BASE_URL, or HOME_ASSISTANT_URL)."
+echo "  1. Review .env and add the provider keys you intend to use (GEMINI_API_KEY for Agent/STT; GEMINI_TTS_API_KEY for Gemini TTS)."
 echo "  2. For production, set JARVIS_APP_PASSWORD_HASH, JARVIS_SESSION_SECRET, JARVIS_PUBLIC_URL, and JARVIS_TOKEN_ENCRYPTION_KEY."
 echo "  3. Start development server: npm run dev"
 echo "  4. Or run in Docker:         docker compose up -d --build"

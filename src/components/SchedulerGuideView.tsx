@@ -123,7 +123,7 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
             <CalendarClock className="w-5 h-5 ui-accent-text" />
             <h2 className="text-lg font-semibold ui-text-primary">Jarvis Scheduler Guide</h2>
           </div>
-          <p className="text-xs ui-text-muted mt-0.5">Persistent timers, alarms, reminders, and scheduled light actions.</p>
+          <p className="text-xs ui-text-muted mt-0.5">Persistent timers, alarms, reminders, and eligible Home Assistant light or relay actions.</p>
         </div>
       </header>
 
@@ -148,11 +148,11 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
           <div className="flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 ui-status-ok shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-1.5">
-              <h3 className="text-sm font-semibold ui-text-primary">Scheduled Home Assistant actions are light-only</h3>
+              <h3 className="text-sm font-semibold ui-text-primary">Scheduled Home Assistant actions are limited to eligible lights and approved relay switches</h3>
               <p className="text-xs ui-text-secondary leading-relaxed">
                 Jarvis verifies the exact live Home Assistant entity before saving a scheduled action.
-                Only light.turn_on and light.turn_off are supported. Switches, smart plugs, locks,
-                climate devices, and scenes are excluded from this first release. Home Assistant must
+                Only light.turn_on/light.turn_off and approved relay switch on/off actions are supported. Ordinary smart plugs,
+                protected power devices, locks, climate devices, and scenes are excluded. Home Assistant must
                 be reachable when the action is due; actions more than five minutes late are skipped.
               </p>
             </div>
@@ -217,8 +217,8 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
                 <h4 className="text-xs font-semibold ui-text-primary">Time and timezone</h4>
               </div>
               <p className="text-xs ui-text-muted leading-relaxed">
-                Jarvis will use Asia/Manila as the default timezone. Relative durations and explicit local
-                times will be resolved by the server and stored as absolute timestamps.
+                Jarvis uses Asia/Manila by default. You can override the timezone with a valid IANA zone. One-time dates
+                are stored as absolute timestamps; recurring schedules retain their local time and timezone.
               </p>
             </div>
             <div className="rounded-lg border ui-border ui-subsurface p-4">
@@ -227,8 +227,8 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
                 <h4 className="text-xs font-semibold ui-text-primary">Recurring schedules</h4>
               </div>
               <p className="text-xs ui-text-muted leading-relaxed">
-                Recurring reminders and smart-home actions are planned. Use clear phrases such as
-                “every day at 6 PM” or “every Monday at 9 AM.”
+                Recurring alarms, reminders, and eligible Home Assistant actions are supported. Choose daily, weekdays,
+                weekends, or weekly repetition, and specify the local time clearly.
               </p>
             </div>
             <div className="rounded-lg border ui-border ui-subsurface p-4">
@@ -237,8 +237,8 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
                 <h4 className="text-xs font-semibold ui-text-primary">Device safety</h4>
               </div>
               <p className="text-xs ui-text-muted leading-relaxed">
-                Jarvis will resolve the exact Home Assistant entity before saving an action. Ambiguous
-                devices should trigger a clarification, and sensitive operations will have stricter safeguards.
+                Jarvis validates the exact live entity at schedule creation and again at execution. Lights and specifically
+                allowlisted in-wall relay switches are eligible; plug-in smart plugs and protected power devices are not.
               </p>
             </div>
             <div className="rounded-lg border ui-border ui-subsurface p-4">
@@ -247,8 +247,8 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
                 <h4 className="text-xs font-semibold ui-text-primary">Notifications</h4>
               </div>
               <p className="text-xs ui-text-muted leading-relaxed">
-                Jarvis is intended to announce due events using the configured voice and TTS settings.
-                Browser or device sleep, closed tabs, and notification permissions can affect delivery.
+                Due events are stored by the server and queued for connected browsers. Auto Speak and Audio Alerts are separate;
+                enable Audio Alerts on each device for independent spoken event notifications.
               </p>
             </div>
           </div>
@@ -258,8 +258,8 @@ export function SchedulerGuideView({ onBack }: SchedulerGuideViewProps) {
           <p role="alert" className="text-xs ui-status-error">{copyError}</p>
         )}
         <p className="text-[11px] ui-text-muted border-t ui-border pt-4">
-          This guide will be updated as Scheduler features are implemented. Commands marked here as planned
-          should not be treated as currently supported functionality.
+          Schedules run while the Jarvis server remains available. Device actions more than five minutes overdue are skipped.
+          An interrupted in-flight device action is not retried after a restart to prevent duplicate physical actions.
         </p>
       </div>
     </div>

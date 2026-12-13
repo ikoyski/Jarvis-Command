@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+node_modules
+dist
+coverage
+data
+jarvis_data
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

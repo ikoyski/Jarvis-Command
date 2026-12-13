@@ -1,0 +1,193 @@
+# Getting Started
+
+This guide covers a clean local installation and the supported Docker Compose deployment. Jarvis can start without every integration configured; add only the providers and services you intend to use.
+
+## 1. Requirements
+
+### Local development
+
+- Node.js 20 or newer (Node.js 22 recommended).
+- npm.
+- Network access to install dependencies and reach whichever AI, speech, MCP, or integration services you configure.
+
+### Docker deployment
+
+- Docker Engine and the Docker Compose plugin.
+- A persistent Docker volume for `/data` (the supplied Compose file creates `jarvis_data`).
+- A LAN or HTTPS reverse-proxy address that browser clients and OAuth providers can reach as required.
+
+The supplied Dockerfile uses Node.js 22 Alpine. The Compose stack also starts a separate Microsoft Playwright MCP worker.
+
+## 2. Get the code
+
+```sh
+git clone https://github.com/ikoyski/Jarvis-Command.git
+cd Jarvis-Command
+```
+
+For local development:
+
+```sh
+npm install
+cp .env.example .env
+```
+
+The setup script can also create `.env` from `.env.example` and install npm dependencies:
+
+```sh
+./setup.sh
+```
+
+The script does not create provider accounts, generate production secrets, or install the optional Claude Code CLI.
+
+## 3. Configure the application
+
+Edit `.env`. The most important settings are:
+
+| Variable | Required when | Purpose |
+| --- | --- | --- |
+| `JARVIS_APP_PASSWORD_HASH` | Production | SHA-256 hex digest of the shared Jarvis application password. |
+| `JARVIS_SESSION_SECRET` | Production | Secret used to sign browser sessions; keep stable across restarts. |
+| `JARVIS_PUBLIC_URL` | OAuth or non-local deployment | Exact URL that users open, including scheme, host, and published port. |
+| `JARVIS_TOKEN_ENCRYPTION_KEY` | Persistent remote MCP/OAuth or Media Stack credentials | Base64-encoded 32-byte AES-256-GCM key. |
+| `GEMINI_API_KEY` | Gemini Agent or speech transcription | Gemini API key for the agent and current STT implementation. |
+| `GEMINI_TTS_API_KEY` | Gemini speech synthesis | Dedicated Gemini TTS key; it is intentionally separate from `GEMINI_API_KEY`. |
+| `TAVILY_API_KEY` | Web Search and Web Research | Server-side Tavily access. |
+| `OPENROUTER_API_KEY` | OpenRouter Agent | OpenRouter access. |
+| `ANTHROPIC_API_KEY` | Anthropic API Agent | Direct Anthropic API access. |
+| `OLLAMA_BASE_URL` | Ollama Local Agent | Base URL of an Ollama server reachable by Jarvis. |
+| `OLLAMA_API_KEY` | Ollama Cloud Agent | Ollama Cloud API access. |
+| `ELEVENLABS_API_KEY` | ElevenLabs TTS | ElevenLabs speech synthesis and voice catalog access. |
+| `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` | Live Home Assistant features | Home Assistant base URL and long-lived access token. |
+| `SENTINEL_WEBHOOK_SECRET` | Grafana-to-Jarvis notifications | Dedicated Bearer secret for the Sentinel webhook. |
+
+All supported variables and sample values are listed in [`.env.example`](../.env.example). Keep the real `.env` private.
+
+### Generate production secrets
+
+Create a password hash from the password you intend users to enter:
+
+```sh
+printf %s 'replace-with-your-password' | sha256sum | awk '{print $1}'
+```
+
+Generate a session-signing secret and encryption key:
+
+```sh
+openssl rand -base64 48
+openssl rand -base64 32
+```
+
+Put the first value in `JARVIS_SESSION_SECRET` and the second in `JARVIS_TOKEN_ENCRYPTION_KEY`.
+
+The encryption key must remain stable. Back it up separately from the Jarvis data volume. Losing or changing it prevents Jarvis from decrypting saved remote MCP/OAuth and Media Stack configuration.
+
+For Sentinel, generate a separate shared secret:
+
+```sh
+openssl rand -hex 32
+```
+
+Set it as `SENTINEL_WEBHOOK_SECRET`, then configure Grafana's Jarvis contact point to send `Authorization: Bearer <secret>`.
+
+## 4. Start locally
+
+With `.env` configured:
+
+```sh
+npm run dev
+```
+
+Open http://localhost:3000. In development, the application password gate can be omitted; do not use an unauthenticated development setup as a production deployment.
+
+Run the checks before submitting code:
+
+```sh
+npm run lint
+npm test
+npm run build
+```
+
+## 5. Deploy with Docker Compose
+
+Create `.env` in the repository root and set at least:
+
+- `JARVIS_APP_PASSWORD_HASH`
+- `JARVIS_SESSION_SECRET`
+- `JARVIS_TOKEN_ENCRYPTION_KEY`
+- `JARVIS_PUBLIC_URL`
+
+For LAN access without a reverse proxy, the public URL must match what users open, for example:
+
+```dotenv
+JARVIS_PUBLIC_URL="http://192.168.1.20:8087"
+```
+
+Do not use port 87. Some browsers treat it as an unsafe port. For HTTPS, set the exact HTTPS origin and hostname that the reverse proxy exposes.
+
+Start or update the application and Playwright worker:
+
+```sh
+docker compose up -d --build
+```
+
+The application is published as host port `8087` to container port `3000`. The Playwright worker listens on the internal Compose network at port `8931`; its port is not published on the host.
+
+Useful operational commands:
+
+```sh
+docker compose ps
+docker compose logs --since 15m jarvis-command
+docker compose logs --since 15m jarvis-playwright
+docker compose up -d --build jarvis-command jarvis-playwright
+```
+
+Use HTTPS through a trusted reverse proxy when exposing Jarvis beyond a private LAN. Restrict the application port to trusted clients. See [Security and Operations](security-and-operations.md).
+
+## 6. Configure the first providers
+
+You can do most provider configuration from the application settings pages:
+
+1. Open **Agent Engine** and choose Auto or a manually selected agent. Reorder the Auto list as required.
+2. Open **Voice Studio** and configure ElevenLabs/Gemini TTS, select a persona, and test speech.
+3. Open **MCP Hub** to inspect built-in services and connect remote MCP servers.
+4. Connect Home Assistant or Media Stack services when you want those features.
+5. Open **Console** and use the Dynamic WebUI homepage to launch dashboards or ask Jarvis to prepare a view.
+
+Provider keys remain server-side. Agent mode, provider priorities, selected voice, TTS settings, wake phrase preferences, and visual preferences are stored in the browser profile.
+
+## 7. Optional integrations
+
+- **Home Assistant:** set `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN`. This enables live entities, scenes, device controls, camera discovery, and scheduled device actions.
+- **Media Stack:** configure Jellyfin, Sonarr, Radarr, Lidarr, Prowlarr, and qBittorrent from the Media Stack panel in MCP Hub.
+- **Remote MCP:** connect a Streamable HTTP, stateless HTTP, or SSE server. OAuth-capable servers can use OAuth 2.1 authorization with PKCE. A Stdio entry is an exportable Claude Code configuration; Jarvis does not launch arbitrary Stdio commands itself.
+- **Sentinel Homelab evidence:** optional. It requires an existing authorized Homelab MCP OAuth connection. The supplied `docker-compose.sentinel.yml` overlay is for deployments where the Homelab MCP container is already attached to `utility_default`; it is not needed for Grafana webhook-only Sentinel operation.
+
+## 8. Persistent data and backups
+
+The Compose volume `jarvis_data` is mounted at `/data`. Current server-managed files include:
+
+| File | Purpose |
+| --- | --- |
+| `mcp-registry.enc` | Encrypted remote MCP registrations and OAuth connection/token data. |
+| `media-stack.enc` | Encrypted Media Stack endpoint configuration and credentials. |
+| `oauth-clients.json` | OAuth client registration metadata. |
+| `scheduler.json` | Persistent timers, alarms, reminders, and scheduled Home Assistant actions. |
+
+Back up the data volume and the encryption key together, but store the key separately from the backup. Keep the application password hash and session secret in your private deployment configuration.
+
+Sentinel incident queue, deduplication state, connectivity state, and browser event delivery are in memory; they are not stored as an incident history.
+
+## 9. Troubleshooting first start
+
+**The browser cannot reach Jarvis.** Confirm the host port mapping, reverse proxy, `JARVIS_PUBLIC_URL`, and firewall. Use port 8087 for the supplied Compose mapping, not port 87.
+
+**OAuth returns to the wrong URL.** Set `JARVIS_PUBLIC_URL` to the exact public HTTPS URL and ensure the OAuth client allows the callback URL `<JARVIS_PUBLIC_URL>/auth/callback`.
+
+**Remote MCP credentials disappear or fail after restart.** Check the persistent `/data` volume and ensure `JARVIS_TOKEN_ENCRYPTION_KEY` has not changed.
+
+**A provider appears configured but requests fail.** Readiness only reflects configuration and limited checks; quotas, model access, tool-calling capability, rate limits, and upstream reachability can change.
+
+**Playwright appears disconnected after startup.** Compose waits for the worker process to start, not for the MCP handshake to complete. Use the MCP Hub retry control after checking the worker logs.
+
+For detailed diagnostics, see [Security and Operations](security-and-operations.md), [Provider Routing](provider-routing.md), and [Integrations](integrations.md).
