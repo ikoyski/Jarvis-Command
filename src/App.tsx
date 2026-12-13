@@ -236,24 +236,54 @@ export default function App() {
 
   const toggleAudioAlerts = useCallback(async () => {
     if (audioAlertsEnabled && audioAlertsReady) {
+      audioAlertsEnabledRef.current = false;
       setAudioAlertsEnabled(false);
       setAudioAlertsReady(false);
+      setErrorBanner(null);
       return;
     }
-    const context = await voice.ensureRunningAudioContext();
+
+    setErrorBanner(null);
+    const context = await voice.unlockAudioOutput({ forceRefresh: true });
+    audioAlertsEnabledRef.current = true;
     setAudioAlertsEnabled(true);
-    setAudioAlertsReady(Boolean(context));
-  }, [audioAlertsEnabled, audioAlertsReady, voice.ensureRunningAudioContext]);
+
+    if (!context) {
+      setAudioAlertsReady(false);
+      setErrorBanner(
+        'The iPad browser audio output did not start. Keep Jarvis in the foreground and tap Resume Alerts to try a fresh audio session.'
+      );
+      return;
+    }
+
+    setAudioAlertsReady(true);
+    try {
+      await voice.playTtsAudio({ text: 'Jarvis audio alerts are now enabled.' });
+    } catch (error) {
+      setAudioAlertsReady(false);
+      const detail = error instanceof Error ? error.message : 'Unknown playback error.';
+      setErrorBanner(`Audio Alerts test failed: ${detail}`);
+    }
+  }, [
+    audioAlertsEnabled,
+    audioAlertsReady,
+    voice.unlockAudioOutput,
+    voice.playTtsAudio,
+  ]);
 
   const enqueueAudioAlert = useCallback((text: string) => {
     if (!audioAlertsEnabledRef.current || !text.trim()) return;
     sentinelSpeechQueueRef.current = sentinelSpeechQueueRef.current
+      .catch(() => undefined)
       .then(async () => {
+        if (!audioAlertsEnabledRef.current) return;
         try {
           await voiceRef.current.playTtsAudio({ text });
           setAudioAlertsReady(true);
-        } catch {
+        } catch (error) {
           setAudioAlertsReady(false);
+          const detail = error instanceof Error ? error.message : 'Unknown playback error.';
+          setErrorBanner(`Audio alert playback failed: ${detail} Tap Resume Alerts to retry.`);
         }
       });
   }, []);
