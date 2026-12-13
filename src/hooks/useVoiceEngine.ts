@@ -387,9 +387,9 @@ export function useVoiceEngine({
       const voices = window.speechSynthesis.getVoices();
 
       const maleHint =
-        /\\b(male|daniel|arthur|george|oliver|david|mark|ryan|guy|alex|fred|thomas|dmitri|yuri|ivan|wei|yunxi|tarik|majed|rishi|prabhat)\\b/i;
+        /\b(male|daniel|arthur|george|oliver|david|mark|ryan|guy|alex|fred|thomas|dmitri|yuri|ivan|wei|yunxi|tarik|majed|rishi|prabhat)\b/i;
       const femaleHint =
-        /\\b(female|samantha|victoria|karen|zira|aria|jenny|serena|kate|amelie|audrey|thomasina|mei|ting|xiaoxiao|milena|salma|laila|sara|neerja|heera)\\b/i;
+        /\b(female|samantha|victoria|karen|zira|aria|jenny|serena|kate|amelie|audrey|thomasina|mei|ting|xiaoxiao|milena|salma|laila|sara|neerja|heera)\b/i;
       const matchesGender = (v: SpeechSynthesisVoice) => {
         if (!persona.webSpeechGender) return true;
         if (persona.webSpeechGender === 'male') {
@@ -794,7 +794,6 @@ export function useVoiceEngine({
             `Browser audio playback failed: ${reason}. Browser speech fallback also failed: ${fallbackMessage}`
           );
         }
-      }
       }
     },
     [
