@@ -251,7 +251,7 @@ export default function App() {
     if (!context) {
       setAudioAlertsReady(false);
       setErrorBanner(
-        'The iPad browser audio output did not start. Keep Jarvis in the foreground and tap Resume Alerts to try a fresh audio session.'
+        'The browser audio output did not start. Keep Jarvis in the foreground and tap Resume Alerts to try a fresh audio session.'
       );
       return;
     }
