@@ -1,63 +1,81 @@
-# WebUI Architecture
+# Dynamic WebUI Architecture
 
-Jarvis uses one shared WebUI renderer for every agent provider and MCP integration. Agents select a typed view and provide verified, tool-backed data; the frontend owns layout, styling, interactions, tab lifecycle, and resource cleanup.
+The Dynamic WebUI is Jarvis's structured presentation layer inside the Console. Agent providers share one renderer and one view registry; they do not define provider-specific frontend layouts.
 
 ## Responsibilities
 
-- `src/types/assistant.ts` defines the discriminated `WebUiPayload` contract.
-- `server/agentOrchestrator.ts` publishes the `present_webui` tool schema and validates incoming payloads before they reach the browser.
-- `src/webui/registry.ts` is the catalog of supported view kinds and the canonical dashboard shortcut registry.
-- `src/webui/tabs.ts` owns stable tab identity, the pinned homepage invariant, de-duplication, tab limits, and close-selection behavior.
-- `src/webui/homeFilters.ts` owns pure Home Assistant Area/domain filtering.
-- `src/components/WebUiHomepage.tsx` defines the default landing page, dashboard shortcuts, task shortcuts, and guide entry points.
-- `src/components/SchedulerGuideView.tsx` renders the in-app Scheduler command guide from the homepage. It is deliberately a local homepage subpage, not a new agent-generated WebUI payload kind.
-- `src/components/WebUiTabBar.tsx` renders the pinned homepage and closable view tabs.
-- `src/components/DynamicWebUiStage.tsx` is the shared rendering entry point. Specialized views such as CCTV can delegate to focused components, but should remain inside the same stage and visual token system.
+The agent/orchestration layer decides when a visual view will help and supplies a typed payload. The server validates/normalizes the payload, the Console tab manager assigns it a stable tab identity, and the shared frontend renderer selects the view component.
 
-## Dashboard access paths
+The WebUI stage can be hidden, split, or wide independently of chat. Tabs remain available when the stage is hidden. The homepage remains pinned; transient views are updated or deduplicated by identity rather than endlessly opening duplicates.
 
-`DASHBOARD_SHORTCUT_REGISTRY` in `src/webui/registry.ts` is the canonical catalog of named dashboards. The WebUI Homepage uses it to distinguish deterministic direct shortcuts from dashboards that still need agent-led aggregation through remote MCP tools.
+## Supported view kinds
 
-- Direct shortcuts currently open CCTV, Smart Home, and Host Telemetry without invoking an AI provider. Smart Home and Host Telemetry call their existing MCP tools directly; CCTV opens the existing dynamic camera viewer.
-- Proxmox, Docker, and Media Stack remain agent-powered because their live data aggregation depends on the connected Homelab and Media Stack MCP tool contracts. Do not replace this with guessed tool names or incomplete dashboard data.
-- Voice and chat remain fully supported. The Agent Engine receives the same dashboard registry names and view kinds, gathers live data, and uses the existing `present_webui` contract.
+The current view registry in `src/webui/registry.ts` is authoritative.
 
-Direct navigation is an efficiency path, not a change to Jarvis's voice-first command-console identity. Voice and chat commands such as "go wide" are layout commands for the overall WebUI and must not be interpreted as CCTV camera-grid settings; the agent uses `browser_control` with `set_webui_layout` for those requests.
-
-## In-app guides
-
-The homepage includes a Guides & Documentation section. The Scheduler Guide opens as a local subpage with command examples and explanatory notes, and returns to the homepage without creating a closable WebUI tab. Its content is also maintained in `docs/scheduler-guide.md`.
-
-The Scheduler Guide currently labels all scheduler interactions as planned. It must not imply that timers, alarms, reminders, recurring schedules, or scheduled Home Assistant actions are operational until the corresponding backend and delivery behavior has been implemented and verified.
-
-## View selection
-
-Use the existing typed view contracts rather than creating an agent-specific page:
-
-| User intent | Shared view |
+| Kind | Purpose |
 | --- | --- |
-| Cameras and live surveillance | `cctv_viewer` |
-| Lights, switches, sensors, and Area controls | `home_dashboard` |
-| Proxmox, Docker/container inventory, host telemetry, or Media Stack summaries | `analytics_dashboard` |
-| Routes and geographic context | `tactical_map` |
-| Repository files | `code_workspace` |
-| Structured reports | `briefing_page` |
-| YouTube and preflight-checked webpages | `web_embed` |
+| `home_dashboard` | Live Home Assistant entities, Area filters, sensors, and supported controls. |
+| `tactical_map` | Grounded locations, routes, and spatial context. |
+| `analytics_dashboard` | Reusable KPI, chart, and inventory-table presentation for host, Proxmox, Docker, and Media Stack data. |
+| `code_workspace` | Repository/workspace file content and command output supplied by connected tools. |
+| `briefing_page` | Structured text summaries, sections, and suggested actions. |
+| `incident_report` | Sentinel report with evidence, finding statuses, and recommended checks. |
+| `web_embed` | A preflight-inspected webpage or a selected YouTube video. |
+| `cctv_viewer` | Dynamic Home Assistant camera inventory, HLS feeds, still frames, and camera focus. |
 
-For infrastructure dashboards, provide live KPIs and an inventory table in `analytics_dashboard`. Do not invent resource names, statuses, capacities, measurements, or counts. The view title should identify the subject (for example, Proxmox Dashboard or Docker Dashboard).
+A view's presence in the registry means the renderer supports the shape; it does not mean all data sources required to populate it are configured.
 
-For Home Assistant, obtain the live entity list first. `areaFilter` must match an exact Area name returned by Home Assistant; `entityTypeFilter` is `all`, `lights`, or `switches`. Filtering is case-insensitive and read-only. Device controls and smart-plug confirmation remain server-validated.
+## Homepage shortcuts
+
+The current homepage has these built-in shortcuts:
+
+| Shortcut | Mode | Data source |
+| --- | --- | --- |
+| CCTV Surveillance | Direct | Home Assistant camera inventory and Jarvis HLS proxy. |
+| Smart Home | Direct | Home Assistant entity snapshot. |
+| Host Telemetry | Direct | Jarvis runtime metrics. |
+| Proxmox | Agent-powered | Connected Homelab MCP tools. |
+| Docker | Agent-powered | Connected Homelab MCP tools. |
+| Media Stack | Agent-powered | Configured Media Stack MCP tools. |
+
+Additional homepage/task shortcuts can create maps, inspect files, search videos, or present a webpage. Agent-powered dashboards require the corresponding service to be connected and should display only values returned by that service.
+
+## Payload and registry relationship
+
+Payload types live in `src/types/assistant.ts`; view labels, descriptions, and grouping live in `src/webui/registry.ts`. The registry is used to keep navigation labels and view discovery consistent. Dashboard shortcuts are declared next to the view registry.
+
+When adding a view:
+
+1. Add the discriminated payload type.
+2. Add a registry entry with a short user-facing label, description, and group.
+3. Implement the shared renderer/component.
+4. Add tab identity and update behavior.
+5. Add tests for payload handling, deduplication, and relevant view behavior.
+6. Update the user and architecture documentation.
+
+Do not add a different layout for each AI engine. The data should be tool-backed and normalized before the shared renderer receives it.
 
 ## Tab lifecycle
 
-The homepage is always the first tab and cannot be closed. View tabs are opened or focused by stable identity; repeated requests refresh an existing tab rather than creating duplicates. Closing an active tab selects the closest remaining tab, falling back to the homepage. The collection is bounded to avoid unbounded UI growth. Hiding the WebUI does not discard its tabs.
+The pinned homepage is stable. Other tabs are identified by stable payload identity when available; repeated reports or views can update an existing tab rather than duplicating the same context. Closing or selecting a tab does not change the underlying service state.
 
-CCTV streams are resource-bearing: the viewer must unmount when its tab is inactive or the stage is hidden so stream sessions are released. A view's own close action closes its tab rather than hiding the entire WebUI.
+The Console listens for Sentinel and Scheduler events separately from ordinary agent messages. A Sentinel incident report is presented as a dedicated `incident_report` view; the chat event is a concise notification. The complete evidence report remains in the report tab.
 
-## Maintenance rules
+## Embed trust and browser distinction
 
-1. Add new view kinds to the payload type, registry, server schema/parser, renderer, and tests together.
-2. Keep parsing/validation on the server and rendering/state transitions on the client.
-3. Put reusable transformations in pure modules under `src/webui/`; test those without React.
-4. Keep presentation components focused and data-driven. Avoid adding another parallel tab history or provider-specific dashboard implementation.
-5. Update this document and the Dynamic WebUI skill whenever the contract or lifecycle changes.
+A webpage payload is not assumed embeddable. Jarvis calls `web_inspect_url` against the exact requested URL before deciding whether it can present an iframe or should fall back to a browser-tab handoff. A successful `present_webui` response means the view was prepared and preflight succeeded; it does not prove that the cross-origin browser page visibly rendered.
+
+A YouTube embed must use a video ID returned from the YouTube search tool. A webpage embed is different from Browser Control and Playwright.
+
+## CCTV resource lifecycle
+
+CCTV is rendered through the shared WebUI but streams are server-proxied. The browser obtains an opaque session identifier and Jarvis-local HLS playlist URL; the backend keeps Home Assistant's stream credentials server-side. Players release sessions on unmount/pagehide and use bounded reconnect behavior after transient failures. See [CCTV Guide](cctv-guide.md).
+
+## Maintenance invariants
+
+- Keep payload types and view registry in sync.
+- Use the shared renderer across all AI providers.
+- Do not invent dashboard telemetry; show source-backed values and label unavailable data.
+- Preserve stable IDs used for tab deduplication and view updates.
+- Keep browser embeds subject to exact-URL preflight.
+- Keep privileged data-source connections and secrets on the server.

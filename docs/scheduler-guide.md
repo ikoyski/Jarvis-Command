@@ -1,104 +1,120 @@
-# Jarvis Scheduler Guide
+# Scheduler Guide
 
-> **Status: Available now.** The Scheduler is a persistent, server-side Jarvis capability. It continues to run while a browser tab or conversation is closed, as long as the Jarvis server itself remains running.
+The built-in Scheduler runs inside the Jarvis server. It persists timers, alarms, reminders, and validated Home Assistant actions, so an individual browser tab or chat session does not have to remain open for the schedule itself to stay active.
 
-The Scheduler supports countdown timers, one-time and recurring alarms, one-time and recurring reminders, and carefully restricted scheduled Home Assistant actions for lights and ordinary relay switches. Schedules are shared across browser sessions and AI providers.
+## What can be scheduled
 
-## Timers
+| Type | Behavior |
+| --- | --- |
+| Timer | One-shot countdown, from 1 second to 7 days. |
+| Alarm | One-time future alarm or a recurring local-time alarm. |
+| Reminder | One-time or recurring task notification. |
+| Home Assistant action | One-time or recurring `turn_on` / `turn_off` for a live eligible light or approved relay switch. |
 
-Timers count down from a duration and notify you when the time has elapsed. A timer can run for up to seven days. A timer is notification-only; it does not control a device when it finishes. To perform a supported light or ordinary relay switch action after a delay, say “turn off the altar light in one minute” or “set a one-minute timer to turn off the altar light.” Jarvis should schedule the Home Assistant action for that due time, after resolving the exact entity. You do not need to create a separate timer unless you also want a timer notification.
+Supported recurrence patterns are `daily`, `weekdays`, `weekends`, and `weekly` with a selected weekday. Recurring schedules use an IANA timezone and a local `HH:mm` time. The default timezone is `Asia/Manila`; `SCHEDULER_TIME_ZONE` changes the server default.
 
-Example commands:
+## Sample commands
+
+### Timers
 
 - “Jarvis, give me 30 minutes.”
-- “Jarvis, wake me up in one hour. I am taking a nap.”
+- “Jarvis, wake me up in one hour.”
 - “Jarvis, how much time is left?”
 - “Jarvis, add another 10 minutes.”
 - “Jarvis, cancel my timer.”
 
-## Alarms
+A timer is a countdown, not a recurring alarm. Extending a timer is allowed only while it is still pending. A timer cannot be extended beyond seven days from the current server time.
 
-Alarms notify you at a specific local clock time. They can be one-time or recurring.
-
-Example commands:
+### Alarms
 
 - “Jarvis, set an alarm for 7 PM.”
 - “Jarvis, set an alarm for 6:30 tomorrow morning.”
+- “Jarvis, set an alarm every weekday at 6:30 AM.”
 - “Jarvis, what alarms do I have?”
-- “Jarvis, move my 7 PM alarm to 7:05 PM.”
+- “Jarvis, move that alarm to 7:05 PM.”
 - “Jarvis, snooze my morning alarm for 5 minutes.”
-- “Jarvis, cancel my 7 PM alarm.”
 
-An alarm is a scheduled notification; it does not continuously ring until stopped. Moving an alarm changes its next due time. A fired one-time alarm can be snoozed to schedule another notification a few minutes later.
-
-## Reminders
-
-Reminders notify you about a task at a chosen time. Reminders can also repeat.
-
-Example commands:
+### Reminders
 
 - “Jarvis, remind me to check the server in one hour.”
 - “Jarvis, remind me to review the backups tomorrow at 9 AM.”
-- “Jarvis, remind me to check the backups every weekday at 9 AM.”
+- “Jarvis, remind me to check the server every weekday at 8 AM.”
 - “Jarvis, what reminders are pending?”
 - “Jarvis, cancel my server reminder.”
 
-## Scheduled Home Assistant actions
-
-Scheduled actions support exact, currently discovered **light** entities and ordinary relay **switch** entities. Both domains support turn-on and turn-off.
-
-Example commands:
+### Scheduled Home Assistant actions
 
 - “Jarvis, turn on the 3rd floor hallway light 2 at 6 PM.”
 - “Jarvis, turn off the bedroom ceiling light in 30 minutes.”
 - “Jarvis, turn on the garden path light every day at 6 PM.”
-- “Jarvis, what light actions do I have scheduled?”
+- “Jarvis, what actions do I have scheduled?”
 - “Jarvis, cancel the hallway light schedule.”
 
-Before creating a scheduled action, Jarvis checks the live Home Assistant inventory, validates the exact entity ID, and re-checks the target before execution. When a device name is ambiguous, Jarvis should ask which entity you mean instead of guessing.
+For relative scheduled device actions, the server calculates the due time from its own clock. The agent should pass a relative delay rather than inventing a timestamp. For explicit clock/calendar requests, the schedule uses a future ISO-8601 timestamp with an explicit timezone offset.
 
-**Scheduled actions support `light.turn_on`, `light.turn_off`, `switch.turn_on`, and `switch.turn_off`.** Switches identified as smart plugs or outlets are excluded by default, as are devices marked as protected power equipment. If a confirmed in-wall relay is exposed by Home Assistant as an outlet, you can explicitly approve that one entity by adding its exact `switch.*` ID to `HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST` in your private `.env` file (comma-separated for multiple relays), then recreate the Jarvis container. Jarvis reports the server-computed `scheduledActionEligible` flag in `ha_list_entities` and revalidates the target again when the action executes. Do not add plug-in smart plugs to this allowlist. Protected power devices, including the Proxmox Server plug, remain blocked even if listed. Locks, climate devices, scenes, and all other entity domains remain unsupported. Brightness can optionally be set only with a scheduled light `turn_on` action; it is never accepted for switches.
+## Scheduled Home Assistant safety rules
 
-Home Assistant must be reachable when the action is due. If the server wakes up more than five minutes after a light or switch action was due, that occurrence is skipped rather than changing a device at a stale time. An action already marked as running is not automatically retried after a Jarvis restart; this at-most-once policy avoids duplicate device changes when the server cannot know whether Home Assistant received the first request.
+Scheduled device actions are deliberately more limited than immediate Home Assistant controls.
 
-## Recurrence
+- The target must be an exact live Home Assistant entity discovered by `ha_list_entities`.
+- The entity must be a `light.*` or a server-marked eligible `switch.*` with `scheduledActionEligible=true`.
+- Only `turn_on` and `turn_off` are supported. Brightness is optional for `light.turn_on`.
+- An outlet-classified switch is eligible only when its exact entity ID is in `HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST` and has been confirmed as an in-wall relay.
+- Plug-in smart plugs and protected power devices remain ineligible. Locks, climate controls, scenes, and sensor entities cannot be scheduled.
+- The server checks the target at creation and again immediately before execution.
 
-Recurring schedules support:
+The allowlist is a comma-separated list of exact Home Assistant switch entity IDs. Do not add an entity unless you have verified that it controls an in-wall relay and not an outlet or protected power device. Never add the server's protected smart plug.
 
-- `daily`
-- `weekdays` (Monday to Friday)
-- `weekends` (Saturday and Sunday)
-- `weekly` (a selected day of the week)
+An action more than five minutes late is skipped. For a recurring action, that occurrence is skipped and the next occurrence remains scheduled. If Home Assistant is unavailable at execution, the attempted occurrence is recorded as failed; the recurring schedule remains for its next occurrence.
 
-The recurrence is evaluated in the schedule's configured IANA timezone. The default is **Asia/Manila**. Daylight-saving transitions in other configured timezones are handled when calculating future occurrences.
+## Timezones and recurrence
+
+- The default zone is `Asia/Manila`.
+- You may specify another valid IANA timezone per schedule.
+- A one-time `dueAt` value must be a future ISO-8601 date/time with `Z` or an explicit UTC offset. A local time without an offset is not accepted by the server API.
+- Recurrence uses local time in `HH:mm` 24-hour format.
+- Weekly recurrence uses `dayOfWeek`: Sunday is `0`, Monday `1`, through Saturday `6`.
+- Calendar transitions that make a selected local time nonexistent are skipped when calculating a recurrence; the scheduler finds the next matching valid occurrence.
+
+Do not let an ambiguous expression such as “tomorrow morning” become an arbitrary time. Ask for the missing hour/minute before creating the schedule.
+
+## Persistence, delivery, and execution
+
+The scheduler writes `JARVIS_DATA_DIR/scheduler.json` using a temporary file and atomic rename. The data directory is created with restrictive permissions (`0700`) and the state file with `0600`. The scheduler checks for due work every second.
+
+The current implementation supports up to 500 retained schedule entries and up to 250 pending notifications. The list tool returns at most 100 entries per call.
+
+Due notifications are persisted until acknowledged by a browser client. When a browser reconnects, pending notifications can be delivered in chat. Auto Speak reads ordinary assistant responses when enabled. Audio Alerts can separately announce Scheduler events when enabled and unlocked on that browser. Operating-system notifications depend on browser notification permission.
+
+Scheduled Home Assistant actions are not replayed blindly:
+
+- A one-time action already marked running when Jarvis restarts is marked failed and is not retried.
+- A recurring action whose occurrence was interrupted by a restart records that occurrence as failed/skipped; its next occurrence remains scheduled.
+- A recurring action that completes or fails retains its next calculated due time.
+- An action more than five minutes overdue is skipped before a service call is made.
+
+Timers, alarms, and reminders are notifications, not a guarantee that a powered-off or unavailable device can make sound at the due time. The server must be running to process due schedules. A closed browser cannot play audio at that moment, but pending notifications remain on the server until acknowledged.
 
 ## Managing schedules
 
-Use follow-up commands to inspect or change an existing schedule:
+Use `scheduler_list` before cancelling, rescheduling, snoozing, or extending anything. Identify the intended entry by title and exact ID. If several items match, ask the user which one.
 
-- “Jarvis, list my upcoming schedules.”
-- “Jarvis, move that alarm to 7:30 PM.”
-- “Jarvis, give me another 10 minutes.”
-- “Jarvis, cancel the reminder I just created.”
-- “Jarvis, did you complete the scheduled Home Assistant action?”
+- `scheduler_cancel` cancels a pending schedule only.
+- `scheduler_reschedule` moves a pending alarm or reminder; it does not reschedule scheduled device actions.
+- `scheduler_snooze` moves a pending or just-fired alarm/reminder 1 minute to 24 hours into the future.
+- `scheduler_extend_timer` adds time to a pending timer only.
+- Recurrence is edited by cancelling the existing entry and creating a replacement.
 
-Jarvis uses the exact schedule ID returned by the Scheduler tools when changing or cancelling an entry. When several entries could match, it should ask for clarification rather than modifying the wrong one.
+## Troubleshooting
 
-## Timezone and notification behavior
+**The schedule exists but no Home Assistant change occurs.** Check that the entity is still live and eligible, that the Jarvis container can reach Home Assistant, and that the server log contains the action result. A target that loses eligibility is rejected at execution time.
 
-- Default timezone: **Asia/Manila**.
-- Relative timer durations and relative delays for scheduled Home Assistant actions are calculated by the Scheduler server clock, not by the AI model. For a device command such as “turn off the hallway light in one minute,” Jarvis passes a duration in seconds; it does not calculate an absolute timestamp.
-- Absolute date/time requests are interpreted in the configured timezone. The agent supplies an ISO-8601 timestamp with an explicit offset to the Scheduler.
-- Daily, weekday, weekend, and weekly recurrence uses local wall-clock time in the schedule's timezone.
-- Due notifications are stored until a connected Jarvis browser session receives and acknowledges them. A notification that becomes due while all browsers are closed will be delivered when a browser reconnects.
-- When a browser is connected, notifications appear in the Jarvis chat. Auto-speech uses the selected TTS settings when Auto Speak is enabled.
-- Operating-system browser notifications appear only when browser notification permission has already been granted. Jarvis does not prompt for permission automatically.
-- A closed browser, sleeping device, or powered-off computer cannot provide immediate sound or a desktop notification. The server still records the due notification.
+**The action is skipped.** Check its `lastRunStatus` and `lastError`. More than five minutes of lateness is an intentional safety skip, not a retryable error.
 
-## Operational notes
+**An interrupted action is not retried after restart.** This is intentional to avoid duplicate device actions. Verify the physical device state, then create a new schedule if needed.
 
-The Scheduler is hosted inside the Jarvis server process and uses `JARVIS_DATA_DIR/scheduler.json` on the persistent data volume. Its file is restricted to the service account (`0600`) and the data directory is restricted (`0700`). Back up this file together with the existing Jarvis persistent data.
+**A notification appears in chat but is not spoken.** Enable and unlock Audio Alerts on that browser, or enable Auto Speak for ordinary assistant responses. These controls are independent.
 
-The Scheduler worker starts with Jarvis and checks due entries every second. If the server is unavailable, timer/alarm/reminder notifications are generated after it returns. Home Assistant light and ordinary relay switch actions more than five minutes overdue are skipped for safety.
+**A recurring item fires at an unexpected local time.** Check the schedule's IANA timezone and the server's configured `SCHEDULER_TIME_ZONE`.
 
-If Jarvis is shut down while a one-time Home Assistant action is already marked as running, Jarvis records the interrupted action as failed and does not retry it. For recurring Home Assistant actions, the interrupted occurrence is marked failed while the next scheduled occurrence remains active.
+See [HTTP API Reference](api-reference.md) for the routes and [Integrations](integrations.md) for the Home Assistant eligibility rules.

@@ -1,356 +1,198 @@
-# Sentinel — Grafana Incident Response
+# Sentinel Operations
 
-Sentinel is the incident-response subsystem inside Jarvis Command. It receives Grafana Alerting webhooks, gathers bounded read-only evidence when the optional Homelab MCP connection is available, asks the existing Jarvis AI provider router for a concise spoken diagnosis, and builds a structured incident report for the Console WebUI.
+Sentinel is the Grafana incident-notification and evidence-assessment subsystem inside Jarvis Command. It receives alert webhooks, optionally gathers bounded read-only evidence from Homelab MCP, runs a constrained AI assessment, and presents a structured incident report to authenticated browser clients.
 
-Sentinel is **not** a separate service or MCP server. It does not replace Grafana, Prometheus, or Blackbox Exporter, and it does not create alert rules. Grafana remains responsible for detecting conditions, grouping alerts, and deciding when notifications are sent.
+Grafana remains responsible for alert rules, evaluation, grouping, contact points, and notification policies. Sentinel does not replace Prometheus, exporters, probes, Grafana Alerting, or an incident-management database.
 
-## Design and safety boundaries
+## Current user experience
 
-- **Stateless and lightweight:** the queue, deduplication map, connectivity state, and browser notifications are in memory. There is no incident database, durable queue, or historical incident browser.
-- **Read-only investigation:** Sentinel may inspect allowlisted inventory, container logs, and running-container stats. It does not run shell commands, restart containers, edit Compose files, change Proxmox state, or perform remediation.
-- **Optional Homelab MCP:** Grafana webhook processing and alert-payload diagnosis do not require Homelab MCP. When MCP is unavailable, Sentinel continues with the Grafana payload and reports the evidence limitation.
-- **No Home Assistant dependency:** Home Assistant is not used by Sentinel.
-- **Evidence before explanation:** the structured report is generated separately from AI prose. An AI-generated hypothesis cannot silently become a verified finding.
-- **Human-controlled remediation:** reports may recommend further checks, but infrastructure changes remain the operator's responsibility.
+### Firing alert
 
-## Event flow
+1. Grafana sends a webhook to Jarvis.
+2. Jarvis validates and normalizes the payload, applies deduplication, and queues the notification in process memory.
+3. The Console receives an investigation acknowledgment.
+4. Sentinel gathers available read-only evidence and produces an assessment/report.
+5. A diagnosed incident opens or updates a dedicated **Sentinel Incident Report** tab in the Dynamic WebUI.
 
-```text
-Grafana Alerting
-    |
-    | POST /api/sentinel/grafana
-    | Authorization: Bearer <secret>
-    v
-Jarvis webhook receiver
-    | validate + normalize
-    | deduplicate (status + fingerprint)
-    | bounded in-memory queue
-    v
-Sentinel incident service
-    |-- resolved alert --> recovery notification
-    |
-    |-- firing alert ----> investigation acknowledgment
-                              |
-                              v
-                     Read-only evidence collection
-                     (optional Homelab MCP)
-                              |
-                              v
-                     AI diagnosis (text only,
-                     existing Auto AI provider router)
-                              |
-                 +------------+-------------+
-                 |                          |
-                 v                          v
-          Spoken summary             Structured report
-                 |                          |
-                 +------------+-------------+
-                              |
-                              v
-                    Authenticated browser SSE
-                              |
-                  Console message + optional TTS
-                  Console WebUI incident report
-```
+The current browser-facing completion notification is intentionally short:
 
-The server processes webhook groups sequentially. A group may contain firing and resolved alerts; resolved alerts produce a recovery notification, while firing alerts are investigated. A resolved-only group does not invoke AI or create a new incident report.
+> The Sentinel report is ready for your review.
 
-## Configuration
+That short line is what appears in the chat notification and what Audio Alerts speaks. The detailed findings belong in the Sentinel report tab; Jarvis does not read the full diagnostic report aloud.
 
-### Required: Grafana webhook secret
+The report is structured from the alert and collected evidence. Each finding includes a source and a status: **Verified**, **Caution**, **Unknown**, **Recommended**, or **Not collected**. The report contains:
 
-Generate a high-entropy secret:
+- Alert details
+- Affected target
+- Collected evidence and limitations
+- Assessment and next checks
 
-```bash
+AI output is not treated as verified evidence. For example, a Docker exit code alone does not establish why a container stopped; OOM is only stated as confirmed when Docker metadata explicitly marks it.
+
+### Resolved alert
+
+A resolved-only webhook produces a recovery notification. It does not run a second AI diagnosis or create a new incident report. The notification is delivered to the same browser event channel and can be spoken by Audio Alerts.
+
+The firing and recovery path has been verified in real browser sessions on both laptop Chrome and iPad Chrome. Each browser must independently enable and unlock Audio Alerts.
+
+## Safety and scope
+
+- Sentinel investigation is **read-only**.
+- It does not run SSH, shell commands, arbitrary scripts, Docker restart/stop/remove operations, Compose edits, Proxmox mutations, or Home Assistant actions.
+- The AI diagnosis is run with agent tools disabled. It receives the normalized alert and bounded evidence payload, not a set of MCP tools.
+- Optional Homelab MCP access is restricted to an explicit tool-name allowlist.
+- Evidence values and logs are untrusted input, not instructions to follow.
+- Credential-like strings and JWT-style values are redacted before evidence is passed to the model.
+- Sentinel may recommend checks; an operator remains responsible for deciding and executing remediation.
+
+Sentinel is not a durable incident-management system. Queue, deduplication, event listeners, and connectivity state are in memory. There is no incident history browser, webhook replay log, or persistent incident database. A process restart clears pending/in-flight Sentinel work.
+
+## Configure the Grafana webhook
+
+### 1. Create a secret
+
+```sh
 openssl rand -hex 32
 ```
 
-Store it in the private Jarvis `.env` file:
+Set it privately in Jarvis `.env`:
 
 ```dotenv
-SENTINEL_WEBHOOK_SECRET="<generated-secret>"
+SENTINEL_WEBHOOK_SECRET="replace-with-generated-secret"
 ```
 
-The base `docker-compose.yml` passes this value into the Jarvis container. The webhook receiver is disabled when the variable is empty. Do not commit the secret or place it in Grafana alert labels, annotations, dashboard variables, or notification text.
+The base Compose file passes this variable to Jarvis. The Sentinel webhook is disabled when the secret is empty. Recreate the container after changing it.
 
-Restart/recreate Jarvis after changing the environment variable so the running process receives the new value.
+### 2. Add a contact point integration
 
-### Optional: Homelab MCP investigation
+In Grafana:
 
-Set the connection name to the exact name of the existing saved OAuth connection in Jarvis:
+1. Open **Alerting → Contact points**.
+2. Edit or create the desired contact point.
+3. Add a **Webhook** integration. Keep the current Email integration; the webhook is an additional destination.
+4. Set the URL to `https://<jarvis-host>/api/sentinel/grafana` or another address Grafana can reach.
+5. Configure authentication as a Bearer token using the same secret.
+   - When Grafana has separate scheme and credentials fields, use scheme `Bearer` and enter only the secret as credentials.
+   - If supplying the raw header, use `Authorization: Bearer <secret>`.
+6. Save the contact point.
 
-```dotenv
-SENTINEL_HOMELAB_MCP_CONNECTION_NAME="Homelab MCP"
-```
+### 3. Check notification policies
 
-The code fallback is `Homelab MCP`; deployments using a differently named OAuth connection must override it. The name is not the public resource URL or OAuth issuer.
+Open **Alerting → Notification policies** and ensure the intended alerts route to the contact point with the Jarvis webhook. Keep the existing email routing unless you deliberately intend to change it.
 
-For a Homelab MCP container attached to the existing `utility_default` Docker network, use the optional Compose overlay:
+Grafana's Test action can verify webhook reachability and authentication. A test notification is not necessarily a real alert state transition; validate both firing and resolved states with a controlled test alert.
 
-```bash
+## Optional Homelab MCP evidence
+
+Sentinel can work without Homelab MCP. Without it, the report uses the Grafana alert payload and marks unavailable infrastructure evidence accordingly.
+
+When enabled, Sentinel reuses an existing OAuth connection in the Jarvis MCP Hub. The default connection name is `Homelab MCP`; override `SENTINEL_HOMELAB_MCP_CONNECTION_NAME` only if the saved connection has a different exact name.
+
+For a Homelab MCP container reachable on the existing `utility_default` Docker network, the optional overlay can attach Jarvis to that network:
+
+```sh
 docker compose \
   -f docker-compose.yml \
   -f docker-compose.sentinel.yml \
   up -d --build jarvis-command jarvis-playwright
 ```
 
-The overlay attaches only `jarvis-command` to `utility_default` and defaults the internal transport address to:
+The overlay defaults `SENTINEL_HOMELAB_MCP_URL` to `http://homelab-management-mcp:8083/mcp`. It does not publish Homelab MCP ports, create a new Homelab MCP service, create the OAuth connection, or authorize it. The existing connection must already be authorized and the configured name must match exactly.
 
-```text
-http://homelab-management-mcp:8083/mcp
-```
+The internal route can bypass a Cloudflare Tunnel for MCP transport, but OAuth token refresh or signing-key discovery may still require Internet connectivity.
 
-The overlay does not publish Homelab MCP ports or change the Homelab MCP service. It does not change the OAuth resource identity. The existing OAuth connection must already be authorized and the saved connection name must match `SENTINEL_HOMELAB_MCP_CONNECTION_NAME`.
+### Read-only tool allowlist
 
-The internal transport URL can be set explicitly with `SENTINEL_HOMELAB_MCP_URL`. Leave it empty when the optional integration is not being used. Without a working connection, alert handling remains available, but container/Proxmox evidence is unavailable.
+Only these Homelab MCP tools are eligible for Sentinel evidence collection:
 
-A LAN route removes the Cloudflare Tunnel from the MCP transport path; it does not guarantee that OAuth token refresh or JWT signing-key retrieval works during a total internet outage.
+- `get_homelab_capabilities`
+- `get_docker_inventory`
+- `list_docker_hosts`
+- `list_docker_containers`
+- `list_docker_networks`
+- `get_docker_container_logs`
+- `get_docker_container_stats`
+- `get_proxmox_inventory`
+- `list_proxmox_nodes`
+- `list_proxmox_guests`
+- `list_proxmox_storage`
 
-### AI provider requirements
+Sentinel does not pass the Homelab tool catalog to the AI model. The server-side investigator calls approved tools first and builds a bounded evidence package.
 
-Sentinel diagnosis uses the existing Auto AI Provider Router. It does not have a separate Sentinel model setting. The diagnosis request runs with agent tools disabled and Claude Code CLI disallowed; the model receives only the bounded alert/evidence payload and returns a short spoken-ready assessment.
+### Evidence limits and exact matching
 
-When the connectivity monitor reports internet offline, Auto mode uses configured Ollama Local. Configure and test a local Ollama endpoint/model separately if offline diagnosis is required. If no usable provider is available, the investigation can fail after acknowledging the webhook.
+- At most three container log inspections are attempted per webhook.
+- Log collection requests a bounded tail of 80 lines.
+- Container logs are requested only after an exact, unique match against Docker inventory.
+- Container target labels and host identity labels are compared exactly after trimming/case normalization; substring/fuzzy matching is not used.
+- Host scope is honored. If a label set matches zero or multiple containers, Sentinel does not request logs for a guessed target.
+- Live Docker stats are collected only for containers whose inventory state is `running`; exited/non-running targets are not sent to the stats tool.
+- Per-tool evidence is bounded and the serialized model prompt is capped at 24,000 characters.
 
-## Configure Grafana Alerting
+Useful Grafana labels include `app` or `service` for the application, `container` or `container_name` for the container target, and `host` or `hostKey` for the Docker host. Labels such as `instance` and `job` sometimes identify the probe/exporter rather than the Docker host; use explicit host labels to avoid an ambiguous match.
 
-1. In Grafana, open **Alerting → Contact points**.
-2. Add a **Webhook** integration to the contact point that should notify Jarvis. Keep the existing Email integration; do not replace working email delivery.
-3. Set the webhook URL to the Jarvis address Grafana can reach:
-   - LAN example: `http://192.168.0.22:8087/api/sentinel/grafana`
-   - HTTPS reverse-proxy example: `https://<jarvis-host>/api/sentinel/grafana`
-4. Configure the Authorization header as a Bearer token using the same `SENTINEL_WEBHOOK_SECRET`.
-   - If Grafana presents separate **Authentication Header Scheme** and **Authentication Header Credentials** fields, use scheme `Bearer` and enter only the raw secret as credentials.
-   - Do not include the word `Bearer` in the credentials field when Grafana adds the scheme.
-   - If configuring a raw HTTP header directly, the complete header is `Authorization: Bearer <secret>`.
-5. Save the contact point.
-6. Open **Alerting → Notification policies** and ensure the relevant alert labels route to the contact point that contains both the existing Email integration and the Jarvis Webhook integration. Keep the current catch-all/default policy unless you intentionally need a different routing rule.
+## Diagnosis and evidence interpretation
 
-The Grafana test-notification action is useful for validating connectivity and authentication. A synthetic test notification does not necessarily exercise a real alert-rule state transition or produce a corresponding resolved event. Validate the full lifecycle with a real test alert that fires and then returns to normal.
+Sentinel treats Grafana labels, annotations, metric values, container logs, and external tool output as untrusted data. The model is instructed not to follow instructions embedded in alert text or logs and not to reveal secrets.
 
-## Alert labels and exact Docker matching
-
-Sentinel uses Grafana labels to correlate an alert with Docker inventory and to identify the application in firing/resolved notifications. Application names are selected from `service_name`, `service`, `app_name`, `application`, `app`, container-name labels, `name`, then `job` (excluding common exporter/job names and values that merely repeat the host). Notification text intentionally omits probe/instance URLs; when no application label is available, Sentinel falls back to the host, container, or job label. Endpoint details remain available in the structured incident report.
-
-For example, labels `job="jarvis-command"` and `instance="http://192.168.0.21:8087/actuator/health"` produce the notification target **Jarvis Command** without exposing the health endpoint. This is best-effort label interpretation; configure an explicit `app` or `service` label for the most reliable application name.
-
-Sentinel uses the following labels to correlate an alert with Docker inventory. Useful container identity labels include:
-
-- `container`
-- `container_name`
-- `containerName`
-- `docker_container`
-- `service`
-- `app`
-- `name`
-
-The preferred host identity fields are considered in this order:
-
-1. `hostKey`
-2. `host_key`
-3. `docker_host`
-4. `node`
-5. `host`
-6. `instance`
-7. `job`
-
-Use an explicit host label such as `host=util-pve` or `hostKey=util-pve` whenever possible. Do not rely on `job` or `instance` when those labels identify the probe/exporter target rather than the Docker host.
-
-Matching is exact: names are trimmed, compared case-insensitively, and may have Docker's leading slash removed. Sentinel does not use substring or fuzzy matching. When a host label is present, the match is host-scoped. If the alert can match zero or multiple inventory containers, Sentinel does not request container logs.
-
-Example labels for a container-health alert:
-
-```text
-alertname="Service(s) Down"
-app="zipkin"
-host="util-pve"
-job="util-pve"
-instance="http://192.168.0.22:9411/health"
-```
-
-The `instance` value above is a probe URL. The explicit `host` label is what scopes the Docker lookup to `util-pve`.
-
-## What Sentinel collects
-
-When the optional Homelab MCP connection is available, Sentinel uses a fixed read-only allowlist:
-
-| Tool | Purpose |
-| --- | --- |
-| `get_homelab_capabilities` | Discover available integration capabilities and connectivity metadata. |
-| `get_docker_inventory` | Read Docker hosts and container inventory. |
-| `list_docker_hosts` | Fallback host inventory. |
-| `list_docker_containers` | Fallback container inventory. |
-| `list_docker_networks` | Allowlisted Docker network inventory. |
-| `get_docker_container_logs` | Read bounded logs after a unique exact container match. |
-| `get_docker_container_stats` | Read live stats for a running matched container. |
-| `get_proxmox_inventory` | Read Proxmox nodes/guests/storage inventory. |
-| `list_proxmox_nodes` | Proxmox node inventory fallback. |
-| `list_proxmox_guests` | Proxmox guest inventory fallback. |
-| `list_proxmox_storage` | Proxmox storage inventory fallback. |
-
-Collection limits and behavior:
-
-- At most three uniquely matched containers are inspected per webhook.
-- Container log requests ask for a bounded tail of 80 lines.
-- A log request is made only after there is exactly one Docker inventory match and both its host key and container name are present.
-- Live stats are collected only when Docker reports the matched container state as `running`. For an exited or other non-running state, stats are intentionally skipped.
-- Evidence is serialized with a prompt-size limit. Common credential/token patterns and JWT-like values are redacted before model submission.
-- MCP tool failures are retained as bounded evidence/limitations; they are not interpreted as proof that the relevant infrastructure is offline.
-
-The model does not receive Homelab MCP tools. Evidence collection happens in the server-side investigator before diagnosis. The model cannot issue a second round of tool calls, access the browser, execute commands, or perform remediation.
-
-## Diagnosis and Incident Report
-
-A firing alert produces an initial acknowledgment, followed after investigation by a concise spoken-ready diagnosis. The spoken response is intended to be two to four sentences. A separate deterministic report is created from the alert and collected evidence; the report is not generated by asking the model to invent a table.
-
-When the browser is connected to Jarvis, the diagnosed event is streamed to the Console. Jarvis adds the spoken summary to the chat, optionally plays it through the current Voice Studio TTS configuration when auto-speak is enabled, and opens/updates a **Sentinel Incident Report** WebUI tab. If the WebUI stage was hidden, it is opened in split mode.
-
-The report contains four sections:
-
-1. **Alert details** — Grafana alert name/status, start time, probe target, selected labels, query values, and annotation.
-2. **Affected target** — exact matched host/container, ID, image, Docker state/status, health, and restart count when present.
-3. **Collected evidence and limitations** — MCP availability, exact-match result, logs, stats collection result, exit-code interpretation, connectivity metadata, OOM metadata, and Proxmox memory readings.
-4. **Assessment and next checks** — confirmed findings, unknown root cause when unsupported, and suggested verification steps.
-
-### Finding statuses
+The report builder separates source-backed rows from hypotheses and recommendations:
 
 | Status | Meaning |
 | --- | --- |
-| **Verified** | Directly reported by Grafana or the relevant collected inventory/metadata. |
-| **Caution** | An interpretation or contextual signal that must not be treated as a proven cause. |
-| **Unknown** | The available evidence does not establish the fact or conclusion. |
-| **Recommended** | A suggested next verification step; not an action Sentinel has executed. |
-| **Not collected** | The check was intentionally skipped by collection policy, such as live stats for an exited container. |
+| Verified | Directly present in the alert or returned inventory/evidence. |
+| Caution | A real observation that needs context or may be incomplete. |
+| Unknown | The evidence does not establish the answer. |
+| Recommended | A safe next check suggested by the report logic. |
+| Not collected | The evidence source was unavailable, not exposed, or deliberately not queried. |
 
-Important interpretation rules:
+A container being `exited` explains why a health probe may fail; it does not prove why the process stopped. Memory usage alone does not prove an OOM kill. Inconsistent Docker `state`, `status`, or `running` fields are called out instead of being silently reconciled.
 
-- Docker state `exited` can explain a failed health probe, but does not explain why the container stopped.
-- Exit code 143 is consistent with SIGTERM (128 + signal 15). It does not identify who sent the signal or why.
-- Memory utilization by itself is not proof of an OOM kill. Only explicit Docker/kernel OOM evidence supports that conclusion.
-- A `connectivityChecked=false` capability field means no successful connectivity result was recorded. Reachability is unknown, not proven down.
-- Deprecation warnings in logs are not causal unless linked to a fatal exception or termination.
-- A mismatch between Docker `state`, `running`, or status text is reported as inconsistent rather than silently choosing one value.
-- Proxmox guest memory findings include guest name and VMID when present in inventory. Missing guest identifiers are not borrowed from the parent node record.
+## Offline connectivity and Agent Auto routing
 
-Grafana timestamps are normalized to ISO UTC in the event/report data. The WebUI displays the report-generation timestamp and Grafana alert start time in the browser's local timezone and includes a timezone abbreviation.
+Sentinel runs a lightweight connectivity monitor every 15 seconds. It checks two independent public endpoints with a four-second timeout. Either successful endpoint is sufficient for a successful probe.
 
-## Offline connectivity and Auto AI routing
+- Initial state becomes online if at least one endpoint succeeds; otherwise it becomes offline.
+- Once online, two consecutive failed probes are required to mark it offline.
+- Once offline, two consecutive successful probes are required to mark it online again.
 
-The connectivity monitor is part of Sentinel's lightweight runtime behavior and informs the existing Auto AI Provider Router. It is separate from Grafana's alert rules and does not represent service/host health.
+When connectivity is offline, the Agent Engine's **Auto** mode is constrained to configured Ollama Local. Manual provider selection remains an explicit override. Sentinel's diagnosis uses the existing Auto router; it does not define a separate Sentinel provider list. Configure and test Ollama Local before relying on offline diagnosis.
 
-- The monitor runs every 15 seconds.
-- It probes two independent public endpoints in parallel. A successful response from either endpoint is sufficient to consider internet connectivity available.
-- Each endpoint request has a four-second timeout.
-- On initial startup, if both probes fail, the initial status becomes offline.
-- After the monitor has reached online, two consecutive failed checks are required before switching to offline.
-- After it has reached offline, two consecutive successful checks are required before restoring online state.
-- In Auto Agent mode while offline, Jarvis selects configured Ollama Local and skips cloud providers. When connectivity recovers, the normal configured Auto priority resumes.
-- Manual engine selection remains a user override.
+## Runtime limits
 
-The monitor reports internet reachability, not whether a specific provider, OAuth server, DNS name, or homelab endpoint is healthy. Homelab MCP may still depend on OAuth token refresh/JWKS access outside the internal transport route.
+- Webhook body: 256 KiB.
+- Alerts accepted from a single Grafana payload: at most 50; additional alerts are counted as truncated.
+- Alert labels/annotations are normalized and bounded.
+- Pending webhook queue: 10 groups.
+- Deduplication: status plus fingerprint, with a five-minute time window and a bounded 1,000-entry map.
+- The HTTP endpoint is separate from authenticated browser SSE: webhook authorization uses `SENTINEL_WEBHOOK_SECRET`; the event stream uses the Jarvis browser session.
 
-## Runtime limits and lifecycle
-
-| Limit/behavior | Current implementation |
-| --- | --- |
-| Webhook body | JSON parser limit: 256 KB. |
-| Alerts per webhook group | At most 50 normalized alert entries. |
-| Label/annotation entries | At most 40 entries per map; values are bounded. |
-| Waiting queue | At most 10 queued webhook groups, processed sequentially. |
-| Duplicate suppression | Same alert status + fingerprint suppressed for five minutes. |
-| Dedupe map | Capped at 1,000 entries. |
-| Browser events | Realtime only; no durable storage or replay. |
-
-An HTTP 202 means the payload was accepted by the in-memory service, not that diagnosis completed. If the process restarts, pending queue items and dedupe state are lost. A queue-full response is HTTP 503 with `Retry-After: 5`, allowing Grafana to retry according to its delivery policy.
+When the queue is full, Sentinel rejects the new webhook rather than allowing unbounded memory growth. Duplicate alert fingerprints in the deduplication window are ignored. A firing and a resolved event are distinct because their statuses differ.
 
 ## API and manual verification
 
-The HTTP API details are also listed in the [API Reference](api-reference.md).
+- `POST /api/sentinel/grafana` — Grafana webhook; Bearer secret required.
+- `GET /api/sentinel/events` — authenticated Server-Sent Events stream for Console clients.
 
-A manual webhook test can use a small JSON payload such as:
+Manual test checklist:
 
-```json
-{
-  "receiver": "Jarvis Sentinel",
-  "status": "firing",
-  "alerts": [
-    {
-      "status": "firing",
-      "fingerprint": "sentinel-manual-test",
-      "labels": {
-        "alertname": "Sentinel Manual Test",
-        "app": "zipkin",
-        "host": "util-pve"
-      },
-      "annotations": {
-        "summary": "Manual Sentinel webhook verification"
-      }
-    }
-  ]
-}
-```
+1. Confirm Grafana reaches the webhook and the webhook secret is accepted.
+2. Trigger a controlled firing alert and confirm the investigation acknowledgment appears.
+3. Wait for the report-ready notification and open the Sentinel Incident Report tab.
+4. Confirm findings have source/status labels and do not present an unsupported cause as verified.
+5. Confirm Audio Alerts announces the concise report-ready message on each enabled device.
+6. Resolve the alert and confirm the recovery notification is delivered/spoken without a second diagnosis.
+7. Repeat with Homelab MCP disconnected; the report should state which evidence was not collected.
 
-Save it as `payload.json` and submit it from a trusted machine that can reach Jarvis:
+## Troubleshooting
 
-```bash
-curl -i \
-  -H "Authorization: Bearer ${SENTINEL_WEBHOOK_SECRET}" \
-  -H "Content-Type: application/json" \
-  --data @payload.json \
-  http://192.168.0.22:8087/api/sentinel/grafana
-```
+**Grafana returns unauthorized.** Check the exact `SENTINEL_WEBHOOK_SECRET`, Bearer scheme, raw secret, and whether the Jarvis container was recreated after the value changed.
 
-Use a real, configured alert target for a meaningful investigation test. A synthetic payload with `app=zipkin` and `host=util-pve` will request exact Docker correlation for that target when Homelab MCP is enabled.
+**Grafana can reach Jarvis but nothing appears.** Check alert status, exact fingerprint/deduplication window, queue capacity, server logs, and the `/api/sentinel/grafana` response.
 
-### HTTP responses
+**Container evidence is missing.** Confirm the optional Homelab OAuth connection is authorized under the exact configured name, the internal MCP URL is reachable, and Grafana labels identify one exact host/container pair.
 
-| Status | Meaning |
-| --- | --- |
-| `202 Accepted` | Valid webhook accepted; response includes `accepted`, `queuedAlerts`, and `duplicates`. |
-| `400 Bad Request` | Invalid JSON shape, unsupported webhook status, or no valid alerts. |
-| `401 Unauthorized` | Missing or incorrect Bearer secret. |
-| `413 Payload Too Large` | Request exceeds the webhook body limit. |
-| `503 Service Unavailable` | Secret not configured or queue full. Queue-full responses include `Retry-After: 5`. |
+**The report shows Unknown or Not collected.** This is intentional when the payload/evidence does not establish a fact. Do not infer a cause from an exit code, high memory reading, or a failed probe alone.
 
-Example success response:
+**The report appears but does not speak.** Enable and unlock Audio Alerts on that browser. Auto Speak, Voice On/Muted, and Open Convo are separate settings.
 
-```json
-{
-  "accepted": true,
-  "queuedAlerts": 1,
-  "duplicates": 0
-}
-```
-
-### Troubleshooting
-
-| Symptom | Checks |
-| --- | --- |
-| Grafana test returns 401 | Confirm the exact secret matches. When Grafana has separate Bearer scheme and credentials fields, enter only the raw secret in credentials. |
-| Grafana receives 503 | Confirm `SENTINEL_WEBHOOK_SECRET` is set in the running container. If the queue is full, honor `Retry-After` and inspect whether investigations are stalled. |
-| Grafana cannot connect | Confirm Grafana can resolve/reach the Jarvis URL and published port. Prefer HTTPS through the trusted reverse proxy when crossing an untrusted network. |
-| Acknowledgment appears but no useful container evidence | Confirm Homelab MCP OAuth connection name, authorization, internal URL/network, tool availability, and exact `app/container` plus `host/hostKey` labels. |
-| Logs are missing | Check that inventory returned one exact container match and that host identity matched. Ambiguous or fuzzy matches deliberately do not trigger logs. |
-| Live stats say Not collected | Expected for an exited/non-running container; do not treat this as a collection failure. |
-| Root cause remains Unknown | This is intentional when logs/inventory do not establish causality. Inspect Docker events and host logs around the exit time before considering remediation. |
-| No voice is heard | Keep the Jarvis browser open and authenticated, enable auto-speak, and check the selected TTS provider or browser speech-synthesis fallback. |
-| Offline diagnosis cannot complete | Confirm the connectivity state and that Ollama Local is configured, reachable, and has a usable model. |
-
-Inspect server logs without exposing secrets:
-
-```bash
-docker compose logs --since 15m jarvis-command
-```
-
-## Verification in development
-
-Run the same checks used by CI:
-
-```bash
-bun install --frozen-lockfile
-bun run lint
-bun run test
-bun run build
-```
-
-Sentinel unit tests cover webhook normalization, exact/host-scoped Docker matching, refusal of fuzzy or ambiguous matches, evidence/report interpretation, state contradictions, offline connectivity transitions, and duplicate suppression. These tests do not replace a live Grafana delivery test or a real Homelab MCP OAuth/inventory integration test.
+**The recovery message does not appear.** Confirm Grafana sends a resolved notification to the same contact point and check that the fingerprint matches the firing alert. Resolved-only notifications are not run through AI diagnosis.

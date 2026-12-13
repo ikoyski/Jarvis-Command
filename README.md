@@ -1,162 +1,141 @@
 # Jarvis Command
 
-Jarvis Command is a voice-first AI command console built with React, TypeScript, Vite, and Express. It combines configurable AI-agent routing, voice personas and independent speech-provider routing, an MCP Hub, managed browser automation, and a structured Dynamic WebUI stage.
+**A self-hosted AI command console for voice, connected tools, automation, and operational visibility.**
 
-## Capabilities
+Jarvis Command brings several AI engines and connected systems into one browser-based workspace. It is designed for people who want to run an assistant against their own services while retaining control over which providers, tools, and actions are available.
 
-- **Voice console** — Push-to-Talk and Open Convo interaction, adaptive voice-activity detection, optional configurable wake-phrase filtering (custom assistant name and aliases), 11 voice personas, and a Custom Voice Designer. Wake-phrase filtering applies while voice capture is active; it is not an idle-state wake-word detector.
-- **Independent speech routing** — Voice Studio supports Auto or manual ElevenLabs/Gemini TTS selection with configurable priority and fallback. Speech recognition currently uses Gemini; browser speech synthesis is the playback fallback. Wake-phrase filtering runs after transcription and before the AI Agent Engine.
-- **AI Agent Engine** — Auto or manual selection across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent. Auto priority is configurable independently of TTS; Sentinel can route Auto mode to Ollama Local during internet outages.
-- **MCP Hub** — Six built-in MCP services, including dynamic Home Assistant entity discovery and controls, a grouped Smart Home WebUI dashboard, and Media Stack MCP for Jellyfin, Sonarr, Radarr, Lidarr, Prowlarr, and qBittorrent. Home Assistant discovery resolves live states and Areas, exposes safe controls for lights/switches, climate and locks, and keeps sensors read-only. Recognized smart plugs require an explicit one-time confirmation before power-off; the Server plug warns that it cuts power to the Proxmox host. Media Stack supports movie/TV/music discovery, Jellyfin client discovery and playback controls, Radarr movie additions, Sonarr series additions, and Lidarr artist additions. Arr additions use the configured root folders and profiles, perform a duplicate check, and require a one-time confirmation code before adding an item and triggering its missing-media search. Download/import queues can be inspected across Sonarr, Radarr, Lidarr, and qBittorrent. The hub also supports user-configured remote MCP connections, OAuth 2.1 + PKCE, direct tool execution, per-server tool discovery, retry controls, and recent tool logs.
-- **Playwright Browser Automation** — Operates websites in a separate managed headless Chromium browser. It is distinct from desktop Browser Control, Web Search, and Web Research.
-- **Browser Control** — Opens supported destinations in the user's desktop browser and controls WebUI visibility; it does not interact with page elements.
-- **Web Search and Web Research** — Tavily search/extract tools plus an agent-managed workflow for multi-query research and synthesis.
-- **Dynamic WebUI** — Collapsible stage for home dashboards, tactical maps, analytics, code workspaces, briefings, YouTube videos, and preflight-checked webpage embeds.
-- **Sentinel** — Stateless Grafana Alerting webhook processing, optional read-only Homelab MCP investigation, evidence-grounded AI diagnosis, and an automatically opened structured Console incident report with voice notifications. Auto AI routing can use Ollama Local during internet outages. See the [Sentinel operations guide](docs/sentinel.md).
-- **Ten visual themes** — Dark and Light lightweight themes, plus Dark v2, Light v2, Matrix, Star Trek LCARS, Stark HUD, StarCraft Terran, Zerg, and Protoss animated themes.
+Jarvis is not one model, one MCP server, or one chat window. It is an application that coordinates distinct capabilities: agent routing, speech, MCP integrations, website automation, structured dashboards, scheduling, CCTV viewing, and Grafana incident notifications.
 
-## Feature boundaries
+- **Project site:** https://pages.ikoyski.top/Jarvis-Command/
+- **Repository:** https://github.com/ikoyski/Jarvis-Command
+- **Deployment:** Docker Compose or a Node.js process
+- **Application:** React, TypeScript, Vite, Express, and MCP
 
-| Feature | Responsibility |
+## What it does
+
+| Area | Current capability |
 | --- | --- |
-| AI Agent Router | Selects the model/engine that interprets requests and uses tools. |
-| TTS Router | Selects ElevenLabs or Gemini independently from the AI engine. |
-| Web Search | Retrieves source-backed web results through Tavily. |
-| Web Research | Orchestrates sub-questions, search, extraction, comparison, and synthesis. |
-| Browser Control | Opens a URL in the user's desktop browser or toggles the WebUI. |
-| Playwright | Navigates and interacts with pages in a separate managed browser. |
-| Dynamic WebUI | Renders supported structured content inside Jarvis. |
-| Sentinel | Reacts to Grafana alerts, investigates read-only evidence, diagnoses, and notifies; it does not store incident history or perform remediation. |
+| Agent Engine | Auto priority and fallback, or manual selection across six agent providers. |
+| Voice Studio | ElevenLabs and Gemini TTS routing, 11 voice personas, custom voice styling, Gemini transcription, and optional wake-phrase gating. |
+| MCP Hub | Built-in integrations, remote MCP connections, OAuth 2.1 with PKCE, tool discovery, direct tool execution, and connection controls. |
+| Smart home | Live Home Assistant entity discovery, device controls, scenes, Area-aware dashboards, and protected power-off confirmation. |
+| Scheduler | Persistent timers, alarms, reminders, recurring schedules, and validated scheduled Home Assistant actions. |
+| Media Stack | Jellyfin discovery/playback plus controlled Radarr, Sonarr, and Lidarr additions; Prowlarr and qBittorrent status/queue inspection. |
+| CCTV | Dynamic Home Assistant camera discovery and authenticated HLS viewing. |
+| Browser tools | Desktop Browser Control, a separate managed Playwright browser, Tavily Search/Extract, and a multi-step Web Research workflow. |
+| Dynamic WebUI | Dashboards, maps, code workspaces, briefings, webpage/video embeds, CCTV, and Sentinel incident reports. |
+| Sentinel | Grafana webhook handling, optional read-only Homelab MCP evidence gathering, structured incident reports, recovery notifications, and offline-aware Auto routing. |
 
-These are separate capability paths. Connected MCP tools are shared across the API-based agent engines through Jarvis’s provider-specific tool-calling adapters; Claude Code CLI instead receives a generated MCP configuration and manages its own MCP tool loop. Do not use Playwright as a replacement for Search/Research, or Browser Control as a replacement for website automation.
+The application has ten visual themes: Dark, Light, Dark v2, Light v2, Matrix Mode, Star Trek LCARS, Stark HUD, and StarCraft Terran, Zerg, and Protoss. Dark and Light are the lightweight choices; the other themes use animated presentation.
 
-## Quick start — local development
+## Important capability boundaries
 
-Requirements: Node.js 20+ (Node 22 recommended) and npm.
+Jarvis deliberately keeps similar-looking features separate:
 
-```bash
+- **Agent Engine** chooses the model/engine that reasons about a request and calls tools.
+- **TTS Router** chooses the speech-synthesis provider independently of the agent.
+- **Speech transcription** currently uses Gemini; it is not selected by the TTS Router.
+- **Web Search** retrieves sources through Tavily. **Web Research** coordinates multiple searches, extraction, comparison, and synthesis.
+- **Browser Control** opens a destination in the user's desktop browser; it does not interact with page elements.
+- **Playwright** interacts with websites in a separate managed headless browser.
+- **Dynamic WebUI** presents structured, tool-backed data; it is not a general-purpose browser.
+- **Sentinel investigation** is read-only. It does not share the broader set of device and media actions available to an authenticated Jarvis user.
+
+See [Architecture](docs/architecture.md) for the full system map and [Integrations](docs/integrations.md) for the MCP service boundaries.
+
+## Get started
+
+For a guided installation, see [Getting Started](docs/getting-started.md).
+
+### Local development
+
+Requirements: Node.js 20 or newer (Node.js 22 recommended) and npm.
+
+```sh
 npm install
 cp .env.example .env
-```
-
-Generate the encryption key used for persistent MCP OAuth tokens:
-
-```bash
-openssl rand -base64 32
-```
-
-Set it as `JARVIS_TOKEN_ENCRYPTION_KEY` in `.env`. Add credentials for the providers and integrations you intend to use. For the Gemini agent and transcription, configure `GEMINI_API_KEY`; Gemini TTS has its own dedicated `GEMINI_TTS_API_KEY` and does not fall back to the agent key.
-
-Start the full-stack development server:
-
-```bash
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open http://localhost:3000. Configure only the provider keys and integrations you plan to use. For Gemini Agent and speech transcription, set `GEMINI_API_KEY`. Gemini TTS has its own optional `GEMINI_TTS_API_KEY`; the TTS service does not implicitly reuse the Agent/STT key.
 
-## Docker Compose deployment
+### Docker Compose
 
-The Compose stack contains two services:
+Create a private `.env` file, set the production secrets described in [Getting Started](docs/getting-started.md), then run:
 
-- `jarvis-command`: application, published on host port 8087 and listening on container port 3000.
-- `jarvis-playwright`: separate Playwright MCP worker. Its port is available only within the Compose network and is not published on the host.
-
-The Compose deployment requires a private `.env` containing at least:
-
-- `JARVIS_APP_PASSWORD_HASH` — SHA-256 hash of the application password.
-- `JARVIS_SESSION_SECRET` — at least 32 characters.
-- `JARVIS_TOKEN_ENCRYPTION_KEY` — base64-encoded 32-byte key.
-- `JARVIS_PUBLIC_URL` — exact URL users open, including scheme and published port.
-
-For example, on a LAN, use `http://<server-ip>:8087` (or the HTTPS reverse-proxy URL). Do not use port 87.
-
-Start or update the application and browser worker together:
-
-```bash
-docker compose up -d --build jarvis-command jarvis-playwright
+```sh
+docker compose up -d --build
 ```
 
-To enable the optional same-host Homelab MCP LAN route, first configure `SENTINEL_WEBHOOK_SECRET` in `.env` for Grafana. Then use the additional Compose overlay (the `utility_default` network must already exist):
+The application is published on host port 8087 and listens on port 3000 inside the container. The Playwright worker is internal to the Compose network and does not publish a host port. Set `JARVIS_PUBLIC_URL` to the exact URL users open, including scheme and port.
 
-```bash
-docker compose -f docker-compose.yml -f docker-compose.sentinel.yml up -d --build jarvis-command jarvis-playwright
-```
-
-The overlay does not publish Homelab MCP ports or change the base Compose deployment. See [Security and Operations](docs/security-and-operations.md) for secrets, backups, network controls, browser limitations, and operational checks.
-
-## Project structure
-
-```text
-server.ts                         Express server, auth middleware, HTTP API
-server/sentinel/                  Grafana webhook, investigation and connectivity modules
-server/
-  agentOrchestrator.ts            AI engine routing and MCP/WebUI tool loops
-  authGate.ts                     App password, signed sessions, Origin checks
-  browserControl.ts               Direct desktop browser command resolver
-  geminiClient.ts                 Gemini agent, TTS and STT clients
-  mcpManager.ts                   Built-in/remote MCP clients, Playwright, URL validation
-  oauthManager.ts                  OAuth discovery, PKCE, token refresh and persistence
-  ttsRouter.ts                     Independent ElevenLabs/Gemini TTS router
-src/
-  App.tsx                          Root UI state and navigation
-  components/                      Console, WebUI, voice, MCP and engine views
-  config/                          Theme, voice and wake-phrase configuration
-  hooks/useVoiceEngine.ts           Microphone, VAD and audio playback pipeline
-  types/                           Shared assistant and provider contracts
-tests/core.test.ts                 Unit and security-oriented tests
-docs/                              Architecture, provider, API and operations guides
-.claude/skills/                    Project-specific agent skills
-```
-
-## Development and verification
-
-Available npm scripts:
-
-```bash
-npm run dev       # Express + Vite development server
-npm run lint      # TypeScript typecheck (tsc --noEmit)
-npm test          # Node test runner via tsx
-npm run build     # Vite production build
-npm run start     # Run the Express server
-```
-
-GitHub Actions currently uses Bun with `bun.lock` and runs the typecheck, tests, and production build on pushes and pull requests targeting `main`.
-
-## Project website
-
-The [Jarvis Command project site](https://pages.ikoyski.top/Jarvis-Command/) introduces the main capabilities and Sentinel. See [GitHub Pages publishing](docs/website-publishing.md) for the one-time repository setup.
+For the optional same-network route to a Homelab MCP container on an existing `utility_default` network, see [Sentinel Operations](docs/sentinel.md). The overlay is not required for the normal application.
 
 ## Documentation
 
-- [System Architecture](docs/architecture.md) — Application layers, agent routing, browser boundaries, MCP services, OAuth, WebUI, and voice pipeline.
-- [Provider Routing](docs/provider-routing.md) — AI Auto Router, TTS Auto Router, Web Search, Web Research, and persistence.
-- [HTTP API Reference](docs/api-reference.md) — API routes and request contracts.
-- [Sentinel Operations](docs/sentinel.md) — Grafana webhook setup, optional Homelab MCP, read-only investigation, report interpretation, offline routing, and troubleshooting.
-- [Security and Operations](docs/security-and-operations.md) — Authentication, secrets, URL validation, Playwright safety, Docker operations, and CI.
-- [Claude Code project guidance](CLAUDE.md) — Repository architecture, invariants, and verification requirements.
-- [MCP Integration skill](.claude/skills/mcp-integration/SKILL.md) — Built-in/remote MCP and OAuth implementation guidance.
-- [LAN Docker deployment skill](.claude/skills/lan-docker-deploy/SKILL.md) — Homelab deployment and provider configuration.
-- [Voice Persona Studio skill](.claude/skills/voice-persona-studio/SKILL.md) — Personas, TTS providers, STT, and audio behavior.
-- [Voice Wake Phrase](docs/voice-wake-phrase.md) — Configurable assistant names, transcript gating, session behavior, and idle-state detection limitations.
-- [Dynamic WebUI skill](.claude/skills/webui-stage/SKILL.md) — WebUI schemas, rendering, preflight, and security rules.
-- [WebUI Architecture](docs/webui-architecture.md) — Shared view registry, tab lifecycle, and cross-agent dashboard conventions.
+### Install and use
 
-When changing behavior, update the relevant documentation in the same change. Treat code and tests as authoritative if a document disagrees with the current implementation.
+- [Getting Started](docs/getting-started.md) — prerequisites, secrets, local run, Docker deployment, and first configuration.
+- [User Guide](docs/user-guide.md) — the four workspaces, Console controls, dashboards, and common workflows.
+- [Voice and Audio](docs/voice-and-audio.md) — Voice Studio, TTS, transcription, Auto Speak, Audio Alerts, and personas.
+- [Scheduler Guide](docs/scheduler-guide.md) — timers, alarms, reminders, recurrence, and safe scheduled device actions.
+- [CCTV Guide](docs/cctv-guide.md) — Home Assistant camera setup, filtering, live streams, and troubleshooting.
+- [Integrations](docs/integrations.md) — Home Assistant, Media Stack, workspace tools, search, maps, Playwright, and remote MCP.
+- [Sentinel Operations](docs/sentinel.md) — Grafana, read-only evidence, incident reports, recovery, and limitations.
 
-## Screenshots
+### Technical reference
 
-<img width="1454" height="861" alt="image" src="https://github.com/user-attachments/assets/4a963c9e-cff4-40f9-a130-30b0bd1a3e49" />
-<img width="1455" height="860" alt="image" src="https://github.com/user-attachments/assets/6017b763-befa-4e55-b5be-4f3cdaf637b5" />
-<img width="1454" height="860" alt="image" src="https://github.com/user-attachments/assets/9f05c7be-d7be-4cde-b1d8-037c0bffdeba" />
-<img width="1451" height="860" alt="image" src="https://github.com/user-attachments/assets/f25993ae-0ea4-4818-93b9-386cce7b8123" />
-<img width="1453" height="858" alt="image" src="https://github.com/user-attachments/assets/7fdd5273-a168-49ef-9d74-7f627604e4ac" />
-<img width="1451" height="860" alt="image" src="https://github.com/user-attachments/assets/e6b56b5f-bfc0-4e71-9f9d-e8f066ea69dd" />
-<img width="1453" height="857" alt="image" src="https://github.com/user-attachments/assets/f32ab69b-c65a-4dcb-9249-8762088a4400" />
-<img width="1452" height="862" alt="image" src="https://github.com/user-attachments/assets/1be6e5a6-c956-4f1d-8e79-8e63fb70c6fc" />
+- [System Architecture](docs/architecture.md) — runtime, orchestration, persistence, and service boundaries.
+- [Provider Routing](docs/provider-routing.md) — AI engines, TTS, transcription, Search, and Research.
+- [Dynamic WebUI Architecture](docs/webui-architecture.md) — payload types, view registry, tabs, and resource lifecycle.
+- [System Telemetry and Themes](docs/system-telemetry-theme-architecture.md) — the implemented telemetry model and theme catalog.
+- [Voice Wake Phrase](docs/voice-wake-phrase.md) — local wake detection and its current vocabulary limits.
+- [HTTP API Reference](docs/api-reference.md) — application, scheduler, Sentinel, MCP, and CCTV routes.
+- [Security and Operations](docs/security-and-operations.md) — authentication, secrets, network boundaries, backups, and operational safety.
+- [Website Publishing](docs/website-publishing.md) — how the static project site is built and deployed.
 
+## Development
 
+Available npm scripts:
 
+```sh
+npm run dev       # Express + Vite development server
+npm run lint      # TypeScript typecheck (tsc --noEmit)
+npm test          # Node test runner through tsx
+npm run build     # Vite production build
+npm run start     # Start the Express application
+```
 
+The GitHub Actions CI workflow uses Bun with the committed `bun.lock` and runs the typecheck, tests, and production build on pushes and pull requests targeting `main`.
 
+Core tests cover agent/provider helpers, authentication and URL safety, Home Assistant, scheduler behavior, Media Stack behavior, Sentinel processing, wake phrase handling, and WebUI tab/dashboard logic. Automated tests do not replace testing against real provider accounts, browsers, Home Assistant, Grafana, or media clients.
 
+## Project layout
+
+```text
+server.ts                 Express routes, authentication, SSE, and application startup
+server/agentOrchestrator.ts
+                          AI provider selection and tool orchestration
+server/mcpManager.ts      Built-in and remote MCP connections
+server/oauthManager.ts    OAuth discovery, PKCE, refresh, and persistence
+server/scheduler.ts       Persistent schedule service and MCP tools
+server/mediaStack.ts      Jellyfin and Arr/qBittorrent integrations
+server/cctv.ts            Authenticated Home Assistant camera proxy
+server/sentinel/          Grafana webhook, evidence gathering, diagnosis, reports
+server/ttsRouter.ts       Independent speech-synthesis provider routing
+src/App.tsx               Root application state and workspace navigation
+src/components/           Console, dashboards, MCP Hub, Voice Studio, and themes
+src/webui/                Shared Dynamic WebUI registry and tab helpers
+src/voice/wake/           Local sherpa-onnx wake-word integration
+tests/                    Unit and integration-oriented tests
+docs/                     User, operator, architecture, and API documentation
+.claude/skills/           Project-specific development skills
+```
+
+## Project status and limitations
+
+Provider credentials, account quotas, network access, browser policies, and device capabilities affect what is usable in a particular deployment. “Configured” does not guarantee that an upstream service will accept a request.
+
+Sentinel is intentionally stateless: incident processing, deduplication, connectivity state, and browser event delivery are held in memory. It does not provide a durable incident timeline or automated remediation. Playwright is a separate automation environment, not a security boundary. Scheduled Home Assistant actions use a strict entity allowlist and lateness policy. Read the relevant operational guides before exposing Jarvis beyond a trusted network.
+
+The source code and tests are authoritative when implementation and documentation disagree. Please report documentation or behavior mismatches through the repository issue tracker.
