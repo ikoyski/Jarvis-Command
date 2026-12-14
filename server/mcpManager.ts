@@ -220,15 +220,15 @@ export function validateTrustedInternalHomelabMcpUrl(rawUrl: string): URL {
   }
   if (
     parsed.protocol !== 'http:' ||
-    parsed.hostname !== 'homelab-management-mcp' ||
-    parsed.port !== '8083' ||
+    parsed.hostname !== '192.168.0.27' ||
+    parsed.port !== '8183' ||
     parsed.pathname !== '/mcp' ||
     parsed.username ||
     parsed.password ||
     parsed.search ||
     parsed.hash
   ) {
-    throw new Error('Sentinel internal Homelab MCP must use http://homelab-management-mcp:8083/mcp on the trusted Docker network.');
+    throw new Error('Sentinel internal Homelab MCP must use http://192.168.0.27:8183/mcp on the trusted LAN.');
   }
   return parsed;
 }

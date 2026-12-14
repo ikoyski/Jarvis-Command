@@ -1,5 +1,6 @@
-# Optional LAN integration overlay for deployments that run Homelab MCP
-# on the existing utility_default Docker network.
+# Optional LAN integration overlay for Jarvis on util-pve connecting to
+# Homelab Management MCP on prod-pve. The connection uses the host-published
+# LAN endpoint; the two guests do not need a shared Docker network.
 #
 # Start with:
 #   docker compose -f docker-compose.yml -f docker-compose.sentinel.yml up -d --build
@@ -7,14 +8,5 @@
 services:
   jarvis-command:
     environment:
-      SENTINEL_HOMELAB_MCP_URL: ${SENTINEL_HOMELAB_MCP_URL:-http://homelab-management-mcp:8083/mcp}
+      SENTINEL_HOMELAB_MCP_URL: ${SENTINEL_HOMELAB_MCP_URL:-http://192.168.0.27:8183/mcp}
       SENTINEL_HOMELAB_MCP_CONNECTION_NAME: ${SENTINEL_HOMELAB_MCP_CONNECTION_NAME:-Homelab MCP}
-    networks:
-      - default
-      - utility
-
-networks:
-  default: {}
-  utility:
-    external: true
-    name: utility_default

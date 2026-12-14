@@ -225,18 +225,20 @@ test('Sentinel report flags contradictory Docker state fields', () => {
   assert.equal(finding?.status, 'caution');
 });
 
-test('Sentinel accepts only its fixed internal Docker Homelab MCP address', () => {
+test('Sentinel accepts only its fixed prod-pve LAN Homelab MCP address', () => {
   assert.equal(
-    validateTrustedInternalHomelabMcpUrl('http://homelab-management-mcp:8083/mcp').toString(),
-    'http://homelab-management-mcp:8083/mcp'
+    validateTrustedInternalHomelabMcpUrl('http://192.168.0.27:8183/mcp').toString(),
+    'http://192.168.0.27:8183/mcp'
   );
   for (const url of [
-    'http://192.168.0.22:8083/mcp',
-    'http://localhost:8083/mcp',
-    'https://homelab-management-mcp:8083/mcp',
-    'http://homelab-management-mcp:8084/mcp',
-    'http://homelab-management-mcp:8083/admin',
-    'http://homelab-management-mcp:8083/mcp?debug=1',
+    'http://homelab-management-mcp:8083/mcp',
+    'http://homelab-management-mcp:8183/mcp',
+    'http://192.168.0.22:8183/mcp',
+    'http://192.168.0.27:8083/mcp',
+    'https://192.168.0.27:8183/mcp',
+    'http://192.168.0.27:8184/mcp',
+    'http://192.168.0.27:8183/admin',
+    'http://192.168.0.27:8183/mcp?debug=1',
   ]) {
     assert.throws(() => validateTrustedInternalHomelabMcpUrl(url));
   }
