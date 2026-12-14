@@ -8,5 +8,5 @@
 services:
   jarvis-command:
     environment:
-      SENTINEL_HOMELAB_MCP_URL: ${SENTINEL_HOMELAB_MCP_URL:-http://192.168.0.27:8183/mcp}
+      SENTINEL_HOMELAB_MCP_URL: ${SENTINEL_HOMELAB_MCP_URL:-https://homelab-mcp.ikoyski.top/mcp}
       SENTINEL_HOMELAB_MCP_CONNECTION_NAME: ${SENTINEL_HOMELAB_MCP_CONNECTION_NAME:-Homelab MCP}
