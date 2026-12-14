@@ -219,16 +219,16 @@ export function validateTrustedInternalHomelabMcpUrl(rawUrl: string): URL {
     throw new Error('The internal Homelab MCP URL is invalid.');
   }
   if (
-    parsed.protocol !== 'http:' ||
-    parsed.hostname !== '192.168.0.27' ||
-    parsed.port !== '8183' ||
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'homelab-mcp.ikoyski.top' ||
+    parsed.port !== '' ||
     parsed.pathname !== '/mcp' ||
     parsed.username ||
     parsed.password ||
     parsed.search ||
     parsed.hash
   ) {
-    throw new Error('Sentinel internal Homelab MCP must use http://192.168.0.27:8183/mcp on the trusted LAN.');
+    throw new Error('Sentinel internal Homelab MCP must use https://homelab-mcp.ikoyski.top/mcp through the trusted local HTTPS ingress.');
   }
   return parsed;
 }
