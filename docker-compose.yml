@@ -4,11 +4,11 @@ services:
     container_name: jarvis-command
     restart: unless-stopped
     ports:
-      - "8087:3000"
+      - "127.0.0.1:8088:3000"
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - JARVIS_PUBLIC_URL=${JARVIS_PUBLIC_URL:-http://localhost:8087}
+      - JARVIS_PUBLIC_URL=${JARVIS_PUBLIC_URL:?Set JARVIS_PUBLIC_URL in your private .env file}
       - JARVIS_SESSION_SECRET=${JARVIS_SESSION_SECRET}
       - JARVIS_APP_PASSWORD_HASH=${JARVIS_APP_PASSWORD_HASH:?Set JARVIS_APP_PASSWORD_HASH in your private .env file}
       - JARVIS_DATA_DIR=/data
@@ -41,8 +41,8 @@ services:
         condition: service_started
     volumes:
       - jarvis_data:/data
-    # For LAN-only HTTP, restrict this port to the trusted local network.
-    # Prefer HTTPS via a trusted reverse proxy when exposing beyond the LAN.
+    # The application is loopback-bound on host port 8088; a trusted reverse
+    # proxy should terminate TLS on the browser-facing port and set JARVIS_PUBLIC_URL.
 
   jarvis-playwright:
     image: mcr.microsoft.com/playwright/mcp:latest

@@ -35,7 +35,7 @@ The Dockerfile copies the repository into the image build context. `.gitignore` 
 
 The Compose stack contains:
 
-- `jarvis-command` — Express/React application on container port 3000, published as host port 8087.
+- `jarvis-command` — Express/React application on container port 3000, bound to host loopback as `127.0.0.1:8088`; a trusted reverse proxy owns the browser-facing HTTPS listener.
 - `jarvis-playwright` — separate Microsoft Playwright MCP worker on port 8931, exposed only to the Compose network.
 - `jarvis_data` — persistent volume mounted at `/data`.
 

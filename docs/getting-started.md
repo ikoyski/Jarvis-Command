@@ -117,13 +117,13 @@ Create `.env` in the repository root and set at least:
 - `JARVIS_TOKEN_ENCRYPTION_KEY`
 - `JARVIS_PUBLIC_URL`
 
-For LAN access without a reverse proxy, the public URL must match what users open, for example:
+The supplied Compose file binds the application backend to `127.0.0.1:8088`; it is not directly exposed to other LAN clients. Use a trusted reverse proxy to publish the browser-facing URL and terminate TLS. For example, if the proxy listens on HTTPS port 8087:
 
 ```dotenv
-JARVIS_PUBLIC_URL="http://192.168.1.20:8087"
+JARVIS_PUBLIC_URL="https://jarvis.example.com:8087"
 ```
 
-Do not use port 87. Some browsers treat it as an unsafe port. For HTTPS, set the exact HTTPS origin and hostname that the reverse proxy exposes.
+Set this to the exact origin users enter in their browser. It also determines the OAuth callback URL (`<JARVIS_PUBLIC_URL>/auth/callback`) and whether secure session cookies are enabled. Do not use port 87; browsers such as Chrome treat it as an unsafe port. If you intentionally deploy without a reverse proxy, change the Compose port binding to a trusted interface and keep `JARVIS_PUBLIC_URL` consistent with that direct URL.
 
 Start or update the application and Playwright worker:
 
@@ -131,7 +131,7 @@ Start or update the application and Playwright worker:
 docker compose up -d --build
 ```
 
-The application is published as host port `8087` to container port `3000`. The Playwright worker listens on the internal Compose network at port `8931`; its port is not published on the host.
+The application listens on container port `3000`, bound to host loopback at `127.0.0.1:8088`. The browser-facing HTTPS port is owned by the reverse proxy (8087 in the util-pve deployment). The Playwright worker listens on the internal Compose network at port `8931`; its port is not published on the host.
 
 Useful operational commands:
 
@@ -180,7 +180,7 @@ Sentinel incident queue, deduplication state, connectivity state, and browser ev
 
 ## 9. Troubleshooting first start
 
-**The browser cannot reach Jarvis.** Confirm the host port mapping, reverse proxy, `JARVIS_PUBLIC_URL`, and firewall. Use port 8087 for the supplied Compose mapping, not port 87.
+**The browser cannot reach Jarvis.** Confirm the loopback backend binding (`127.0.0.1:8088`), reverse-proxy listener, `JARVIS_PUBLIC_URL`, and firewall.
 
 **OAuth returns to the wrong URL.** Set `JARVIS_PUBLIC_URL` to the exact public HTTPS URL and ensure the OAuth client allows the callback URL `<JARVIS_PUBLIC_URL>/auth/callback`.
 
