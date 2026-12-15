@@ -214,7 +214,6 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
 // Exact URLs in the JSON route list bypass DNS-based SSRF checks.
 // All other URLs continue through validateExternalUrlWithDns().
 export interface TrustedInternalMcpRoute {
-  name: string;
   url: string;
 }
 
@@ -240,19 +239,16 @@ export function getConfiguredTrustedInternalMcpRoutes(
     }
 
     const route = entry as Record<string, unknown>;
-    const unsupportedKeys = Object.keys(route).filter((key) => key !== 'name' && key !== 'url');
+    const unsupportedKeys = Object.keys(route).filter((key) => key !== 'url');
     if (unsupportedKeys.length > 0) {
       throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} contains unsupported fields: ${unsupportedKeys.join(', ')}.`);
     }
 
-    if (typeof route.name !== 'string' || !route.name.trim()) {
-      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must include a non-empty name.`);
-    }
     if (typeof route.url !== 'string' || !route.url.trim()) {
       throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must include a non-empty URL.`);
     }
 
-    return { name: route.name.trim(), url: route.url.trim() };
+    return { url: route.url.trim() };
   });
 }
 
