@@ -166,9 +166,11 @@ export function buildSentinelIncidentReport(
   const targetUrl = alert?.labels.instance || alert?.generatorURL || '';
   const targetMatch = parseSectionJson(evidence, 'container-target-match');
   const container = asRecord(targetMatch?.container);
+  const hasExactContainerMatch = targetMatch?.match === 'exact' && Boolean(container);
+  const reportedHost = alert?.labels.host || alert?.labels.hostKey || '';
   const host = typeof container?.hostKey === 'string'
     ? container.hostKey
-    : alert?.labels.host || alert?.labels.hostKey || '';
+    : reportedHost;
   const containerName = typeof container?.name === 'string' ? container.name : '';
   const state = typeof container?.state === 'string' ? container.state.toLowerCase() : '';
   const statusText = typeof container?.status === 'string' ? container.status : '';
@@ -186,7 +188,14 @@ export function buildSentinelIncidentReport(
   const statusSaysExited = /^\s*exited\b/i.test(statusText);
 
   const targetRows: SentinelReportRow[] = [];
-  if (host) targetRows.push(makeRow('Host', host, 'verified', 'Exact Docker inventory match'));
+  if (host) targetRows.push(makeRow(
+    hasExactContainerMatch ? 'Host' : 'Reported host',
+    host,
+    'verified',
+    hasExactContainerMatch
+      ? 'Exact Docker inventory match'
+      : 'Grafana alert labels; not correlated to Docker inventory'
+  ));
   if (containerName) targetRows.push(makeRow('Container', containerName, 'verified', 'Exact Docker inventory match'));
   if (typeof container?.id === 'string') targetRows.push(makeRow('Container ID', container.id, 'verified', 'Docker inventory'));
   if (image) targetRows.push(makeRow('Image', image, 'verified', 'Docker inventory'));
@@ -196,12 +205,20 @@ export function buildSentinelIncidentReport(
   if (typeof container?.restartCount === 'number') {
     targetRows.push(makeRow('Restart count', String(container.restartCount), 'verified', 'Docker inventory'));
   }
-  if (targetRows.length === 0) {
+  if (!hasExactContainerMatch) {
+    const selection = evidence.sections.find((item) => item.name === 'container-log-selection');
+    targetRows.push(makeRow(
+      'Container match',
+      selection?.content || 'No unique exact container match was recorded. Container-specific state and logs are unavailable.',
+      'unknown',
+      'Sentinel Docker inventory correlation'
+    ));
+  } else if (targetRows.length === 0) {
     targetRows.push(makeRow(
       'Container match',
       'No unique exact container match was recorded. Container-specific state and logs are unavailable.',
       'unknown',
-      'Homelab MCP'
+      'Sentinel Docker inventory correlation'
     ));
   }
 
@@ -222,14 +239,92 @@ export function buildSentinelIncidentReport(
       'Sentinel container-target-match'
     ));
   }
+  const inventoryDiagnostics = parseSectionJson(evidence, 'docker-inventory-diagnostics');
+  if (inventoryDiagnostics) {
+    const inventorySource = typeof inventoryDiagnostics.selectedSource === 'string'
+      ? inventoryDiagnostics.selectedSource
+      : 'unknown source';
+    const containerCount = typeof inventoryDiagnostics.containerCount === 'number'
+      ? inventoryDiagnostics.containerCount
+      : undefined;
+    const hostCount = typeof inventoryDiagnostics.hostCount === 'number'
+      ? inventoryDiagnostics.hostCount
+      : undefined;
+    const inventoryStatus = typeof inventoryDiagnostics.inventoryStatus === 'string'
+      ? inventoryDiagnostics.inventoryStatus
+      : 'unknown';
+    const fallbackStatus = typeof inventoryDiagnostics.containerListFallbackStatus === 'string'
+      ? inventoryDiagnostics.containerListFallbackStatus
+      : 'unknown';
+    const hostStatuses = Array.isArray(inventoryDiagnostics.hosts)
+      ? inventoryDiagnostics.hosts
+          .map((value) => asRecord(value))
+          .filter((value): value is JsonRecord => Boolean(value))
+          .slice(0, 8)
+          .map((value) => {
+            const key = typeof value.hostKey === 'string' ? value.hostKey : 'unknown host';
+            const status = typeof value.status === 'string' ? value.status : 'unknown status';
+            const error = typeof value.errorCode === 'string' ? ` (${value.errorCode})` : '';
+            return `${key}: ${status}${error}`;
+          })
+      : [];
+    const inventoryErrors = Array.isArray(inventoryDiagnostics.inventoryErrors)
+      ? inventoryDiagnostics.inventoryErrors.filter((value): value is string => typeof value === 'string').slice(0, 5)
+      : [];
+    const toolFailures = Array.isArray(inventoryDiagnostics.toolFailures)
+      ? inventoryDiagnostics.toolFailures
+          .map((value) => asRecord(value))
+          .filter((value): value is JsonRecord => Boolean(value))
+          .slice(0, 3)
+          .map((value) => `${typeof value.tool === 'string' ? value.tool : 'tool'}: ${typeof value.detail === 'string' ? value.detail : 'failed'}`)
+      : [];
+    const details = [
+      hostStatuses.length > 0 ? `Hosts: ${hostStatuses.join('; ')}.` : '',
+      inventoryErrors.length > 0 ? `Inventory errors: ${inventoryErrors.join('; ')}.` : '',
+      toolFailures.length > 0 ? `Tool failures: ${toolFailures.join('; ')}.` : '',
+    ].filter(Boolean).join(' ');
+    const summary = containerCount !== undefined
+      ? `Selected ${inventorySource}: ${containerCount} container record(s) across ${hostCount ?? 'an unknown number of'} host record(s); inventory status ${inventoryStatus}. Container-list fallback: ${fallbackStatus}. ${details}`.trim()
+      : `No usable Docker container inventory was selected. Container-list fallback: ${fallbackStatus}. ${details}`.trim();
+    evidenceRows.push(makeRow(
+      'Docker inventory collection',
+      summary,
+      containerCount && containerCount > 0 ? 'verified' : 'unknown',
+      'Homelab MCP tool results'
+    ));
+  }
+  const selection = evidence.sections.find((item) => item.name === 'container-log-selection');
+  if (selection) {
+    evidenceRows.push(makeRow(
+      'Docker target match',
+      selection.content,
+      'unknown',
+      'Sentinel exact-match policy'
+    ));
+  }
   const logs = evidence.sections.find((item) => item.name === 'get_docker_container_logs');
   if (logs) {
+    let logResult: JsonRecord | undefined;
+    if (!logs.content.startsWith('Tool failed:')) {
+      try {
+        logResult = asRecord(JSON.parse(logs.content));
+      } catch {
+        logResult = undefined;
+      }
+    }
+    const logStatus = typeof logResult?.status === 'string' ? logResult.status.toLowerCase() : '';
+    const errorCode = typeof logResult?.errorCode === 'string' ? logResult.errorCode : '';
+    const logsAvailable = !logs.content.startsWith('Tool failed:') &&
+      (logStatus === 'ok' || (!logStatus && typeof logResult?.logs === 'string'));
+    const observation = logsAvailable
+      ? 'Bounded container logs were retrieved for this exact target.'
+      : logStatus === 'unavailable'
+        ? `The bounded log tool responded, but logs were unavailable (${errorCode || 'no error code supplied'}).`
+        : 'The bounded log request failed or returned no usable log payload.';
     evidenceRows.push(makeRow(
       'Container logs',
-      logs.content.startsWith('Tool failed:')
-        ? 'The bounded log request failed; no usable container logs were collected.'
-        : 'Bounded container logs were retrieved for this exact target.',
-      logs.content.startsWith('Tool failed:') ? 'unknown' : 'verified',
+      observation,
+      logsAvailable ? 'verified' : 'unknown',
       'Homelab MCP'
     ));
   }
@@ -314,7 +409,13 @@ export function buildSentinelIncidentReport(
   }
 
   if (!evidenceRows.some((row) => row.label === 'Container logs')) {
-    evidenceRows.push(makeRow('Container logs', 'No container log result was recorded for this alert.', 'unknown', 'Homelab MCP'));
+    const reason = selection?.content || 'No container log request was recorded.';
+    evidenceRows.push(makeRow(
+      'Container logs',
+      `Not collected. ${reason}`,
+      'not_collected',
+      'Sentinel collection policy'
+    ));
   }
 
   const assessmentRows: SentinelReportRow[] = [];

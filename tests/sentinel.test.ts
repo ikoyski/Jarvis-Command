@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { normalizeGrafanaWebhook } from '../server/sentinel/grafanaWebhook.ts';
 import { ConnectivityMonitor } from '../server/sentinel/connectivityMonitor.ts';
 import { SentinelService } from '../server/sentinel/service.ts';
-import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
+import { findExactDockerContainerMatches, normalizeDockerContainerInventory } from '../server/sentinel/homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
 import { formatSentinelReportTimestamp } from '../src/utils/sentinelReportFormatting.ts';
 import { getConfiguredTrustedInternalMcpRoutes, getConfiguredTrustedInternalMcpUrls, isTrustedInternalMcpUrl, validateExternalUrl } from '../server/mcpManager.ts';
@@ -86,6 +86,88 @@ test('Sentinel refuses fuzzy or ambiguous container matches', () => {
     ],
   });
   assert.equal(ambiguous.matches.length, 2);
+
+  const hostMismatch = findExactDockerContainerMatches(
+    normalizeGrafanaWebhook({
+      status: 'firing',
+      alerts: [{
+        status: 'firing',
+        fingerprint: 'zipkin-host-mismatch',
+        labels: { alertname: 'ServiceDown', app: 'zipkin', host: 'util-pve' },
+        annotations: {},
+        startsAt: '2026-12-10T01:37:50Z',
+      }],
+    }).alerts[0],
+    { containers: [{ hostKey: 'util-pve.local', name: 'zipkin', state: 'exited' }] }
+  );
+  assert.equal(hostMismatch.nameMatches.length, 1);
+  assert.equal(hostMismatch.matches.length, 0);
+  assert.deepEqual(
+    normalizeDockerContainerInventory({ status: 'ok', items: [{ hostKey: 'util-pve', name: 'zipkin' }] }),
+    { status: 'ok', items: [{ hostKey: 'util-pve', name: 'zipkin' }], containers: [{ hostKey: 'util-pve', name: 'zipkin' }] }
+  );
+});
+
+test('Sentinel report attributes an unmatched host to Grafana instead of Docker inventory', () => {
+  const webhook = normalizeGrafanaWebhook({
+    status: 'firing',
+    alerts: [{
+      status: 'firing',
+      fingerprint: 'zipkin-host-label-only',
+      labels: { alertname: 'ServiceDown', app: 'zipkin', host: 'util-pve' },
+      annotations: {},
+      startsAt: '2026-12-10T01:50:50Z',
+    }],
+  });
+  const report = buildSentinelIncidentReport(webhook.alerts, webhook, {
+    available: true,
+    sections: [
+      {
+        name: 'docker-inventory-diagnostics',
+        content: JSON.stringify({
+          selectedSource: 'get_docker_inventory',
+          inventoryStatus: 'ok',
+          hostCount: 2,
+          containerCount: 4,
+          containerListFallbackStatus: 'not_needed',
+        }),
+      },
+      {
+        name: 'container-log-selection',
+        content: 'The exact container name matched [app=zipkin], but none of those records matched the alert host labels [host=util-pve]. Inventory host key(s) for that container: [util-pve.local]. No host-fuzzy match or log request was made.',
+      },
+    ],
+  });
+  const rows = report.sections.flatMap((section) => section.rows);
+  const host = rows.find((item) => item.label === 'Reported host');
+  const target = rows.find((item) => item.label === 'Docker target match');
+
+  assert.equal(host?.value, 'util-pve');
+  assert.equal(host?.source, 'Grafana alert labels; not correlated to Docker inventory');
+  assert.doesNotMatch(host?.source || '', /Exact Docker inventory match/);
+  assert.match(target?.value || '', /util-pve\.local/);
+  assert.equal(target?.status, 'unknown');
+});
+
+test('Sentinel report does not claim unavailable Docker logs were retrieved', () => {
+  const webhook = firingWebhook();
+  const report = buildSentinelIncidentReport(webhook.alerts, webhook, {
+    available: true,
+    sections: [{
+      name: 'get_docker_container_logs',
+      content: JSON.stringify({
+        status: 'unavailable',
+        hostKey: 'util-pve',
+        containerName: 'zipkin',
+        errorCode: 'unsupported_logging_driver',
+      }),
+    }],
+  });
+  const logs = report.sections.flatMap((section) => section.rows)
+    .find((item) => item.label === 'Container logs');
+  assert.equal(logs?.status, 'unknown');
+  assert.match(logs?.value || '', /unsupported_logging_driver/);
+  assert.doesNotMatch(logs?.value || '', /were retrieved/i);
 });
 
 test('Sentinel incident report separates verified facts from unsupported causes', () => {
