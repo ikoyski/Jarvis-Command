@@ -228,9 +228,11 @@ export class SentinelHomelabInvestigator {
       : [];
     const selectedHosts = Array.isArray(dockerInventory?.hosts)
       ? dockerInventory.hosts
-      : Array.isArray(dockerHosts?.items)
-        ? dockerHosts.items
-        : [];
+      : Array.isArray(dockerHosts?.hosts)
+        ? dockerHosts.hosts
+        : Array.isArray(dockerHosts?.items)
+          ? dockerHosts.items
+          : [];
     const selectedErrors = Array.isArray(dockerInventory?.errors)
       ? dockerInventory.errors.filter((item): item is string => typeof item === 'string').slice(0, 8)
       : [];
