@@ -1,6 +1,6 @@
 import type { GrafanaWebhookEvent, SentinelAlert } from './types.ts';
 import { JarvisOAuthManager } from '../oauthManager.ts';
-import { McpHubManager } from '../mcpManager.ts';
+import { isTrustedInternalMcpUrl, McpHubManager } from '../mcpManager.ts';
 
 const READ_ONLY_HOMELAB_TOOLS = new Set([
   'get_homelab_capabilities',
@@ -145,14 +145,9 @@ export class SentinelHomelabInvestigator {
   constructor(
     private readonly oauthManager: JarvisOAuthManager,
     private readonly connectionName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP',
-    private readonly internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim() || '',
   ) {}
 
   async collectEvidence(alerts: SentinelAlert[]): Promise<HomelabEvidence> {
-    if (!this.internalUrl) {
-      return { available: false, detail: 'The internal Homelab MCP endpoint is not configured.', sections: [] };
-    }
-
     let manager: McpHubManager | null;
     try {
       manager = await this.getConnectedManager();
@@ -318,11 +313,16 @@ export class SentinelHomelabInvestigator {
     const existing = this.manager.listServers().find((server) => server.id === 'ext-sentinel-homelab');
     if (existing) await this.manager.removeServer(existing.id);
 
+    if (!isTrustedInternalMcpUrl(authorization.connection.url)) {
+      throw new Error('The Homelab MCP URL is not listed in TRUSTED_INTERNAL_MCP_ROUTES.');
+    }
+
     await this.manager.addTrustedInternalMcpServer({
+      id: 'ext-sentinel-homelab',
       name: authorization.connection.name,
-      url: this.internalUrl,
+      url: authorization.connection.url,
       bearerToken: authorization.accessToken,
-    }, 'homelab');
+    });
     this.accessToken = authorization.accessToken;
     return this.manager;
   }
