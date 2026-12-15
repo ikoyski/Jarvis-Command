@@ -211,13 +211,12 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-// Add a route here only for a reviewed private-LAN MCP endpoint. Each entry is an exact
-// HTTPS resource allowlist; all other remote MCP URLs keep DNS-based SSRF validation.
+// Only code-reviewed canonical routes can be enabled through TRUSTED_INTERNAL_MCP_ROUTES.
+// All other remote MCP URLs continue through DNS-based SSRF validation.
 export const TRUSTED_INTERNAL_MCP_ROUTES = [
   {
     key: 'homelab',
     connectionNameEnv: 'SENTINEL_HOMELAB_MCP_CONNECTION_NAME',
-    urlEnv: 'SENTINEL_HOMELAB_MCP_URL',
     defaultConnectionName: 'Homelab MCP',
     canonicalUrl: 'https://homelab-mcp.ikoyski.top/mcp',
     id: 'ext-sentinel-homelab',
@@ -225,7 +224,6 @@ export const TRUSTED_INTERNAL_MCP_ROUTES = [
   {
     key: 'kanban',
     connectionNameEnv: 'SENTINEL_KANBAN_MCP_CONNECTION_NAME',
-    urlEnv: 'SENTINEL_KANBAN_MCP_URL',
     defaultConnectionName: 'Kanban',
     canonicalUrl: 'https://api.ikoyski.top/kanban-mcp/mcp',
     id: 'ext-sentinel-kanban',
@@ -233,6 +231,13 @@ export const TRUSTED_INTERNAL_MCP_ROUTES = [
 ] as const;
 
 export type TrustedInternalMcpRouteKey = typeof TRUSTED_INTERNAL_MCP_ROUTES[number]['key'];
+
+export function getConfiguredTrustedInternalMcpRoutes(
+  configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
+): typeof TRUSTED_INTERNAL_MCP_ROUTES[number][] {
+  const configuredUrls = new Set(configuredRoutes.split(',').map((url) => url.trim()).filter(Boolean));
+  return TRUSTED_INTERNAL_MCP_ROUTES.filter((route) => configuredUrls.has(route.canonicalUrl));
+}
 
 export function validateTrustedInternalMcpUrl(routeKey: TrustedInternalMcpRouteKey, rawUrl: string): URL {
   const route = TRUSTED_INTERNAL_MCP_ROUTES.find((item) => item.key === routeKey);
