@@ -6,7 +6,7 @@ import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
 import { formatSentinelReportTimestamp } from '../src/utils/sentinelReportFormatting.ts';
-import { validateTrustedInternalHomelabMcpUrl, validateTrustedInternalKanbanMcpUrl } from '../server/mcpManager.ts';
+import { TRUSTED_INTERNAL_MCP_ROUTES, validateTrustedInternalMcpUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
 const firingWebhook = () => normalizeGrafanaWebhook({
@@ -225,37 +225,26 @@ test('Sentinel report flags contradictory Docker state fields', () => {
   assert.equal(finding?.status, 'caution');
 });
 
-test('Sentinel accepts only the canonical HTTPS Homelab MCP resource URL', () => {
-  assert.equal(
-    validateTrustedInternalHomelabMcpUrl('https://homelab-mcp.ikoyski.top/mcp').toString(),
-    'https://homelab-mcp.ikoyski.top/mcp'
+test('trusted internal MCP registry contains only exact canonical HTTPS resource URLs', () => {
+  assert.deepEqual(
+    TRUSTED_INTERNAL_MCP_ROUTES.map((route) => route.key),
+    ['homelab', 'kanban']
   );
-  for (const url of [
-    'http://homelab-mcp.ikoyski.top/mcp',
-    'https://192.168.0.27/mcp',
-    'https://homelab-management-mcp:8183/mcp',
-    'https://homelab-mcp.ikoyski.top:8443/mcp',
-    'https://homelab-mcp.ikoyski.top/admin',
-    'https://homelab-mcp.ikoyski.top/mcp?debug=1',
-  ]) {
-    assert.throws(() => validateTrustedInternalHomelabMcpUrl(url));
-  }
-});
 
-test('Sentinel accepts only the canonical HTTPS Kanban MCP resource URL', () => {
-  assert.equal(
-    validateTrustedInternalKanbanMcpUrl('https://api.ikoyski.top/kanban-mcp/mcp').toString(),
-    'https://api.ikoyski.top/kanban-mcp/mcp'
-  );
-  for (const url of [
-    'http://api.ikoyski.top/kanban-mcp/mcp',
-    'https://192.168.0.27/kanban-mcp/mcp',
-    'https://api.ikoyski.top:8443/kanban-mcp/mcp',
-    'https://api.ikoyski.top/kanban-backend',
-    'https://api.ikoyski.top/kanban-mcp/mcp?debug=1',
-  ]) {
-    assert.throws(() => validateTrustedInternalKanbanMcpUrl(url));
+  for (const route of TRUSTED_INTERNAL_MCP_ROUTES) {
+    assert.equal(validateTrustedInternalMcpUrl(route.key, route.canonicalUrl).toString(), route.canonicalUrl);
+    for (const invalidUrl of [
+      route.canonicalUrl.replace('https://', 'http://'),
+      route.canonicalUrl.replace(/\\.top\\//, '.top:8443/'),
+      `${route.canonicalUrl}?debug=1`,
+      `${route.canonicalUrl}/extra`,
+    ]) {
+      assert.throws(() => validateTrustedInternalMcpUrl(route.key, invalidUrl));
+    }
   }
+
+  assert.throws(() => validateTrustedInternalMcpUrl('homelab', 'https://192.168.0.27/mcp'));
+  assert.throws(() => validateTrustedInternalMcpUrl('kanban', 'https://api.ikoyski.top/kanban-backend'));
 });
 
 test('connectivity monitor requires consecutive failures and successes before switching state', async () => {
