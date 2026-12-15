@@ -33,11 +33,19 @@ const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
 
 function getMcpConnectionTransportUrl(connection: { name: string; url: string }): string {
-  const configuredName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP';
-  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
-  return internalUrl && connection.name.trim().toLowerCase() === configuredName.toLowerCase()
-    ? internalUrl
-    : connection.url;
+  const homelabName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP';
+  const homelabUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
+  if (homelabUrl && connection.name.trim().toLowerCase() === homelabName.toLowerCase()) {
+    return homelabUrl;
+  }
+
+  const kanbanName = process.env.SENTINEL_KANBAN_MCP_CONNECTION_NAME?.trim() || 'Kanban';
+  const kanbanUrl = process.env.SENTINEL_KANBAN_MCP_URL?.trim();
+  if (kanbanUrl && connection.name.trim().toLowerCase() === kanbanName.toLowerCase()) {
+    return kanbanUrl;
+  }
+
+  return connection.url;
 }
 
 async function connectAuthorizedMcpConnection(
@@ -55,6 +63,22 @@ async function connectAuthorizedMcpConnection(
     });
     return;
   }
+
+  const kanbanName = process.env.SENTINEL_KANBAN_MCP_CONNECTION_NAME?.trim() || 'Kanban';
+  const kanbanInternalUrl = process.env.SENTINEL_KANBAN_MCP_URL?.trim();
+  if (
+    kanbanInternalUrl &&
+    connection.name.trim().toLowerCase() === kanbanName.toLowerCase() &&
+    transportUrl === kanbanInternalUrl
+  ) {
+    await manager.addTrustedInternalKanbanMcpServer({
+      name: connection.name,
+      url: kanbanInternalUrl,
+      bearerToken: accessToken,
+    });
+    return;
+  }
+
   await manager.addRemoteMcpServer({
     name: connection.name,
     transport: connection.transport,
