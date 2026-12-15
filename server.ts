@@ -8,7 +8,7 @@ import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrato
 import { AppAuthGate } from './server/authGate.ts';
 import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
-import { createMcpManager, mcpManager, runWithMcpManager, TRUSTED_INTERNAL_MCP_ROUTES, type McpHubManager } from './server/mcpManager.ts';
+import { createMcpManager, getConfiguredTrustedInternalMcpRoutes, mcpManager, runWithMcpManager, TRUSTED_INTERNAL_MCP_ROUTES, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
@@ -34,9 +34,7 @@ const connectionErrors = new Map<string, Map<string, string>>();
 
 function getTrustedInternalMcpRoute(connection: { name: string }): typeof TRUSTED_INTERNAL_MCP_ROUTES[number] | undefined {
   const normalizedName = connection.name.trim().toLowerCase();
-  return TRUSTED_INTERNAL_MCP_ROUTES.filter((route) =>
-    new Set((process.env.TRUSTED_INTERNAL_MCP_ROUTES || '').split(',').map((url) => url.trim())).has(route.canonicalUrl)
-  ).find((route) => {
+  return getConfiguredTrustedInternalMcpRoutes().find((route) => {
     const configuredName = process.env[route.connectionNameEnv]?.trim() || route.defaultConnectionName;
     return configuredName.toLowerCase() === normalizedName;
   });
