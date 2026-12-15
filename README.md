@@ -139,3 +139,7 @@ Provider credentials, account quotas, network access, browser policies, and devi
 Sentinel is intentionally stateless: incident processing, deduplication, connectivity state, and browser event delivery are held in memory. It does not provide a durable incident timeline or automated remediation. Playwright is a separate automation environment, not a security boundary. Scheduled Home Assistant actions use a strict entity allowlist and lateness policy. Read the relevant operational guides before exposing Jarvis beyond a trusted network.
 
 The source code and tests are authoritative when implementation and documentation disagree. Please report documentation or behavior mismatches through the repository issue tracker.
+
+## Homelab deployment context
+
+The public static project site and the interactive Jarvis application are separate deployments. Read [Website Publishing](docs/website-publishing.md) before changing the public site; it documents the prod-pve Pages copy, the distinction from the GitHub Actions artifact workflow, and the host-side verification procedure. Homelab-specific host addresses, Caddy routes, secrets and runtime inventory are maintained in the private `ikoyski/myhomelab` repository. Do not infer or publish private deployment details from this application repository.
