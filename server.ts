@@ -34,7 +34,9 @@ const connectionErrors = new Map<string, Map<string, string>>();
 
 function getTrustedInternalMcpRoute(connection: { name: string }): typeof TRUSTED_INTERNAL_MCP_ROUTES[number] | undefined {
   const normalizedName = connection.name.trim().toLowerCase();
-  return TRUSTED_INTERNAL_MCP_ROUTES.find((route) => {
+  return TRUSTED_INTERNAL_MCP_ROUTES.filter((route) =>
+    new Set((process.env.TRUSTED_INTERNAL_MCP_ROUTES || '').split(',').map((url) => url.trim())).has(route.canonicalUrl)
+  ).find((route) => {
     const configuredName = process.env[route.connectionNameEnv]?.trim() || route.defaultConnectionName;
     return configuredName.toLowerCase() === normalizedName;
   });
@@ -42,8 +44,7 @@ function getTrustedInternalMcpRoute(connection: { name: string }): typeof TRUSTE
 
 function getMcpConnectionTransportUrl(connection: { name: string; url: string }): string {
   const route = getTrustedInternalMcpRoute(connection);
-  if (!route) return connection.url;
-  return process.env[route.urlEnv]?.trim() || route.canonicalUrl;
+  return route?.canonicalUrl || connection.url;
 }
 
 async function connectAuthorizedMcpConnection(
@@ -54,7 +55,7 @@ async function connectAuthorizedMcpConnection(
   const route = getTrustedInternalMcpRoute(connection);
   const transportUrl = getMcpConnectionTransportUrl(connection);
 
-  if (route && transportUrl === (process.env[route.urlEnv]?.trim() || route.canonicalUrl)) {
+  if (route) {
     await manager.addTrustedInternalMcpServer({
       name: connection.name,
       url: transportUrl,
