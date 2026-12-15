@@ -32,6 +32,12 @@ const sessionSyncLocks = new Map<string, Promise<void>>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
 
+
+function getMcpConnectionTransportUrl(connection: { url: string }): string {
+  // OAuth resource URLs are no longer rewritten; the allowlist matches the exact registered URL.
+  return connection.url;
+}
+
 async function connectAuthorizedMcpConnection(
   manager: McpHubManager,
   connection: { name: string; url: string; transport: OAuthMcpTransport },
