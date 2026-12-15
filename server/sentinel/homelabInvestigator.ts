@@ -57,11 +57,22 @@ function parseObject(value: unknown): Record<string, unknown> | undefined {
   return value as Record<string, unknown>;
 }
 
+export function normalizeDockerContainerInventory(value: unknown): Record<string, unknown> | undefined {
+  const inventory = parseObject(value);
+  if (!inventory) return undefined;
+  if (Array.isArray(inventory.containers)) return inventory;
+  if (Array.isArray(inventory.items)) {
+    return { ...inventory, containers: inventory.items };
+  }
+  return undefined;
+}
+
 export interface ExactDockerContainerMatch {
   containerTargets: AlertLabelCandidate[];
   hostLabels: AlertLabelCandidate[];
   matchedTargetLabels: string[];
   matchedHostLabels: string[];
+  nameMatches: Array<Record<string, unknown>>;
   matches: Array<Record<string, unknown>>;
 }
 
@@ -103,12 +114,13 @@ export function findExactDockerContainerMatches(
     .map(parseObject)
     .filter((container): container is Record<string, unknown> => Boolean(container));
 
-  const matches = containers.filter((container) => {
+  const nameMatches = containers.filter((container) => {
     if (typeof container.name !== 'string') return false;
-    const exactNameMatch = containerTargets.some(
+    return containerTargets.some(
       (target) => normalizeContainerName(container.name as string) === normalizeContainerName(target.value),
     );
-    if (!exactNameMatch) return false;
+  });
+  const matches = nameMatches.filter((container) => {
     if (hostLabels.length === 0) return true;
     if (typeof container.hostKey !== 'string') return false;
     return hostLabels.some((label) => (container.hostKey as string).toLowerCase() === label.value.toLowerCase());
@@ -127,7 +139,7 @@ export function findExactDockerContainerMatches(
     ))
     .map((label) => `${label.key}=${label.value}`);
 
-  return { containerTargets, hostLabels, matchedTargetLabels, matchedHostLabels, matches };
+  return { containerTargets, hostLabels, matchedTargetLabels, matchedHostLabels, nameMatches, matches };
 }
 
 
@@ -179,18 +191,76 @@ export class SentinelHomelabInvestigator {
     };
 
     await call('get_homelab_capabilities');
-    let dockerInventory = await call('get_docker_inventory');
+    const combinedInventoryResult = await call('get_docker_inventory');
     await call('get_proxmox_inventory');
 
-    if (availableTools.has('list_docker_hosts') && !dockerInventory) {
-      await call('list_docker_hosts');
+    let dockerInventory = normalizeDockerContainerInventory(combinedInventoryResult);
+    let selectedInventorySource = dockerInventory ? 'get_docker_inventory' : 'none';
+    const combinedContainerCount = dockerInventory?.containers instanceof Array
+      ? dockerInventory.containers.length
+      : 0;
+    const shouldUseContainerListFallback = !dockerInventory || combinedContainerCount === 0;
+    let containerListFallbackAttempted = false;
+    let containerListFallbackStatus = availableTools.has('list_docker_containers') ? 'not_needed' : 'not_available';
+
+    let dockerHosts: Record<string, unknown> | undefined;
+    if (Array.isArray(dockerInventory?.hosts)) {
+      dockerHosts = dockerInventory;
+    } else if (!dockerInventory && availableTools.has('list_docker_hosts')) {
+      dockerHosts = await call('list_docker_hosts');
     }
-    if (!dockerInventory && availableTools.has('list_docker_containers')) {
-      dockerInventory = await call('list_docker_containers');
+
+    if (shouldUseContainerListFallback && availableTools.has('list_docker_containers')) {
+      containerListFallbackAttempted = true;
+      const containerListResult = await call('list_docker_containers');
+      const normalizedContainerList = normalizeDockerContainerInventory(containerListResult);
+      if (normalizedContainerList) {
+        dockerInventory = normalizedContainerList;
+        selectedInventorySource = 'list_docker_containers';
+        containerListFallbackStatus = 'usable';
+      } else {
+        containerListFallbackStatus = containerListResult ? 'unsupported_response' : 'failed_or_empty';
+      }
     }
-    if (dockerInventory && !Array.isArray(dockerInventory.containers) && Array.isArray(dockerInventory.items)) {
-      dockerInventory = { ...dockerInventory, containers: dockerInventory.items };
-    }
+
+    const selectedContainers = Array.isArray(dockerInventory?.containers)
+      ? dockerInventory.containers
+      : [];
+    const selectedHosts = Array.isArray(dockerInventory?.hosts)
+      ? dockerInventory.hosts
+      : Array.isArray(dockerHosts?.items)
+        ? dockerHosts.items
+        : [];
+    const selectedErrors = Array.isArray(dockerInventory?.errors)
+      ? dockerInventory.errors.filter((item): item is string => typeof item === 'string').slice(0, 8)
+      : [];
+    sections.push({
+      name: 'docker-inventory-diagnostics',
+      content: toBoundedJson({
+        selectedSource: selectedInventorySource,
+        inventoryStatus: typeof dockerInventory?.status === 'string' ? dockerInventory.status : 'unknown',
+        hostCount: selectedHosts.length,
+        containerCount: selectedContainers.length,
+        combinedInventoryStatus: typeof combinedInventoryResult?.status === 'string'
+          ? combinedInventoryResult.status
+          : combinedInventoryResult ? 'unknown' : 'unavailable',
+        combinedInventoryContainerCount: Array.isArray(combinedInventoryResult?.containers)
+          ? combinedInventoryResult.containers.length
+          : null,
+        containerListFallbackAvailable: availableTools.has('list_docker_containers'),
+        containerListFallbackAttempted,
+        containerListFallbackStatus,
+        hosts: selectedHosts.slice(0, 12).map((value) => {
+          const host = parseObject(value);
+          return host ? {
+            hostKey: typeof host.hostKey === 'string' ? host.hostKey : undefined,
+            status: typeof host.status === 'string' ? host.status : undefined,
+            errorCode: typeof host.errorCode === 'string' ? host.errorCode : undefined,
+          } : undefined;
+        }).filter(Boolean),
+        inventoryErrors: selectedErrors,
+      }),
+    });
     if (availableTools.has('list_proxmox_nodes') && !availableTools.has('get_proxmox_inventory')) {
       await call('list_proxmox_nodes');
       await call('list_proxmox_guests');
@@ -200,28 +270,46 @@ export class SentinelHomelabInvestigator {
     let logInspections = 0;
     for (const alert of alerts) {
       if (logInspections >= MAX_CONTAINER_LOG_INSPECTIONS) break;
-      if (!dockerInventory) continue;
+      const targetDescription = alertLabelCandidates(alert, [
+        'container', 'container_name', 'containerName', 'docker_container', 'service', 'app', 'name',
+      ]).map((target) => `${target.key}=${target.value}`).join(', ') || 'no supported container identity labels';
+      if (!dockerInventory) {
+        sections.push({
+          name: 'container-log-selection',
+          content: `Docker container inventory was unavailable for [${targetDescription}]. Combined inventory source: ${selectedInventorySource}; container-list fallback: ${containerListFallbackStatus}. No log request was made.`,
+        });
+        continue;
+      }
 
       const selection = findExactDockerContainerMatches(alert, dockerInventory);
-      const { containerTargets, hostLabels, matches } = selection;
+      const { containerTargets, hostLabels, nameMatches, matches } = selection;
       if (matches.length !== 1) {
-        const targetDescription = containerTargets.length > 0
+        const identityDescription = containerTargets.length > 0
           ? containerTargets.map((target) => `${target.key}=${target.value}`).join(', ')
           : 'no supported container identity labels';
         const hostDescription = hostLabels.length > 0
           ? ` using host labels [${hostLabels.map((label) => `${label.key}=${label.value}`).join(', ')}]`
           : '';
-        sections.push({
-          name: 'container-log-selection',
-          content: matches.length === 0
-            ? `No exact container/host inventory match was found for [${targetDescription}]${hostDescription}. No log request was made.`
-            : `Alert labels [${targetDescription}]${hostDescription} match multiple Docker containers. No log request was made to avoid inspecting the wrong container.`,
-        });
+        const nameMatchHosts = [...new Set(nameMatches
+          .map((item) => typeof item.hostKey === 'string' ? item.hostKey : '')
+          .filter(Boolean))];
+        const content = matches.length > 1
+          ? `Alert labels [${identityDescription}]${hostDescription} match multiple Docker containers. No log request was made to avoid inspecting the wrong container.`
+          : nameMatches.length > 0 && hostLabels.length > 0
+            ? `The exact container name matched [${identityDescription}], but none of those records matched the alert host labels [${hostLabels.map((label) => `${label.key}=${label.value}`).join(', ')}]. Inventory host key(s) for that container: [${nameMatchHosts.join(', ') || 'not provided'}]. No host-fuzzy match or log request was made.`
+            : `No exact container name match was found for [${identityDescription}] in the selected Docker inventory (${selectedInventorySource}). No log request was made.`;
+        sections.push({ name: 'container-log-selection', content });
         continue;
       }
 
       const container = matches[0];
-      if (typeof container.hostKey !== 'string' || typeof container.name !== 'string') continue;
+      if (typeof container.hostKey !== 'string' || typeof container.name !== 'string') {
+        sections.push({
+          name: 'container-log-selection',
+          content: 'A unique container-name match was returned without the required hostKey or name fields. No log request was made.',
+        });
+        continue;
+      }
       const state = typeof container.state === 'string' ? container.state.trim() : '';
       const status = typeof container.status === 'string' ? container.status : '';
       const image = typeof container.image === 'string' ? container.image : '';
