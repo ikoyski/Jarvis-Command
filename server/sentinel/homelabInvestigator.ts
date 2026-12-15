@@ -217,7 +217,7 @@ export class SentinelHomelabInvestigator {
       if (normalizedContainerList) {
         dockerInventory = normalizedContainerList;
         selectedInventorySource = 'list_docker_containers';
-        containerListFallbackStatus = 'usable';
+        containerListFallbackStatus = 'valid_response';
       } else {
         containerListFallbackStatus = containerListResult ? 'unsupported_response' : 'failed_or_empty';
       }
