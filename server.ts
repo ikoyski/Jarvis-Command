@@ -8,7 +8,7 @@ import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrato
 import { AppAuthGate } from './server/authGate.ts';
 import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
-import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
+import { createMcpManager, isTrustedInternalMcpUrl, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
@@ -32,12 +32,10 @@ const sessionSyncLocks = new Map<string, Promise<void>>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
 
-function getMcpConnectionTransportUrl(connection: { name: string; url: string }): string {
-  const configuredName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP';
-  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
-  return internalUrl && connection.name.trim().toLowerCase() === configuredName.toLowerCase()
-    ? internalUrl
-    : connection.url;
+
+function getMcpConnectionTransportUrl(connection: { url: string }): string {
+  // OAuth resource URLs are no longer rewritten; the allowlist matches the exact registered URL.
+  return connection.url;
 }
 
 async function connectAuthorizedMcpConnection(
@@ -45,16 +43,15 @@ async function connectAuthorizedMcpConnection(
   connection: { name: string; url: string; transport: OAuthMcpTransport },
   accessToken: string
 ): Promise<void> {
-  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
-  const transportUrl = getMcpConnectionTransportUrl(connection);
-  if (internalUrl && transportUrl === internalUrl) {
-    await manager.addTrustedInternalHomelabMcpServer({
+  if (isTrustedInternalMcpUrl(connection.url)) {
+    await manager.addTrustedInternalMcpServer({
       name: connection.name,
-      url: internalUrl,
+      url: connection.url,
       bearerToken: accessToken,
     });
     return;
   }
+
   await manager.addRemoteMcpServer({
     name: connection.name,
     transport: connection.transport,

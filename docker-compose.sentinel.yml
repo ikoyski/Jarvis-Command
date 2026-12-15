@@ -1,6 +1,7 @@
-# Optional LAN integration overlay for Jarvis on util-pve connecting to
-# Homelab Management MCP on prod-pve. The connection uses the host-published
-# LAN endpoint; the two guests do not need a shared Docker network.
+# Optional private-LAN MCP routing for Jarvis on util-pve.
+# Homelab Management and Kanban use prod-pve's local Caddy HTTPS ingress;
+# Pi-hole split DNS directs these canonical hostnames to prod-pve.
+# No application ports or shared Docker network are exposed to util-pve.
 #
 # Start with:
 #   docker compose -f docker-compose.yml -f docker-compose.sentinel.yml up -d --build
@@ -8,5 +9,6 @@
 services:
   jarvis-command:
     environment:
-      SENTINEL_HOMELAB_MCP_URL: ${SENTINEL_HOMELAB_MCP_URL:-https://homelab-mcp.ikoyski.top/mcp}
+      TRUSTED_INTERNAL_MCP_ROUTES: ${TRUSTED_INTERNAL_MCP_ROUTES:-}
       SENTINEL_HOMELAB_MCP_CONNECTION_NAME: ${SENTINEL_HOMELAB_MCP_CONNECTION_NAME:-Homelab MCP}
+      SENTINEL_HOMELAB_MCP_URL: ${SENTINEL_HOMELAB_MCP_URL:-}

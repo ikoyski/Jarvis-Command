@@ -211,29 +211,64 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-export function validateTrustedInternalHomelabMcpUrl(rawUrl: string): URL {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error('The internal Homelab MCP URL is invalid.');
-  }
-  if (
-    parsed.protocol !== 'https:' ||
-    parsed.hostname !== 'homelab-mcp.ikoyski.top' ||
-    parsed.port !== '' ||
-    parsed.pathname !== '/mcp' ||
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new Error('Sentinel internal Homelab MCP must use https://homelab-mcp.ikoyski.top/mcp through the trusted local HTTPS ingress.');
-  }
-  return parsed;
+// Exact URLs in the JSON route list bypass DNS-based SSRF checks.
+// All other URLs continue through validateExternalUrlWithDns().
+export interface TrustedInternalMcpRoute {
+  name: string;
+  url: string;
 }
 
+export function getConfiguredTrustedInternalMcpRoutes(
+  configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
+): TrustedInternalMcpRoute[] {
+  if (!configuredRoutes.trim()) return [];
 
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(configuredRoutes);
+  } catch {
+    throw new Error('TRUSTED_INTERNAL_MCP_ROUTES must contain a valid JSON array.');
+  }
+
+  if (!Array.isArray(parsed)) {
+    throw new Error('TRUSTED_INTERNAL_MCP_ROUTES must contain a JSON array.');
+  }
+
+  return parsed.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must be an object.`);
+    }
+
+    const route = entry as Record<string, unknown>;
+    const unsupportedKeys = Object.keys(route).filter((key) => key !== 'name' && key !== 'url');
+    if (unsupportedKeys.length > 0) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} contains unsupported fields: ${unsupportedKeys.join(', ')}.`);
+    }
+
+    if (typeof route.name !== 'string' || !route.name.trim()) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must include a non-empty name.`);
+    }
+    if (typeof route.url !== 'string' || !route.url.trim()) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must include a non-empty URL.`);
+    }
+
+    return { name: route.name.trim(), url: route.url.trim() };
+  });
+}
+
+export function getConfiguredTrustedInternalMcpUrls(
+  configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
+): string[] {
+  return getConfiguredTrustedInternalMcpRoutes(configuredRoutes).map((route) => route.url);
+}
+
+export function isTrustedInternalMcpUrl(
+  rawUrl: string,
+  configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
+): boolean {
+  return getConfiguredTrustedInternalMcpRoutes(configuredRoutes)
+    .some((route) => route.url === rawUrl.trim());
+}
 
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) {
@@ -1726,17 +1761,29 @@ export class McpHubManager {
     return parsed.result;
   }
 
-  async addTrustedInternalHomelabMcpServer(input: {
+  async addTrustedInternalMcpServer(input: {
+    id?: string;
     name: string;
     url: string;
     bearerToken: string;
   }): Promise<McpServerSummary> {
-    const trustedUrl = validateTrustedInternalHomelabMcpUrl(input.url);
+    const exactUrl = input.url.trim();
+    if (!isTrustedInternalMcpUrl(exactUrl)) {
+      throw new Error('This MCP URL is not listed in TRUSTED_INTERNAL_MCP_ROUTES.');
+    }
+    let trustedUrl: URL;
+    try {
+      trustedUrl = new URL(exactUrl);
+    } catch {
+      throw new Error('The trusted internal MCP URL is invalid.');
+    }
+    const stableId = input.id?.trim() ||
+      `ext-trusted-${crypto.createHash('sha256').update(exactUrl).digest('hex').slice(0, 16)}`;
     return this.connectRemoteMcpServer({
-      id: 'ext-sentinel-homelab',
+      id: stableId,
       name: input.name,
       transport: 'streamable-http',
-      url: trustedUrl.toString(),
+      url: exactUrl,
       bearerToken: input.bearerToken,
     }, trustedUrl);
   }

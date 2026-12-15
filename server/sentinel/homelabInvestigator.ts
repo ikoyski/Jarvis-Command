@@ -1,6 +1,6 @@
 import type { GrafanaWebhookEvent, SentinelAlert } from './types.ts';
 import { JarvisOAuthManager } from '../oauthManager.ts';
-import { McpHubManager } from '../mcpManager.ts';
+import { isTrustedInternalMcpUrl, McpHubManager } from '../mcpManager.ts';
 
 const READ_ONLY_HOMELAB_TOOLS = new Set([
   'get_homelab_capabilities',
@@ -145,14 +145,10 @@ export class SentinelHomelabInvestigator {
   constructor(
     private readonly oauthManager: JarvisOAuthManager,
     private readonly connectionName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP',
-    private readonly internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim() || '',
+    private readonly connectionUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim() || '',
   ) {}
 
   async collectEvidence(alerts: SentinelAlert[]): Promise<HomelabEvidence> {
-    if (!this.internalUrl) {
-      return { available: false, detail: 'The internal Homelab MCP endpoint is not configured.', sections: [] };
-    }
-
     let manager: McpHubManager | null;
     try {
       manager = await this.getConnectedManager();
@@ -311,16 +307,28 @@ export class SentinelHomelabInvestigator {
   }
 
   private async connect(): Promise<McpHubManager | null> {
+    const configuredUrl = this.connectionUrl.trim();
+    if (!configuredUrl) {
+      throw new Error('SENTINEL_HOMELAB_MCP_URL is not configured.');
+    }
+    if (!isTrustedInternalMcpUrl(configuredUrl)) {
+      throw new Error('SENTINEL_HOMELAB_MCP_URL is not listed in TRUSTED_INTERNAL_MCP_ROUTES.');
+    }
+
     const authorization = await this.oauthManager.getSystemAccessToken(this.connectionName);
+    if (authorization.connection.url !== configuredUrl) {
+      throw new Error('The authorized Homelab MCP URL does not match SENTINEL_HOMELAB_MCP_URL.');
+    }
     if (this.manager && this.accessToken === authorization.accessToken) return this.manager;
 
     if (!this.manager) this.manager = new McpHubManager();
     const existing = this.manager.listServers().find((server) => server.id === 'ext-sentinel-homelab');
     if (existing) await this.manager.removeServer(existing.id);
 
-    await this.manager.addTrustedInternalHomelabMcpServer({
+    await this.manager.addTrustedInternalMcpServer({
+      id: 'ext-sentinel-homelab',
       name: authorization.connection.name,
-      url: this.internalUrl,
+      url: configuredUrl,
       bearerToken: authorization.accessToken,
     });
     this.accessToken = authorization.accessToken;

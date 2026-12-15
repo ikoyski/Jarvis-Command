@@ -6,7 +6,7 @@ import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
 import { formatSentinelReportTimestamp } from '../src/utils/sentinelReportFormatting.ts';
-import { validateTrustedInternalHomelabMcpUrl } from '../server/mcpManager.ts';
+import { getConfiguredTrustedInternalMcpRoutes, getConfiguredTrustedInternalMcpUrls, isTrustedInternalMcpUrl, validateExternalUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
 const firingWebhook = () => normalizeGrafanaWebhook({
@@ -225,21 +225,51 @@ test('Sentinel report flags contradictory Docker state fields', () => {
   assert.equal(finding?.status, 'caution');
 });
 
-test('Sentinel accepts only the canonical HTTPS Homelab MCP resource URL', () => {
-  assert.equal(
-    validateTrustedInternalHomelabMcpUrl('https://homelab-mcp.ikoyski.top/mcp').toString(),
-    'https://homelab-mcp.ikoyski.top/mcp'
+test('trusted internal MCP routes are loaded from JSON and trust exact URL entries only', () => {
+  const configured = `[
+    {
+      "name": "Homelab MCP",
+      "url": "https://homelab-mcp.ikoyski.top/mcp"
+    },
+    {
+      "name": "Kanban",
+      "url": "https://api.ikoyski.top/kanban-mcp/mcp"
+    },
+    {
+      "name": "Internal MCP",
+      "url": "http://192.168.0.50:8080/mcp"
+    }
+  ]`;
+  assert.deepEqual(
+    getConfiguredTrustedInternalMcpRoutes(configured),
+    [
+      { name: 'Homelab MCP', url: 'https://homelab-mcp.ikoyski.top/mcp' },
+      { name: 'Kanban', url: 'https://api.ikoyski.top/kanban-mcp/mcp' },
+      { name: 'Internal MCP', url: 'http://192.168.0.50:8080/mcp' },
+    ]
   );
-  for (const url of [
-    'http://homelab-mcp.ikoyski.top/mcp',
-    'https://192.168.0.27/mcp',
-    'https://homelab-management-mcp:8183/mcp',
-    'https://homelab-mcp.ikoyski.top:8443/mcp',
-    'https://homelab-mcp.ikoyski.top/admin',
-    'https://homelab-mcp.ikoyski.top/mcp?debug=1',
-  ]) {
-    assert.throws(() => validateTrustedInternalHomelabMcpUrl(url));
-  }
+  assert.deepEqual(
+    getConfiguredTrustedInternalMcpUrls(configured),
+    [
+      'https://homelab-mcp.ikoyski.top/mcp',
+      'https://api.ikoyski.top/kanban-mcp/mcp',
+      'http://192.168.0.50:8080/mcp',
+    ]
+  );
+
+  assert.equal(isTrustedInternalMcpUrl('https://homelab-mcp.ikoyski.top/mcp', configured), true);
+  assert.equal(isTrustedInternalMcpUrl('http://192.168.0.50:8080/mcp', configured), true);
+  assert.equal(isTrustedInternalMcpUrl('https://api.ikoyski.top/kanban-mcp/other', configured), false);
+  assert.equal(isTrustedInternalMcpUrl('https://api.ikoyski.top/kanban-mcp/mcp?debug=1', configured), false);
+  assert.equal(isTrustedInternalMcpUrl('https://unlisted.example/mcp', configured), false);
+  assert.deepEqual(getConfiguredTrustedInternalMcpRoutes('').map((route) => route.url), []);
+  assert.throws(() => getConfiguredTrustedInternalMcpRoutes('not-json'), /valid JSON array/i);
+  assert.throws(() => getConfiguredTrustedInternalMcpRoutes('{"name":"Homelab MCP","url":"https://example.com/mcp"}'), /JSON array/i);
+  assert.throws(() => getConfiguredTrustedInternalMcpRoutes('[{"name":"Homelab MCP"}]'), /non-empty URL/i);
+  assert.throws(() => getConfiguredTrustedInternalMcpRoutes('[{"name":"Homelab MCP","url":"https://example.com/mcp","consumers":["sentinel"]}]'), /unsupported fields/i);
+
+  // The normal remote-MCP validator remains restrictive for unlisted URLs.
+  assert.throws(() => validateExternalUrl('http://192.168.0.50:8080/mcp'));
 });
 
 test('connectivity monitor requires consecutive failures and successes before switching state', async () => {
