@@ -20,6 +20,7 @@ Current application capabilities:
 - `docs/provider-routing.md` — AI and TTS routing, provider configuration, search/research split.
 - `docs/api-reference.md` — Express routes and payload contracts.
 - `docs/security-and-operations.md` — authentication, SSRF, OAuth storage, Playwright trust boundaries, Compose operations.
+- `docs/website-publishing.md` — public static site source, prod-pve publishing path, and the separate GitHub Pages artifact workflow.
 - Relevant skill under `.claude/skills/` when modifying MCP, deployment, voice, or WebUI code.
 
 ## Development and verification
@@ -132,3 +133,7 @@ Do not make Playwright a web search provider or use Browser Control for page-ele
 `tests/core.test.ts` currently covers provider-order normalization, Playwright task classification, direct Browser Control parsing, URL blocking, Ollama opt-in behavior, WebUI preflight, AppAuthGate behavior, encrypted OAuth registry safety, and theme catalog semantics.
 
 Add/update tests when changing contracts. Update `docs/architecture.md`, `docs/api-reference.md`, `docs/provider-routing.md`, and the relevant skill whenever code changes affect their documented behavior.
+
+## Homelab deployment context
+
+The application repository describes Jarvis application code. The public static project site is a separate copy deployed to the homelab's shared Pages host; read `docs/website-publishing.md` before changing it. The interactive Jarvis runtime is separately deployed. Host assignments, Caddy routes, runtime secrets and live service state are maintained in the private `ikoyski/myhomelab` repository; do not infer private infrastructure details or reproduce them in public documentation.
