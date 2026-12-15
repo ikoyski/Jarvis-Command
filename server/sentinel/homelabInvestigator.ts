@@ -318,11 +318,11 @@ export class SentinelHomelabInvestigator {
     const existing = this.manager.listServers().find((server) => server.id === 'ext-sentinel-homelab');
     if (existing) await this.manager.removeServer(existing.id);
 
-    await this.manager.addTrustedInternalHomelabMcpServer({
+    await this.manager.addTrustedInternalMcpServer({
       name: authorization.connection.name,
       url: this.internalUrl,
       bearerToken: authorization.accessToken,
-    });
+    }, 'homelab');
     this.accessToken = authorization.accessToken;
     return this.manager;
   }
