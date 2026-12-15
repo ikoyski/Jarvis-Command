@@ -6,7 +6,7 @@ import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
 import { formatSentinelReportTimestamp } from '../src/utils/sentinelReportFormatting.ts';
-import { TRUSTED_INTERNAL_MCP_ROUTES, validateTrustedInternalMcpUrl } from '../server/mcpManager.ts';
+import { TRUSTED_INTERNAL_MCP_ROUTES, getConfiguredTrustedInternalMcpRoutes, validateTrustedInternalMcpUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
 const firingWebhook = () => normalizeGrafanaWebhook({
@@ -225,7 +225,19 @@ test('Sentinel report flags contradictory Docker state fields', () => {
   assert.equal(finding?.status, 'caution');
 });
 
-test('trusted internal MCP registry contains only exact canonical HTTPS resource URLs', () => {
+test('trusted internal MCP routes are enabled only by the comma-separated environment allowlist', () => {
+  assert.deepEqual(
+    getConfiguredTrustedInternalMcpRoutes('https://api.ikoyski.top/kanban-mcp/mcp, https://homelab-mcp.ikoyski.top/mcp')
+      .map((route) => route.key),
+    ['homelab', 'kanban']
+  );
+  assert.deepEqual(getConfiguredTrustedInternalMcpRoutes('').map((route) => route.key), []);
+  assert.deepEqual(
+    getConfiguredTrustedInternalMcpRoutes('https://evil.example/mcp,https://api.ikoyski.top/kanban-mcp/mcp')
+      .map((route) => route.key),
+    ['kanban']
+  );
+
   assert.deepEqual(
     TRUSTED_INTERNAL_MCP_ROUTES.map((route) => route.key),
     ['homelab', 'kanban']
