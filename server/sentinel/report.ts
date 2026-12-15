@@ -256,9 +256,36 @@ export function buildSentinelIncidentReport(
     const fallbackStatus = typeof inventoryDiagnostics.containerListFallbackStatus === 'string'
       ? inventoryDiagnostics.containerListFallbackStatus
       : 'unknown';
+    const hostStatuses = Array.isArray(inventoryDiagnostics.hosts)
+      ? inventoryDiagnostics.hosts
+          .map((value) => asRecord(value))
+          .filter((value): value is JsonRecord => Boolean(value))
+          .slice(0, 8)
+          .map((value) => {
+            const key = typeof value.hostKey === 'string' ? value.hostKey : 'unknown host';
+            const status = typeof value.status === 'string' ? value.status : 'unknown status';
+            const error = typeof value.errorCode === 'string' ? ` (${value.errorCode})` : '';
+            return `${key}: ${status}${error}`;
+          })
+      : [];
+    const inventoryErrors = Array.isArray(inventoryDiagnostics.inventoryErrors)
+      ? inventoryDiagnostics.inventoryErrors.filter((value): value is string => typeof value === 'string').slice(0, 5)
+      : [];
+    const toolFailures = Array.isArray(inventoryDiagnostics.toolFailures)
+      ? inventoryDiagnostics.toolFailures
+          .map((value) => asRecord(value))
+          .filter((value): value is JsonRecord => Boolean(value))
+          .slice(0, 3)
+          .map((value) => `${typeof value.tool === 'string' ? value.tool : 'tool'}: ${typeof value.detail === 'string' ? value.detail : 'failed'}`)
+      : [];
+    const details = [
+      hostStatuses.length > 0 ? `Hosts: ${hostStatuses.join('; ')}.` : '',
+      inventoryErrors.length > 0 ? `Inventory errors: ${inventoryErrors.join('; ')}.` : '',
+      toolFailures.length > 0 ? `Tool failures: ${toolFailures.join('; ')}.` : '',
+    ].filter(Boolean).join(' ');
     const summary = containerCount !== undefined
-      ? `Selected ${inventorySource}: ${containerCount} container record(s) across ${hostCount ?? 'an unknown number of'} host record(s); inventory status ${inventoryStatus}. Container-list fallback: ${fallbackStatus}.`
-      : `No usable Docker container inventory was selected. Container-list fallback: ${fallbackStatus}.`;
+      ? `Selected ${inventorySource}: ${containerCount} container record(s) across ${hostCount ?? 'an unknown number of'} host record(s); inventory status ${inventoryStatus}. Container-list fallback: ${fallbackStatus}. ${details}`.trim()
+      : `No usable Docker container inventory was selected. Container-list fallback: ${fallbackStatus}. ${details}`.trim();
     evidenceRows.push(makeRow(
       'Docker inventory collection',
       summary,
