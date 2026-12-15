@@ -211,19 +211,63 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-// Exact URLs listed in TRUSTED_INTERNAL_MCP_ROUTES bypass DNS-based SSRF checks.
-// Every other URL continues through validateExternalUrlWithDns().
+// Exact URLs in the JSON route list bypass DNS-based SSRF checks.
+// All other URLs continue through validateExternalUrlWithDns().
+export interface TrustedInternalMcpRoute {
+  name: string;
+  url: string;
+}
+
+export function getConfiguredTrustedInternalMcpRoutes(
+  configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
+): TrustedInternalMcpRoute[] {
+  if (!configuredRoutes.trim()) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(configuredRoutes);
+  } catch {
+    throw new Error('TRUSTED_INTERNAL_MCP_ROUTES must contain a valid JSON array.');
+  }
+
+  if (!Array.isArray(parsed)) {
+    throw new Error('TRUSTED_INTERNAL_MCP_ROUTES must contain a JSON array.');
+  }
+
+  return parsed.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must be an object.`);
+    }
+
+    const route = entry as Record<string, unknown>;
+    const unsupportedKeys = Object.keys(route).filter((key) => key !== 'name' && key !== 'url');
+    if (unsupportedKeys.length > 0) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} contains unsupported fields: ${unsupportedKeys.join(', ')}.`);
+    }
+
+    if (typeof route.name !== 'string' || !route.name.trim()) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must include a non-empty name.`);
+    }
+    if (typeof route.url !== 'string' || !route.url.trim()) {
+      throw new Error(`TRUSTED_INTERNAL_MCP_ROUTES entry ${index + 1} must include a non-empty URL.`);
+    }
+
+    return { name: route.name.trim(), url: route.url.trim() };
+  });
+}
+
 export function getConfiguredTrustedInternalMcpUrls(
   configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
 ): string[] {
-  return [...new Set(configuredRoutes.split(',').map((url) => url.trim()).filter(Boolean))];
+  return getConfiguredTrustedInternalMcpRoutes(configuredRoutes).map((route) => route.url);
 }
 
 export function isTrustedInternalMcpUrl(
   rawUrl: string,
   configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
 ): boolean {
-  return getConfiguredTrustedInternalMcpUrls(configuredRoutes).includes(rawUrl.trim());
+  return getConfiguredTrustedInternalMcpRoutes(configuredRoutes)
+    .some((route) => route.url === rawUrl.trim());
 }
 
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
