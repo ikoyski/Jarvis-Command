@@ -259,6 +259,10 @@ export class SentinelHomelabInvestigator {
           } : undefined;
         }).filter(Boolean),
         inventoryErrors: selectedErrors,
+        toolFailures: sections
+          .filter((item) => item.content.startsWith('Tool failed:'))
+          .slice(0, 5)
+          .map((item) => ({ tool: item.name, detail: item.content.slice(0, 400) })),
       }),
     });
     if (availableTools.has('list_proxmox_nodes') && !availableTools.has('get_proxmox_inventory')) {
