@@ -6,7 +6,7 @@ import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches } from '../server/sentinel/homelabInvestigator.ts';
 import { buildSentinelIncidentReport } from '../server/sentinel/report.ts';
 import { formatSentinelReportTimestamp } from '../src/utils/sentinelReportFormatting.ts';
-import { validateTrustedInternalHomelabMcpUrl } from '../server/mcpManager.ts';
+import { validateTrustedInternalHomelabMcpUrl, validateTrustedInternalKanbanMcpUrl } from '../server/mcpManager.ts';
 import { resolveAutoProviderCandidate } from '../server/agentOrchestrator.ts';
 
 const firingWebhook = () => normalizeGrafanaWebhook({
@@ -239,6 +239,22 @@ test('Sentinel accepts only the canonical HTTPS Homelab MCP resource URL', () =>
     'https://homelab-mcp.ikoyski.top/mcp?debug=1',
   ]) {
     assert.throws(() => validateTrustedInternalHomelabMcpUrl(url));
+  }
+});
+
+test('Sentinel accepts only the canonical HTTPS Kanban MCP resource URL', () => {
+  assert.equal(
+    validateTrustedInternalKanbanMcpUrl('https://api.ikoyski.top/kanban-mcp/mcp').toString(),
+    'https://api.ikoyski.top/kanban-mcp/mcp'
+  );
+  for (const url of [
+    'http://api.ikoyski.top/kanban-mcp/mcp',
+    'https://192.168.0.27/kanban-mcp/mcp',
+    'https://api.ikoyski.top:8443/kanban-mcp/mcp',
+    'https://api.ikoyski.top/kanban-backend',
+    'https://api.ikoyski.top/kanban-mcp/mcp?debug=1',
+  ]) {
+    assert.throws(() => validateTrustedInternalKanbanMcpUrl(url));
   }
 });
 
