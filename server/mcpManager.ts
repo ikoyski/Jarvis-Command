@@ -211,51 +211,43 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-export function validateTrustedInternalHomelabMcpUrl(rawUrl: string): URL {
+export const TRUSTED_INTERNAL_MCP_ROUTES = [
+  {
+    key: 'homelab',
+    connectionNameEnv: 'SENTINEL_HOMELAB_MCP_CONNECTION_NAME',
+    urlEnv: 'SENTINEL_HOMELAB_MCP_URL',
+    defaultConnectionName: 'Homelab MCP',
+    canonicalUrl: 'https://homelab-mcp.ikoyski.top/mcp',
+    id: 'ext-sentinel-homelab',
+  },
+  {
+    key: 'kanban',
+    connectionNameEnv: 'SENTINEL_KANBAN_MCP_CONNECTION_NAME',
+    urlEnv: 'SENTINEL_KANBAN_MCP_URL',
+    defaultConnectionName: 'Kanban',
+    canonicalUrl: 'https://api.ikoyski.top/kanban-mcp/mcp',
+    id: 'ext-sentinel-kanban',
+  },
+] as const;
+
+export type TrustedInternalMcpRouteKey = typeof TRUSTED_INTERNAL_MCP_ROUTES[number]['key'];
+
+export function validateTrustedInternalMcpUrl(routeKey: TrustedInternalMcpRouteKey, rawUrl: string): URL {
+  const route = TRUSTED_INTERNAL_MCP_ROUTES.find((item) => item.key === routeKey);
+  if (!route) throw new Error('Unknown trusted internal MCP route.');
+
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error('The internal Homelab MCP URL is invalid.');
+    throw new Error(`The internal ${route.defaultConnectionName} MCP URL is invalid.`);
   }
-  if (
-    parsed.protocol !== 'https:' ||
-    parsed.hostname !== 'homelab-mcp.ikoyski.top' ||
-    parsed.port !== '' ||
-    parsed.pathname !== '/mcp' ||
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new Error('Sentinel internal Homelab MCP must use https://homelab-mcp.ikoyski.top/mcp through the trusted local HTTPS ingress.');
+
+  if (parsed.toString() !== route.canonicalUrl) {
+    throw new Error(`Trusted internal MCP route "${route.key}" must use exactly ${route.canonicalUrl}.`);
   }
   return parsed;
 }
-
-export function validateTrustedInternalKanbanMcpUrl(rawUrl: string): URL {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error('The internal Kanban MCP URL is invalid.');
-  }
-  if (
-    parsed.protocol !== 'https:' ||
-    parsed.hostname !== 'api.ikoyski.top' ||
-    parsed.port !== '' ||
-    parsed.pathname !== '/kanban-mcp/mcp' ||
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new Error('Sentinel internal Kanban MCP must use https://api.ikoyski.top/kanban-mcp/mcp through the trusted local HTTPS ingress.');
-  }
-  return parsed;
-}
-
-
 
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) {
@@ -1748,29 +1740,16 @@ export class McpHubManager {
     return parsed.result;
   }
 
-  async addTrustedInternalHomelabMcpServer(input: {
+  async addTrustedInternalMcpServer(input: {
     name: string;
     url: string;
     bearerToken: string;
-  }): Promise<McpServerSummary> {
-    const trustedUrl = validateTrustedInternalHomelabMcpUrl(input.url);
+  }, routeKey: TrustedInternalMcpRouteKey): Promise<McpServerSummary> {
+    const route = TRUSTED_INTERNAL_MCP_ROUTES.find((item) => item.key === routeKey);
+    if (!route) throw new Error('Unknown trusted internal MCP route.');
+    const trustedUrl = validateTrustedInternalMcpUrl(routeKey, input.url);
     return this.connectRemoteMcpServer({
-      id: 'ext-sentinel-homelab',
-      name: input.name,
-      transport: 'streamable-http',
-      url: trustedUrl.toString(),
-      bearerToken: input.bearerToken,
-    }, trustedUrl);
-  }
-
-  async addTrustedInternalKanbanMcpServer(input: {
-    name: string;
-    url: string;
-    bearerToken: string;
-  }): Promise<McpServerSummary> {
-    const trustedUrl = validateTrustedInternalKanbanMcpUrl(input.url);
-    return this.connectRemoteMcpServer({
-      id: 'ext-sentinel-kanban',
+      id: route.id,
       name: input.name,
       transport: 'streamable-http',
       url: trustedUrl.toString(),
