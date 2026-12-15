@@ -235,7 +235,7 @@ test('trusted internal MCP registry contains only exact canonical HTTPS resource
     assert.equal(validateTrustedInternalMcpUrl(route.key, route.canonicalUrl).toString(), route.canonicalUrl);
     for (const invalidUrl of [
       route.canonicalUrl.replace('https://', 'http://'),
-      route.canonicalUrl.replace(/\\.top\\//, '.top:8443/'),
+      route.canonicalUrl.replace(/\.top\//, '.top:8443/'),
       `${route.canonicalUrl}?debug=1`,
       `${route.canonicalUrl}/extra`,
     ]) {
