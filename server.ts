@@ -8,7 +8,7 @@ import { executeAssistantTurn, getEngineStatus } from './server/agentOrchestrato
 import { AppAuthGate } from './server/authGate.ts';
 import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
-import { createMcpManager, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
+import { createMcpManager, mcpManager, runWithMcpManager, TRUSTED_INTERNAL_MCP_ROUTES, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
@@ -32,20 +32,18 @@ const sessionSyncLocks = new Map<string, Promise<void>>();
 const connectedTokens = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
 
+function getTrustedInternalMcpRoute(connection: { name: string }): typeof TRUSTED_INTERNAL_MCP_ROUTES[number] | undefined {
+  const normalizedName = connection.name.trim().toLowerCase();
+  return TRUSTED_INTERNAL_MCP_ROUTES.find((route) => {
+    const configuredName = process.env[route.connectionNameEnv]?.trim() || route.defaultConnectionName;
+    return configuredName.toLowerCase() === normalizedName;
+  });
+}
+
 function getMcpConnectionTransportUrl(connection: { name: string; url: string }): string {
-  const homelabName = process.env.SENTINEL_HOMELAB_MCP_CONNECTION_NAME?.trim() || 'Homelab MCP';
-  const homelabUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
-  if (homelabUrl && connection.name.trim().toLowerCase() === homelabName.toLowerCase()) {
-    return homelabUrl;
-  }
-
-  const kanbanName = process.env.SENTINEL_KANBAN_MCP_CONNECTION_NAME?.trim() || 'Kanban';
-  const kanbanUrl = process.env.SENTINEL_KANBAN_MCP_URL?.trim();
-  if (kanbanUrl && connection.name.trim().toLowerCase() === kanbanName.toLowerCase()) {
-    return kanbanUrl;
-  }
-
-  return connection.url;
+  const route = getTrustedInternalMcpRoute(connection);
+  if (!route) return connection.url;
+  return process.env[route.urlEnv]?.trim() || route.canonicalUrl;
 }
 
 async function connectAuthorizedMcpConnection(
@@ -53,29 +51,15 @@ async function connectAuthorizedMcpConnection(
   connection: { name: string; url: string; transport: OAuthMcpTransport },
   accessToken: string
 ): Promise<void> {
-  const internalUrl = process.env.SENTINEL_HOMELAB_MCP_URL?.trim();
+  const route = getTrustedInternalMcpRoute(connection);
   const transportUrl = getMcpConnectionTransportUrl(connection);
-  if (internalUrl && transportUrl === internalUrl) {
-    await manager.addTrustedInternalHomelabMcpServer({
-      name: connection.name,
-      url: internalUrl,
-      bearerToken: accessToken,
-    });
-    return;
-  }
 
-  const kanbanName = process.env.SENTINEL_KANBAN_MCP_CONNECTION_NAME?.trim() || 'Kanban';
-  const kanbanInternalUrl = process.env.SENTINEL_KANBAN_MCP_URL?.trim();
-  if (
-    kanbanInternalUrl &&
-    connection.name.trim().toLowerCase() === kanbanName.toLowerCase() &&
-    transportUrl === kanbanInternalUrl
-  ) {
-    await manager.addTrustedInternalKanbanMcpServer({
+  if (route && transportUrl === (process.env[route.urlEnv]?.trim() || route.canonicalUrl)) {
+    await manager.addTrustedInternalMcpServer({
       name: connection.name,
-      url: kanbanInternalUrl,
+      url: transportUrl,
       bearerToken: accessToken,
-    });
+    }, route.key);
     return;
   }
 
