@@ -211,6 +211,8 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+// Add a route here only for a reviewed private-LAN MCP endpoint. Each entry is an exact
+// HTTPS resource allowlist; all other remote MCP URLs keep DNS-based SSRF validation.
 export const TRUSTED_INTERNAL_MCP_ROUTES = [
   {
     key: 'homelab',
