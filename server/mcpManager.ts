@@ -211,49 +211,19 @@ export async function validateExternalUrlWithDns(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-// Only code-reviewed canonical routes can be enabled through TRUSTED_INTERNAL_MCP_ROUTES.
-// All other remote MCP URLs continue through DNS-based SSRF validation.
-export const TRUSTED_INTERNAL_MCP_ROUTES = [
-  {
-    key: 'homelab',
-    connectionNameEnv: 'SENTINEL_HOMELAB_MCP_CONNECTION_NAME',
-    defaultConnectionName: 'Homelab MCP',
-    canonicalUrl: 'https://homelab-mcp.ikoyski.top/mcp',
-    id: 'ext-sentinel-homelab',
-  },
-  {
-    key: 'kanban',
-    connectionNameEnv: 'SENTINEL_KANBAN_MCP_CONNECTION_NAME',
-    defaultConnectionName: 'Kanban',
-    canonicalUrl: 'https://api.ikoyski.top/kanban-mcp/mcp',
-    id: 'ext-sentinel-kanban',
-  },
-] as const;
-
-export type TrustedInternalMcpRouteKey = typeof TRUSTED_INTERNAL_MCP_ROUTES[number]['key'];
-
-export function getConfiguredTrustedInternalMcpRoutes(
+// Exact URLs listed in TRUSTED_INTERNAL_MCP_ROUTES bypass DNS-based SSRF checks.
+// Every other URL continues through validateExternalUrlWithDns().
+export function getConfiguredTrustedInternalMcpUrls(
   configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
-): typeof TRUSTED_INTERNAL_MCP_ROUTES[number][] {
-  const configuredUrls = new Set(configuredRoutes.split(',').map((url) => url.trim()).filter(Boolean));
-  return TRUSTED_INTERNAL_MCP_ROUTES.filter((route) => configuredUrls.has(route.canonicalUrl));
+): string[] {
+  return [...new Set(configuredRoutes.split(',').map((url) => url.trim()).filter(Boolean))];
 }
 
-export function validateTrustedInternalMcpUrl(routeKey: TrustedInternalMcpRouteKey, rawUrl: string): URL {
-  const route = TRUSTED_INTERNAL_MCP_ROUTES.find((item) => item.key === routeKey);
-  if (!route) throw new Error('Unknown trusted internal MCP route.');
-
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new Error(`The internal ${route.defaultConnectionName} MCP URL is invalid.`);
-  }
-
-  if (parsed.toString() !== route.canonicalUrl) {
-    throw new Error(`Trusted internal MCP route "${route.key}" must use exactly ${route.canonicalUrl}.`);
-  }
-  return parsed;
+export function isTrustedInternalMcpUrl(
+  rawUrl: string,
+  configuredRoutes = process.env.TRUSTED_INTERNAL_MCP_ROUTES || ''
+): boolean {
+  return getConfiguredTrustedInternalMcpUrls(configuredRoutes).includes(rawUrl.trim());
 }
 
 async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
@@ -1748,18 +1718,28 @@ export class McpHubManager {
   }
 
   async addTrustedInternalMcpServer(input: {
+    id?: string;
     name: string;
     url: string;
     bearerToken: string;
-  }, routeKey: TrustedInternalMcpRouteKey): Promise<McpServerSummary> {
-    const route = TRUSTED_INTERNAL_MCP_ROUTES.find((item) => item.key === routeKey);
-    if (!route) throw new Error('Unknown trusted internal MCP route.');
-    const trustedUrl = validateTrustedInternalMcpUrl(routeKey, input.url);
+  }): Promise<McpServerSummary> {
+    const exactUrl = input.url.trim();
+    if (!isTrustedInternalMcpUrl(exactUrl)) {
+      throw new Error('This MCP URL is not listed in TRUSTED_INTERNAL_MCP_ROUTES.');
+    }
+    let trustedUrl: URL;
+    try {
+      trustedUrl = new URL(exactUrl);
+    } catch {
+      throw new Error('The trusted internal MCP URL is invalid.');
+    }
+    const stableId = input.id?.trim() ||
+      `ext-trusted-${crypto.createHash('sha256').update(exactUrl).digest('hex').slice(0, 16)}`;
     return this.connectRemoteMcpServer({
-      id: route.id,
+      id: stableId,
       name: input.name,
       transport: 'streamable-http',
-      url: trustedUrl.toString(),
+      url: exactUrl,
       bearerToken: input.bearerToken,
     }, trustedUrl);
   }
