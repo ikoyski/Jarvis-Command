@@ -93,9 +93,18 @@ The current homelab topology does not attach Jarvis to a shared `utility_default
 When enabling the optional environment overlay, set all three values to match the already-authorized MCP Hub connection:
 
 ```dotenv
-SENTINEL_HOMELAB_MCP_CONNECTION_NAME=Homelab MCP
+SENTINEL_HOMELAB_MCP_CONNECTION_NAME="Homelab MCP"
 SENTINEL_HOMELAB_MCP_URL=https://homelab-mcp.ikoyski.top/mcp
 TRUSTED_INTERNAL_MCP_ROUTES='[{"url":"https://homelab-mcp.ikoyski.top/mcp"}]'
+```
+
+Apply the overlay from the Jarvis deployment directory:
+
+```sh
+docker compose \
+  -f docker-compose.yml \
+  -f docker-compose.sentinel.yml \
+  up -d --build jarvis-command jarvis-playwright
 ```
 
 `TRUSTED_INTERNAL_MCP_ROUTES` must be a JSON array of objects containing only an exact `url` value. This exact URL allowlist permits the configured internal route to bypass Jarvis's general DNS-based private-address check; do not add broad hostnames, wildcard entries, or unrelated destinations. The configured `SENTINEL_HOMELAB_MCP_URL` must exactly match both an allowlisted URL and the URL saved in the authorized OAuth connection. The optional overlay passes these environment values to Jarvis; it does not create a Docker network, publish application ports, provision a Homelab MCP service, create the OAuth connection, or authorize it. OAuth token refresh or signing-key discovery may still require Internet connectivity.
