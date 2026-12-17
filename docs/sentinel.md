@@ -88,18 +88,17 @@ Sentinel can work without Homelab MCP. Without it, the report uses the Grafana a
 
 When enabled, Sentinel reuses an existing OAuth connection in the Jarvis MCP Hub. The default connection name is `Homelab MCP`; override `SENTINEL_HOMELAB_MCP_CONNECTION_NAME` only if the saved connection has a different exact name.
 
-For a Homelab MCP container reachable on the existing `utility_default` Docker network, the optional overlay can attach Jarvis to that network:
+The current homelab topology does not attach Jarvis to a shared `utility_default` Docker network for Homelab MCP. Jarvis uses the canonical HTTPS resource endpoint served by prod-pve Caddy: `https://homelab-mcp.ikoyski.top/mcp`. On the LAN, Pi-hole split DNS directs the canonical hostname to prod-pve so Jarvis can use the same hostname and publicly trusted certificate as the normal resource URL.
 
-```sh
-docker compose \
-  -f docker-compose.yml \
-  -f docker-compose.sentinel.yml \
-  up -d --build jarvis-command jarvis-playwright
+When enabling the optional environment overlay, set all three values to match the already-authorized MCP Hub connection:
+
+```dotenv
+SENTINEL_HOMELAB_MCP_CONNECTION_NAME=Homelab MCP
+SENTINEL_HOMELAB_MCP_URL=https://homelab-mcp.ikoyski.top/mcp
+TRUSTED_INTERNAL_MCP_ROUTES='[{"url":"https://homelab-mcp.ikoyski.top/mcp"}]'
 ```
 
-The overlay defaults `SENTINEL_HOMELAB_MCP_URL` to `http://homelab-management-mcp:8083/mcp`. It does not publish Homelab MCP ports, create a new Homelab MCP service, create the OAuth connection, or authorize it. The existing connection must already be authorized and the configured name must match exactly.
-
-The internal route can bypass a Cloudflare Tunnel for MCP transport, but OAuth token refresh or signing-key discovery may still require Internet connectivity.
+`TRUSTED_INTERNAL_MCP_ROUTES` must be a JSON array of objects containing only an exact `url` value. This exact URL allowlist permits the configured internal route to bypass Jarvis's general DNS-based private-address check; do not add broad hostnames, wildcard entries, or unrelated destinations. The configured `SENTINEL_HOMELAB_MCP_URL` must exactly match both an allowlisted URL and the URL saved in the authorized OAuth connection. The optional overlay passes these environment values to Jarvis; it does not create a Docker network, publish application ports, provision a Homelab MCP service, create the OAuth connection, or authorize it. OAuth token refresh or signing-key discovery may still require Internet connectivity.
 
 ### Read-only tool allowlist
 
@@ -120,6 +119,8 @@ Only these Homelab MCP tools are eligible for Sentinel evidence collection:
 Sentinel does not pass the Homelab tool catalog to the AI model. The server-side investigator calls approved tools first and builds a bounded evidence package.
 
 ### Evidence limits and exact matching
+
+Sentinel first requests the combined `get_docker_inventory` result. If that result cannot be normalized or contains no containers, it attempts `list_docker_containers` when the tool is available. The report records which inventory source was selected, whether the fallback was attempted, fallback status, host summaries, inventory errors and tool failures; it does not silently treat an empty combined result as a complete inventory.
 
 - At most three container log inspections are attempted per webhook.
 - Log collection requests a bounded tail of 80 lines.
