@@ -84,7 +84,7 @@ function renderMessageText(text: string) {
 
 function renderApprovalMarkdown(markdown: string) {
   const renderInline = (line: string) =>
-    line.split(/(\*\*[^*]+\*\*|`[^\\`]+\\`)/g).map((part, index) => {
+    line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, index) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return <strong key={index}>{renderMessageText(part.slice(2, -2))}</strong>;
       }
