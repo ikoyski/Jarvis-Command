@@ -15,5 +15,5 @@ test('remote MCP dashboards remain agent-powered until direct adapters exist', (
     .filter((dashboard) => dashboard.mode === 'agent')
     .map((dashboard) => dashboard.id);
 
-  assert.deepEqual(agentIds, ['proxmox', 'docker', 'media-stack']);
+  assert.deepEqual(agentIds, ['calendar', 'gmail', 'proxmox', 'docker', 'media-stack']);
 });
