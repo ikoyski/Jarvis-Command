@@ -92,9 +92,84 @@ test('Gmail dashboard derives unread state, bounds thread content, and rejects n
   assert.equal(result.selectedThread?.messages[0].attachments[0].fileName, 'report.txt');
 });
 
+test('Drive dashboard normalizes native Drive file metadata and only accepts safe Google file links', () => {
+  const result = parseGoogleWorkspaceDashboard('drive_dashboard', 'Google Drive', 'Recent files', {
+    view: 'recent',
+    files: [
+      {
+        id: 'file-1',
+        name: 'Competition rules.pdf',
+        mimeType: 'application/pdf',
+        modifiedTime: '2026-12-18T08:00:00Z',
+        size: '2048',
+        owners: [{ displayName: 'Jarvis User', emailAddress: 'owner@example.com' }],
+        webViewLink: 'https://drive.google.com/file/d/file-1/view',
+        parents: ['folder-1'],
+      },
+      {
+        id: 'file-2',
+        name: 'Unsafe link',
+        mimeType: 'application/vnd.google-apps.document',
+        webViewLink: 'https://evil.example/file-2',
+      },
+      { name: 'Missing ID' },
+    ],
+    nextPageToken: 'next-page',
+    resultCountEstimate: 42,
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, 'drive_dashboard');
+  if (result.kind !== 'drive_dashboard') return;
+  assert.equal(result.view, 'recent');
+  assert.equal(result.files.length, 2);
+  assert.equal(result.files[0].owner, 'Jarvis User');
+  assert.equal(result.files[0].sizeBytes, 2048);
+  assert.equal(result.files[0].parents?.[0], 'folder-1');
+  assert.equal(result.files[0].webViewLink, 'https://drive.google.com/file/d/file-1/view');
+  assert.equal(result.files[1].webViewLink, undefined);
+  assert.equal(result.nextPageToken, 'next-page');
+  assert.equal(result.resultCountEstimate, '42');
+});
+
+test('Drive dashboard supports folder navigation and caps plain-text previews without rendering HTML', () => {
+  const longPreview = 'preview text '.repeat(3000);
+  const result = parseGoogleWorkspaceDashboard('drive_dashboard', 'Google Drive', 'Folder', {
+    view: 'folder',
+    folderId: 'folder-1',
+    folderName: 'Documents',
+    parentFolderId: 'root',
+    files: [{
+      id: 'doc-1',
+      name: 'Project brief',
+      mimeType: 'application/vnd.google-apps.document',
+      webViewLink: 'https://docs.google.com/document/d/doc-1/edit',
+    }],
+    selectedFile: {
+      id: 'doc-1',
+      name: 'Project brief',
+      mimeType: 'application/vnd.google-apps.document',
+      webViewLink: 'https://docs.google.com/document/d/doc-1/edit',
+      plainText: longPreview,
+      htmlContent: '<h1>Do not render this HTML</h1>',
+    },
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, 'drive_dashboard');
+  if (result.kind !== 'drive_dashboard') return;
+  assert.equal(result.folderId, 'folder-1');
+  assert.equal(result.folderName, 'Documents');
+  assert.equal(result.parentFolderId, 'root');
+  assert.equal(result.selectedFile?.webViewLink, 'https://docs.google.com/document/d/doc-1/edit');
+  assert.equal(result.selectedFile?.content.length, 32_000);
+  assert.equal(result.selectedFile?.content.includes('<h1>'), false);
+});
+
 test('unknown Workspace dashboard kinds are not accepted', () => {
   assert.equal(parseGoogleWorkspaceDashboard('unknown', 'Unknown', '', {}), undefined);
 });
+
 
 test('Gmail dashboard accepts native Gmail MCP thread and draft resource shapes', () => {
   const result = parseGoogleWorkspaceDashboard('gmail_dashboard', 'Gmail', 'Inbox', {
