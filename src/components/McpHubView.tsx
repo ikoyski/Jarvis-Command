@@ -519,6 +519,20 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
             <p className="text-xs ui-text-muted">
               Configure one shared AI-agent OAuth client here, then connect any of the nine Google-hosted services. Each service still receives its own OAuth grant and token.
             </p>
+            <div className="rounded-lg border ui-border p-3 space-y-1.5" role="note" aria-label="Google Workspace data privacy notice">
+              <div className="text-xs font-semibold ui-text-primary">Google Workspace data and privacy</div>
+              <p className="text-[11px] ui-text-secondary">
+                When you ask Jarvis to use Google Workspace content, the relevant tool output and prompt are sent to the Agent Engine provider selected for that turn to deliver the requested feature. Jarvis does not sell Google Workspace data or use it for advertising or general-purpose model training. Only configure providers whose terms and settings restrict processing to the requested feature and meet Google's Limited Use requirements.
+              </p>
+              <a
+                href="https://pages.ikoyski.top/Jarvis-Command/privacy/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex text-[11px] ui-accent-text underline underline-offset-2 hover:opacity-80"
+              >
+                Read the Jarvis Command Privacy Policy ↗
+              </a>
+            </div>
             <div className="space-y-2 rounded-lg border ui-border p-3">
               <div className="space-y-1">
                 <label className="block text-[11px] font-medium ui-text-secondary">Authorized redirect URI</label>
