@@ -99,7 +99,7 @@ test('unknown Workspace dashboard kinds are not accepted', () => {
 test('Gmail dashboard accepts native Gmail MCP thread and draft resource shapes', () => {
   const result = parseGoogleWorkspaceDashboard('gmail_dashboard', 'Gmail', 'Inbox', {
     folder: 'inbox',
-    messages: [{
+    threads: [{
       id: 'thread-native',
       messageCount: 3,
       viewUrl: 'https://mail.google.com/mail/u/0/#all/thread-native',
