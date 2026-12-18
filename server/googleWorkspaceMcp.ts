@@ -150,16 +150,20 @@ async function sendJsonRpc(
 
   requestSequence += 1;
   const id = requestSequence;
+  const requestName = stringValue(params.name);
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+    'Mcp-Protocol-Version': GOOGLE_WORKSPACE_MCP_PROTOCOL_VERSION,
+    'Mcp-Method': method,
+    'Accept-Language': GOOGLE_WORKSPACE_MCP_ACCEPT_LANGUAGE,
+    ...(requestName ? { 'Mcp-Name': requestName } : {}),
+  };
   const response = await fetch(url, {
     method: 'POST',
     redirect: 'manual',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-      'MCP-Protocol-Version': GOOGLE_WORKSPACE_MCP_PROTOCOL_VERSION,
-      'Accept-Language': GOOGLE_WORKSPACE_MCP_ACCEPT_LANGUAGE,
-    },
+    headers,
     body: JSON.stringify({
       jsonrpc: '2.0',
       id,
@@ -192,9 +196,7 @@ export async function discoverGoogleWorkspaceMcp(
   url: string,
   accessToken: string
 ): Promise<{ serverInfo?: GoogleWorkspaceServerInfo; tools: GoogleWorkspaceMcpTool[] }> {
-  const discovery = await sendJsonRpc(url, accessToken, 'server/discover', {
-    _meta: requestMeta(),
-  });
+  const discovery = await sendJsonRpc(url, accessToken, 'server/discover', {});
   const discoveryMeta = asRecord(discovery._meta);
   const serverInfo = asRecord(discoveryMeta?.['io.modelcontextprotocol/serverInfo']) as GoogleWorkspaceServerInfo | undefined;
 
