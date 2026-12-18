@@ -80,13 +80,6 @@ function formatEventTime(event: WorkspaceCalendarEvent, timeZone: string): strin
   return Number.isNaN(end.getTime()) ? left : left + ' – ' + formatter.format(end);
 }
 
-function calendarDay(event: WorkspaceCalendarEvent, timeZone: string): string {
-  if (event.allDay) return event.start;
-  const date = new Date(event.start);
-  if (Number.isNaN(date.getTime())) return event.start.slice(0, 10);
-  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-}
-
 export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: GoogleCalendarDashboardProps) {
   const timeZone = data.timeZone || 'Asia/Manila';
   const selectedCalendarId = data.selectedCalendarId || data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary';
@@ -248,10 +241,9 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
                 <input value={draft.summary} onChange={(event) => setDraft((current) => ({ ...current, summary: event.target.value }))} required placeholder="Meeting, appointment, reminder…" className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
               </label>
               <label className="text-xs ui-text-secondary">Calendar
-                <select value={selectedCalendarId} disabled className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary">
-                  {data.calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
-                  {data.calendars.length === 0 && <option value="primary">Primary calendar</option>}
-                </select>
+                <div className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
+                  {data.calendars.find((calendar) => calendar.id === selectedCalendarId)?.name || 'Primary calendar'}
+                </div>
               </label>
               <label className="text-xs ui-text-secondary">Date
                 <input type="date" value={draft.date} onChange={(event) => setDraft((current) => ({ ...current, date: event.target.value }))} required className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
