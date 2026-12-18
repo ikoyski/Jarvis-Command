@@ -104,8 +104,8 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = async () => {
-    if (isBusy) return;
+  const refresh = async (force = false) => {
+    if (isBusy && !force) return;
     setIsBusy(true);
     setError(null);
     try {
@@ -186,7 +186,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
       setShowCreate(false);
       setReview(false);
       setDraft({ summary: '', date: todayInZone(timeZone), startTime: '09:00', endTime: '10:00', location: '', description: '' });
-      await refresh();
+      await refresh(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create the calendar event.');
     } finally {
@@ -219,7 +219,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
         </div>
       </header>
 
-      {status && <div role="status" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-status-ok-box px-3 py-2 text-xs">{status}</div>}
+      {status && <div role="status" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-border ui-subsurface px-3 py-2 text-xs">{status}</div>}
       {error && <div role="alert" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-status-error-box px-3 py-2 text-xs">{error}</div>}
 
       {showCreate && (
