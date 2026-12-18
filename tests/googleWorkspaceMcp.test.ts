@@ -142,6 +142,59 @@ test('Google Workspace discovery uses server/discover then paginated tools/list 
   }
 });
 
+test('Google Workspace discovery accepts a successful JSON-RPC result returned with a non-2xx HTTP status', async () => {
+  const restore = withFetch((_url, init) => {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    if (body.method === 'server/discover') {
+      return jsonResponse({ jsonrpc: '2.0', id: body.id, result: {} });
+    }
+    if (body.method === 'tools/list') {
+      return new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          resultType: 'complete',
+          tools: [{ name: 'search_threads', inputSchema: { type: 'object' } }],
+        },
+      }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    throw new Error('Unexpected RPC method');
+  });
+
+  try {
+    const result = await discoverGoogleWorkspaceMcp('https://gmailmcp.googleapis.com/mcp/v1', accessToken);
+    assert.deepEqual(result.tools.map((tool) => tool.name), ['search_threads']);
+  } finally {
+    restore();
+  }
+});
+
+test('Google Workspace preserves JSON-RPC permission errors returned with a non-2xx HTTP status', async () => {
+  const restore = withFetch((_url, init) => {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      jsonrpc: '2.0',
+      id: body.id,
+      error: { code: -32003, message: 'The caller does not have permission.' },
+    }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+
+  try {
+    await assert.rejects(
+      callGoogleWorkspaceMcpTool('https://gmailmcp.googleapis.com/mcp/v1', accessToken, 'search_threads', {}),
+      /The caller does not have permission.*HTTP 403/
+    );
+  } finally {
+    restore();
+  }
+});
+
 test('Google Workspace tool calls preserve exact approval choices while keeping continuation state server-side', async () => {
   const requestState = JSON.stringify({ elicitationId: 'private-id', requestBinding: 'private-binding' });
   const restore = withFetch((_url, init) => {
