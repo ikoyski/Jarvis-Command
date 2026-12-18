@@ -7,8 +7,8 @@ Jarvis Command brings several AI engines and connected systems into one browser-
 Jarvis is not one model, one MCP server, or one chat window. It is an application that coordinates distinct capabilities: agent routing, speech, MCP integrations, website automation, structured dashboards, scheduling, CCTV viewing, and Grafana incident notifications.
 
 - **Project site:** https://pages.ikoyski.top/Jarvis-Command/
-- **Privacy Policy:** https://pages.ikoyski.top/Jarvis-Command/privacy/
-- **Terms of Service:** https://pages.ikoyski.top/Jarvis-Command/terms/
+- **Privacy Policy:** https://pages.ikoyski.top/Jarvis-Command/privacy.html
+- **Terms of Service:** https://pages.ikoyski.top/Jarvis-Command/terms.html
 - **Repository:** https://github.com/ikoyski/Jarvis-Command
 - **Deployment:** Docker Compose or a Node.js process
 - **Application:** React, TypeScript, Vite, Express, and MCP
