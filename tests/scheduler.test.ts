@@ -60,7 +60,7 @@ test('runtime clock exposes the Scheduler timezone and past-time errors include 
 
     await assert.rejects(
       service.createAlarm({ dueAt: '2026-12-18T08:59:00+08:00' }),
-      /Current scheduler time is 2026-12-18T09:00:00\\+08:00.*UTC 2026-12-18T01:00:00\\.000Z/
+      /Current scheduler time is 2026-12-18T09:00:00\+08:00.*UTC 2026-12-18T01:00:00\.000Z/
     );
   }, Date.parse('2026-12-18T01:00:00.000Z'));
 });
