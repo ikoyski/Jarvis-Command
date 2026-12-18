@@ -525,7 +525,7 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
                 When you ask Jarvis to use Google Workspace content, the relevant tool output and prompt are sent to the Agent Engine provider selected for that turn to deliver the requested feature. Jarvis does not sell Google Workspace data or use it for advertising or general-purpose model training. Only configure providers whose terms and settings restrict processing to the requested feature and meet Google's Limited Use requirements.
               </p>
               <a
-                href="https://pages.ikoyski.top/Jarvis-Command/privacy/"
+                href="https://pages.ikoyski.top/Jarvis-Command/privacy.html"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex text-[11px] ui-text-secondary underline underline-offset-2 hover:opacity-80"
