@@ -27,7 +27,7 @@ Separate Compose service
 
 External services
   ├─ AI and speech providers
-  ├─ Remote MCP servers
+  ├─ Remote MCP servers, including planned Google Workspace MCP services
   ├─ Home Assistant
   ├─ Jellyfin / Sonarr / Radarr / Lidarr / Prowlarr / qBittorrent
   ├─ Grafana
@@ -72,6 +72,8 @@ The MCP manager creates in-process MCP servers for:
 - Media Stack
 
 The Playwright Browser MCP is a separate worker connection. Remote MCP services are added through MCP Hub and can use supported HTTP/SSE transports and OAuth.
+
+Google Workspace is planned as a grouped set of remote Google-hosted MCP connections, one per enabled Workspace service. It is not planned as a second in-process agent or a duplicate set of native Google REST adapters. Its Google-specific OAuth client-secret handling and MCP form-elicitation approval flow must be implemented before connection.
 
 MCP is a shared agent capability, not a Gemini-specific feature. Provider adapters translate tool definitions to each agent API. Claude Code CLI is the exception because it receives a generated MCP server configuration.
 
