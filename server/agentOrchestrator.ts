@@ -1,4 +1,6 @@
 import { type Content, type FunctionDeclaration, Type } from '@google/genai';
+`For Google Calendar dashboards, use the connected Calendar MCP tools to list calendars and retrieve only the requested bounded date range. Use Asia/Manila unless the event or calendar specifies another timezone. Preserve all-day event dates as date-only values; do not convert them to midnight UTC. Include only event IDs, calendar IDs, times, titles, locations, descriptions, statuses, attendee counts, and Google event links actually returned by tools. Dashboard browsing is read-only. Calendar dashboard reminder buttons must create Jarvis Scheduler reminders without modifying calendar events; ask for a time when the event is all-day or the start time is in the past.`,
+`For Gmail dashboards, use search_threads with THREAD_VIEW_SUMMARY for inbox, sent, and search lists; use list_drafts for the Drafts folder; use get_thread with PLAIN_TEXT for an opened conversation. Keep message bodies as plain text and never render email HTML. Dashboard browsing must not mark messages as read, archive, label, delete, or otherwise modify them. The Compose and Reply actions create drafts only and must not send. Send or other modifying actions require explicit user intent, and any Google approval challenge must be presented through Jarvis's approval UI and awaited.`,
 import { execFile, spawn } from 'child_process';
 import crypto from 'node:crypto';
 import fs from 'fs/promises';
@@ -28,6 +30,7 @@ import { isValidCctvEntityId } from '../src/config/cctv.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
 import { normalizeAiProviderOrder, type AiProviderId } from '../src/types/providers.ts';
 import { DASHBOARD_SHORTCUT_REGISTRY } from '../src/webui/registry.ts';
+import { parseGoogleWorkspaceDashboard } from '../src/webui/googleWorkspace.ts';
 import { getInternetConnectivityStatus } from './sentinel/connectivityMonitor.ts';
 
 const execFileAsync = promisify(execFile);
@@ -286,7 +289,7 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `For Radarr, Sonarr, and Lidarr library additions, use the matching search tool (media_search_movies, media_search_series, or media_search_artists), then media_get_arr_management_options to retrieve the actual root folders and profiles. Never guess an external metadata ID, root path, quality profile, language profile, or metadata profile. Once the user has selected the exact result and options, call media_prepare_add_item; this only prepares a request and does not add anything. Present the exact title, service, root folder, and profiles, then ask the user to reply with the exact six-digit confirmation code. Only call media_confirm_add_item in a later user turn that explicitly contains that exact code. Do not treat the original request to download or add something as confirmation of the prepared request. After confirmation, report that the item was added and a search was triggered only when the tool confirms it; use media_get_download_queue to inspect progress. Never claim the file has finished downloading until the queue or library confirms it.`,
     `For places and routes, use Tavily to research public place information when appropriate and offer Google Maps for interactive, user-location-aware search or directions. Do not invent the user's location, distances, travel times, or live availability. A Google Maps handoff is not a Maps API route calculation.`,
     `Canonical dashboard shortcuts for voice/chat requests:\n${DASHBOARD_SHORTCUT_REGISTRY.map((dashboard) => `${dashboard.label} (${dashboard.id}) → ${dashboard.viewKind}`).join('; ')}. Resolve dashboard names against this registry, gather live data with the appropriate MCP tools, and present the matching shared view. Direct homepage shortcuts are a no-agent convenience; voice and chat requests continue through the Agent Engine and use these same dashboard definitions.`,
-    `All agent providers share the same WebUI renderer and view registry. Do not create provider-specific frontend layouts: choose a supported present_webui template and supply tool-backed data. Use analytics_dashboard as the standard infrastructure template for Proxmox, Docker/container, host telemetry, and Media Stack dashboards; use meaningful titles and an inventory table for live records. For Home Assistant, use home_dashboard and optionally set areaFilter to an exact returned Area name and entityTypeFilter to all, lights, or switches.`,
+    `All agent providers share the same WebUI renderer and view registry. Do not create provider-specific frontend layouts: choose a supported present_webui template and supply tool-backed data. Use analytics_dashboard as the standard infrastructure template for Proxmox, Docker/container, host telemetry, and Media Stack dashboards; use meaningful titles and an inventory table for live records. For Home Assistant, use home_dashboard and optionally set areaFilter to an exact returned Area name and entityTypeFilter to all, lights, or switches. For Google Calendar, use calendar_dashboard with bounded events and the returned calendar list. For Gmail, use gmail_dashboard with summary-only lists or plain-text thread details; never use HTML.`,
     `Whenever displaying a visual page, dashboard, map, code view, YouTube video, webpage, CCTV view, or structured briefing improves comprehension—or whenever the user asks to "show", "display", "open", "play", "watch", "map", or "visualize" something—call the \`present_webui\` tool with a complete payload matching one of the supported kinds (\`home_dashboard\`, \`tactical_map\`, \`analytics_dashboard\`, \`code_workspace\`, \`briefing_page\`, \`web_embed\`, or \`cctv_viewer\`). For CCTV, use the dynamic Home Assistant camera inventory; do not assume a fixed camera count or hardcode camera IDs. For "show all cameras", set displayCount to 0, siteFilter to all, and selectedCameras to an empty array so the viewer displays every discovered camera. For "show Lot 1 cameras", set displayCount to 0 and siteFilter to lot-1. For "show Lot 7 cameras", set displayCount to 0 and siteFilter to lot-7. For cameras outside those groups, use siteFilter other. For a named camera, use its exact entity ID only when known from Home Assistant; set displayCount to 1, selectedCameras to that ID, and focusedCamera to that ID. If a camera name is ambiguous, ask which one rather than guessing. Never invent camera entity IDs or HA stream URLs.`,
     `When the user asks to open or play a YouTube video (e.g. "open a YouTube video about..."), first call \`web_search_youtube\` to obtain a real playable \`videoId\` and \`url\`, then call \`present_webui\` with \`kind: "web_embed"\` and \`embedMode: "youtube"\`.`,
     `For every webpage embed (not YouTube), you MUST call \`web_inspect_url\` on the exact URL immediately before deciding how to present it. Never skip this check. If inspection returns HTTP 2xx and \`iframeFriendly: true\`, call \`present_webui\` to embed the page. If inspection completes with HTTP 2xx but \`iframeFriendly: false\`, also call \`present_webui\` with the same URL; the server will reject the iframe and queue a browser-tab fallback automatically. Do not make a second browser_control call for that same URL and do not claim it has opened. If inspection fails or the page does not return HTTP 2xx, explain the failure and do not claim a browser open. The client will report whether a queued popup opened or was blocked.`,
@@ -317,6 +320,8 @@ export const PRESENT_WEBUI_JSON_SCHEMA = {
       type: 'string',
       enum: [
         'home_dashboard',
+        'calendar_dashboard',
+        'gmail_dashboard',
         'tactical_map',
         'analytics_dashboard',
         'code_workspace',
@@ -333,6 +338,8 @@ export const PRESENT_WEBUI_JSON_SCHEMA = {
       description:
         'JSON string containing the full WebUI fields for the selected kind: ' +
         'For home_dashboard: call ha_list_entities first, then pass its live { entities: HomeEntity[], scenes: string[], totalPowerWatts: number, connectionMode: "live-ha"|"local-mcp-bridge", areaFilter?: string, entityTypeFilter?: "all"|"lights"|"switches" } result. Entity IDs, Area names, sensor readings, and scenes must come from Home Assistant, never invented. Use areaFilter only with an exact returned Area name. ' +
+        'For calendar_dashboard: { timeZone: "Asia/Manila", calendars: [{id,name,primary?,accessRole?}], events: [{id,calendarId,summary,start,end?,allDay,location?,description?,status?,htmlLink?,attendeesCount?}], view: "day"|"week"|"month", selectedCalendarId?, rangeStart?, rangeEnd? }. List calendars and events using Google Calendar MCP; event start/end are ISO date-times, or YYYY-MM-DD for all-day events. Use exact returned values only. ' +
+        'For gmail_dashboard: { folder: "inbox"|"sent"|"drafts"|"search", messages: [{id,threadId,sender,subject,date,snippet,messageCount,unread,labels,viewUrl?}], searchQuery?, nextPageToken?, resultCountEstimate?, selectedThread?: {id,subject,messages:[{id,sender,to?,cc?,subject,date,bodyText,attachments:[{fileName,mimeType?,sizeBytes?}]}]} }. Use THREAD_VIEW_SUMMARY for lists and PLAIN_TEXT for thread bodies. Do not include HTML bodies or attachment bytes, and do not mark messages as read. ' +
         'For tactical_map: { centerLat: number, centerLng: number, markers: [{id,label,category,lat,lng,status,details}], routes: [{id,label,fromId,toId,distanceKm,etaMinutes}], weatherSummary?: string }. ' +
         'For analytics_dashboard: { kpis: [{label,value,delta,tone}], series: [{label,value,secondaryValue}], seriesLabel: string, tableHeaders: string[], tableRows: string[][] }. ' +
         'For code_workspace: { files: [{path,language,content}], terminalOutput: string, commandRan?: string }. ' +
@@ -514,6 +521,9 @@ export function parsePresentWebUiArgs(args: Record<string, unknown>): WebUiPaylo
       autoplay: typeof extra.autoplay === 'boolean' ? extra.autoplay : true,
     };
   }
+
+  const workspaceDashboard = parseGoogleWorkspaceDashboard(kind, title, subtitle, extra);
+  if (workspaceDashboard) return workspaceDashboard;
 
   return undefined;
 }
