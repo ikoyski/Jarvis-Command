@@ -41,8 +41,15 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
       });
     }
 
-    if (url.startsWith('https://calendarmcp.googleapis.com/.well-known/oauth-protected-resource')) {
-      return new Response('', { status: 404 });
+    if (url === 'https://calendarmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1') {
+      return jsonResponse({
+        resource: calendarUrl,
+        authorization_servers: [issuer],
+        scopes_supported: [
+          'https://www.googleapis.com/auth/calendar.readonly',
+          'https://www.googleapis.com/auth/calendar.events',
+        ],
+      });
     }
 
     if (url === 'https://accounts.google.com/.well-known/oauth-authorization-server') {
@@ -90,6 +97,7 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     const authorizationUrl = new URL(started.authorizationUrl);
     assert.equal(authorizationUrl.searchParams.get('client_id'), clientId);
     assert.equal(authorizationUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(authorizationUrl.searchParams.get('scope'), 'https://www.googleapis.com/auth/calendar.events');
     assert.equal(authorizationUrl.searchParams.get('client_secret'), null);
     const state = authorizationUrl.searchParams.get('state');
     assert.ok(state);
@@ -97,7 +105,7 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     const completed = await manager.completeAuthorization(sessionId, 'test-authorization-code', state!);
     assert.equal('clientSecret' in completed, false);
     assert.equal(tokenRequests[0].get('client_secret'), clientSecret);
-    assert.equal(tokenRequests[0].get('code_verifier')?.length! > 0, true);
+    assert.ok(tokenRequests[0].get('code_verifier'));
 
     const registryPath = path.join(tempDir, 'mcp-registry.enc');
     const encryptedRegistry = await fs.readFile(registryPath, 'utf8');
