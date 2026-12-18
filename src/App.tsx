@@ -675,10 +675,10 @@ export default function App() {
     setMessages((previous) => previous.map((message) => {
       if (message.id !== messageId) return message;
       let sourceTool: ToolExecutionLog | undefined;
-      const updatedTools = message.toolCalls.map((tool) => {
+      const updatedTools: ToolExecutionLog[] = message.toolCalls.map((tool) => {
         if (tool.pendingApproval?.id !== approvalId) return tool;
         sourceTool = tool;
-        const nextStatus = data.status === 'completed'
+        const nextStatus: NonNullable<ToolExecutionLog['pendingApproval']>['status'] = data.status === 'completed'
           ? 'completed'
           : data.status === 'denied'
             ? 'denied'
@@ -700,7 +700,7 @@ export default function App() {
       });
 
       if (data.status === 'pending' && data.pendingApproval && sourceTool) {
-        updatedTools.push({
+        const followUpApprovalLog: ToolExecutionLog = {
           id: `approval-${data.pendingApproval.id}`,
           serverId: sourceTool.serverId,
           toolName: sourceTool.toolName,
@@ -710,7 +710,8 @@ export default function App() {
           status: 'pending',
           timestamp: new Date().toISOString(),
           pendingApproval: data.pendingApproval,
-        });
+        };
+        updatedTools.push(followUpApprovalLog);
       }
       return { ...message, toolCalls: updatedTools };
     }));
