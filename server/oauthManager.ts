@@ -604,7 +604,7 @@ export class JarvisOAuthManager {
    * This method is deliberately internal and is not exposed by an HTTP route.
    */
   async getSystemAccessToken(connectionName: string): Promise<{
-    connection: OAuthMcpConnection;
+    connection: Omit<OAuthMcpConnection, 'clientSecret'>;
     accessToken: string;
   }> {
     const requestedName = connectionName.trim().toLowerCase();
@@ -614,7 +614,8 @@ export class JarvisOAuthManager {
     );
     if (!connection) throw new Error(`The OAuth MCP connection "${connectionName}" is not configured.`);
     const accessToken = await this.resolveAccessToken(connection.id);
-    return { connection: { ...connection }, accessToken };
+    const { clientSecret: _clientSecret, ...safeConnection } = connection;
+    return { connection: safeConnection, accessToken };
   }
 
   private async resolveAccessToken(connectionId: string): Promise<string> {
