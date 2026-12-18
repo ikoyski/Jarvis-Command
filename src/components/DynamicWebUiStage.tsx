@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 import type { HomeEntity, MapMarker, WebUiPayload } from '../types/assistant.ts';
 import { filterHomeEntitiesForView } from '../webui/homeFilters.ts';
 import type { DirectDashboardId } from '../webui/registry.ts';
+import type { GoogleWorkspaceDashboardService } from '../webui/googleWorkspace.ts';
 import { CctvViewer } from './CctvViewer.tsx';
 import { WebUiHomepage } from './WebUiHomepage.tsx';
 import { SentinelIncidentReportView } from './SentinelIncidentReportView.tsx';
@@ -47,6 +48,8 @@ interface DynamicWebUiStageProps {
   onActivateScene: (scene: string) => Promise<void>;
   onSendPrompt: (prompt: string) => void;
   onOpenDashboard: (dashboardId: DirectDashboardId) => void;
+  onCallWorkspaceTool: (service: GoogleWorkspaceDashboardService, toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  onUpdateWebUi: (payload: WebUiPayload) => void;
   isVisible: boolean;
   onCloseCctvViewer: () => void;
 }
@@ -59,6 +62,8 @@ export function DynamicWebUiStage({
   onActivateScene,
   onSendPrompt,
   onOpenDashboard,
+  onCallWorkspaceTool,
+  onUpdateWebUi,
   isVisible,
   onCloseCctvViewer,
 }: DynamicWebUiStageProps) {
@@ -147,15 +152,15 @@ export function DynamicWebUiStage({
   }
 
   if (webUi.kind === 'calendar_dashboard') {
-    return <GoogleCalendarDashboard data={webUi} onSendPrompt={onSendPrompt} />;
+    return <GoogleCalendarDashboard data={webUi} onCallWorkspaceTool={onCallWorkspaceTool} onUpdateWebUi={onUpdateWebUi} />;
   }
 
   if (webUi.kind === 'gmail_dashboard') {
-    return <GmailDashboard data={webUi} onSendPrompt={onSendPrompt} />;
+    return <GmailDashboard data={webUi} onCallWorkspaceTool={onCallWorkspaceTool} onUpdateWebUi={onUpdateWebUi} />;
   }
 
   if (webUi.kind === 'drive_dashboard') {
-    return <GoogleDriveDashboard data={webUi} onSendPrompt={onSendPrompt} />;
+    return <GoogleDriveDashboard data={webUi} onCallWorkspaceTool={onCallWorkspaceTool} onUpdateWebUi={onUpdateWebUi} />;
   }
 
   if (webUi.kind === 'incident_report') {

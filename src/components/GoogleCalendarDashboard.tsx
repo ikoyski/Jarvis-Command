@@ -1,197 +1,195 @@
-import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, ExternalLink, MapPin, Plus, RefreshCw } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { CalendarDays, ExternalLink, MapPin, Plus, RefreshCw } from 'lucide-react';
 import type { WebUiPayload, WorkspaceCalendarEvent } from '../types/assistant.ts';
+import { parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from '../webui/googleWorkspace.ts';
 
 type CalendarDashboardData = Extract<WebUiPayload, { kind: 'calendar_dashboard' }>;
-type CalendarView = CalendarDashboardData['view'];
 
 interface GoogleCalendarDashboardProps {
   data: CalendarDashboardData;
-  onSendPrompt: (prompt: string) => void;
+  onCallWorkspaceTool: (service: GoogleWorkspaceDashboardService, toolName: string, args: Record<string, unknown>) => Promise<unknown>;
+  onUpdateWebUi: (payload: WebUiPayload) => void;
 }
 
-function validDateKey(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return undefined;
-  const year = match[1];
-  const month = match[2];
-  const day = match[3];
-  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  return Number.isNaN(date.getTime()) ? undefined : year + '-' + month + '-' + day;
+interface EventDraft {
+  summary: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  location: string;
+  description: string;
 }
 
 function todayInZone(timeZone: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return values.year + '-' + values.month + '-' + values.day;
+}
+
+function localDateTime(value: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(value);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return values.year + '-' + values.month + '-' + values.day + 'T' + values.hour + ':' + values.minute + ':' + values.second;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    } catch {
+      return {};
+    }
   }
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function addDays(date: Date, days: number): Date {
-  const next = new Date(date);
-  next.setUTCDate(next.getUTCDate() + days);
-  return next;
+function eventRows(value: unknown): unknown[] {
+  const record = asRecord(value);
+  if (Array.isArray(record.events)) return record.events;
+  if (Array.isArray(record.items)) return record.items;
+  return [];
 }
 
-function dateKey(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function rangeFor(anchor: string, view: CalendarView): { start: string; end: string } {
-  const safeAnchor = validDateKey(anchor) || new Date().toISOString().slice(0, 10);
-  const parts = safeAnchor.split('-').map(Number);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-  if (view === 'day') return { start: dateKey(date), end: dateKey(addDays(date, 1)) };
-  if (view === 'month') {
-    const start = new Date(Date.UTC(parts[0], parts[1] - 1, 1));
-    const end = new Date(Date.UTC(parts[0], parts[1], 1));
-    return { start: dateKey(start), end: dateKey(end) };
-  }
-  const mondayOffset = (date.getUTCDay() + 6) % 7;
-  const start = addDays(date, -mondayOffset);
-  return { start: dateKey(start), end: dateKey(addDays(start, 7)) };
-}
-
-function formatDayLabel(value: string): string {
-  const parts = value.split('-').map(Number);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12));
-  return new Intl.DateTimeFormat('en-PH', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
+function approvalRequired(value: unknown): boolean {
+  const record = asRecord(value);
+  return record.approvalRequired === true || record.resultType === 'input_required';
 }
 
 function formatEventTime(event: WorkspaceCalendarEvent, timeZone: string): string {
-  if (event.allDay) return 'All day';
-  const formatter = new Intl.DateTimeFormat('en-PH', {
-    timeZone,
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  const format = (value: string | undefined) => {
-    if (!value) return undefined;
-    const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? undefined : formatter.format(parsed);
-  };
-  const start = format(event.start);
-  const end = format(event.end);
-  if (!start) return event.start;
-  return end ? start + ' – ' + end : start;
-}
-
-function eventDay(event: WorkspaceCalendarEvent, timeZone: string): string {
-  if (event.allDay) return validDateKey(event.start) || event.start.slice(0, 10);
-  const date = new Date(event.start);
-  if (Number.isNaN(date.getTime())) return event.start.slice(0, 10) || 'Date not available';
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date);
-  } catch {
-    return date.toISOString().slice(0, 10);
+  if (event.allDay) {
+    const parts = event.start.split('-').map(Number);
+    const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12));
+    return 'All day · ' + new Intl.DateTimeFormat('en-PH', { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(date);
   }
+  const formatter = new Intl.DateTimeFormat('en-PH', { timeZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const start = new Date(event.start);
+  if (Number.isNaN(start.getTime())) return event.start;
+  const left = formatter.format(start);
+  if (!event.end) return left;
+  const end = new Date(event.end);
+  return Number.isNaN(end.getTime()) ? left : left + ' – ' + formatter.format(end);
 }
 
-function shiftAnchor(anchor: string, view: CalendarView, direction: number): string {
-  const safe = validDateKey(anchor) || todayInZone('Asia/Manila');
-  const parts = safe.split('-').map(Number);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
-  if (view === 'day') date.setUTCDate(date.getUTCDate() + direction);
-  else if (view === 'week') date.setUTCDate(date.getUTCDate() + (7 * direction));
-  else date.setUTCMonth(date.getUTCMonth() + direction, 1);
-  return dateKey(date);
-}
-
-function rangeLabel(start: string, end: string): string {
-  const safeStart = validDateKey(start);
-  const safeEnd = validDateKey(end);
-  if (!safeStart) return 'Choose a date range';
-  const parts = safeStart.split('-').map(Number);
-  const date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12));
-  const left = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date);
-  if (!safeEnd) return left;
-  const endParts = safeEnd.split('-').map(Number);
-  const inclusiveEnd = new Date(Date.UTC(endParts[0], endParts[1] - 1, endParts[2] - 1, 12));
-  const right = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(inclusiveEnd);
-  return left + ' – ' + right;
-}
-
-export function GoogleCalendarDashboard({ data, onSendPrompt }: GoogleCalendarDashboardProps) {
+export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: GoogleCalendarDashboardProps) {
   const timeZone = data.timeZone || 'Asia/Manila';
-  const [view, setView] = useState<CalendarView>(data.view || 'week');
-  const [anchorDate, setAnchorDate] = useState(validDateKey(data.rangeStart) || todayInZone(timeZone));
-  const [calendarId, setCalendarId] = useState(data.selectedCalendarId || data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || '');
+  const selectedCalendarId = data.selectedCalendarId || data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary';
+  const [showCreate, setShowCreate] = useState(false);
+  const [review, setReview] = useState(false);
+  const [draft, setDraft] = useState<EventDraft>({
+    summary: '',
+    date: todayInZone(timeZone),
+    startTime: '09:00',
+    endTime: '10:00',
+    location: '',
+    description: '',
+  });
+  const [isBusy, setIsBusy] = useState(false);
+  const [approvalPending, setApprovalPending] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (data.rangeStart && validDateKey(data.rangeStart)) setAnchorDate(validDateKey(data.rangeStart)!);
-    if (data.view) setView(data.view);
-    if (data.selectedCalendarId) setCalendarId(data.selectedCalendarId);
-  }, [data.rangeStart, data.rangeEnd, data.view, data.selectedCalendarId]);
-
-  const activeRange = useMemo(() => rangeFor(anchorDate, view), [anchorDate, view]);
-  const groupedEvents = useMemo(() => {
-    const groups = new Map<string, WorkspaceCalendarEvent[]>();
-    for (const event of data.events) {
-      const key = eventDay(event, timeZone);
-      const entries = groups.get(key) || [];
-      entries.push(event);
-      groups.set(key, entries);
+  const refresh = async (force = false) => {
+    if (isBusy && !force) return;
+    setIsBusy(true);
+    setError(null);
+    try {
+      const start = new Date();
+      const finish = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
+      const startTime = localDateTime(start, timeZone);
+      const endTime = localDateTime(finish, timeZone);
+      const raw = await onCallWorkspaceTool('calendar', 'list_events', {
+        calendarId: selectedCalendarId,
+        pageSize: 30,
+        startTime,
+        endTime,
+        timeZone,
+        orderBy: 'startTime',
+      });
+      const record = asRecord(raw);
+      const parsed = parseGoogleWorkspaceDashboard('calendar_dashboard', data.title || 'Google Calendar', 'Upcoming events', {
+        ...record,
+        calendars: data.calendars,
+        events: eventRows(raw),
+        timeZone,
+        selectedCalendarId,
+        rangeStart: startTime.slice(0, 10),
+        rangeEnd: endTime.slice(0, 10),
+        view: 'week',
+      });
+      if (!parsed || parsed.kind !== 'calendar_dashboard') throw new Error('Google Calendar returned an unexpected event list.');
+      onUpdateWebUi(parsed);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to refresh Google Calendar.');
+    } finally {
+      setIsBusy(false);
     }
-    return [...groups.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([day, events]) => ({
-        day,
-        events: events.sort((a, b) => a.start.localeCompare(b.start)),
-      }));
-  }, [data.events, timeZone]);
-
-  const requestRange = (nextAnchor: string, nextView: CalendarView, nextCalendarId = calendarId) => {
-    const range = rangeFor(nextAnchor, nextView);
-    const selected = data.calendars.find((calendar) => calendar.id === nextCalendarId);
-    onSendPrompt(
-      'Refresh the Google Calendar dashboard using the connected Calendar MCP. Retrieve events for calendar ID "' +
-      nextCalendarId + '"' + (selected ? ' (' + selected.name + ')' : '') +
-      ' from ' + range.start + ' inclusive to ' + range.end + ' exclusive, timezone ' + timeZone +
-      '. Use the exact calendar ID and tool arguments supported by the discovered Calendar tools. Do not create, change, or delete events. Present a calendar_dashboard payload with the returned calendars, events, selectedCalendarId "' +
-      nextCalendarId + '", rangeStart "' + range.start + '", rangeEnd "' + range.end +
-      '", view "' + nextView + '", and timeZone "' + timeZone +
-      '". Preserve all-day events as date-only values.'
-    );
   };
 
-  const changeView = (nextView: CalendarView) => {
-    setView(nextView);
-    requestRange(anchorDate, nextView);
+  const openCreate = () => {
+    setDraft((current) => ({ ...current, date: todayInZone(timeZone) }));
+    setReview(false);
+    setStatus(null);
+    setError(null);
+    setShowCreate(true);
   };
 
-  const navigate = (direction: number) => {
-    const nextAnchor = shiftAnchor(anchorDate, view, direction);
-    setAnchorDate(nextAnchor);
-    requestRange(nextAnchor, view);
+  const submitReview = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError(null);
+    if (!draft.summary.trim()) {
+      setError('Enter an event title.');
+      return;
+    }
+    if (!draft.date || !draft.startTime || !draft.endTime || draft.endTime <= draft.startTime) {
+      setError('Choose a date and a valid end time after the start time.');
+      return;
+    }
+    setReview(true);
   };
 
-  const selectedCalendar = data.calendars.find((calendar) => calendar.id === calendarId);
-  const monthDays = useMemo(() => {
-    const parts = (validDateKey(anchorDate) || todayInZone(timeZone)).split('-').map(Number);
-    const first = new Date(Date.UTC(parts[0], parts[1] - 1, 1));
-    const mondayOffset = (first.getUTCDay() + 6) % 7;
-    const gridStart = addDays(first, -mondayOffset);
-    return Array.from({ length: 42 }, (_, index) => dateKey(addDays(gridStart, index)));
-  }, [anchorDate, timeZone]);
-  const eventCountByDay = new Map(groupedEvents.map((group) => [group.day, group.events.length]));
-  const currentMonthKey = anchorDate.slice(0, 7);
+  const createEvent = async () => {
+    if (isBusy) return;
+    setIsBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const raw = await onCallWorkspaceTool('calendar', 'create_event', {
+        summary: draft.summary.trim(),
+        startTime: draft.date + 'T' + draft.startTime,
+        endTime: draft.date + 'T' + draft.endTime,
+        calendarId: selectedCalendarId,
+        timeZone,
+        ...(draft.location.trim() ? { location: draft.location.trim() } : {}),
+        ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
+      });
+      if (approvalRequired(raw)) {
+        setApprovalPending(true);
+        setStatus('Google requested approval. Review the approval card in the Jarvis chat. Event creation is paused to prevent a duplicate.');
+        return;
+      }
+      setStatus('Calendar event created.');
+      setShowCreate(false);
+      setReview(false);
+      setDraft({ summary: '', date: todayInZone(timeZone), startTime: '09:00', endTime: '10:00', location: '', description: '' });
+      await refresh(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create the calendar event.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const sortedEvents = [...data.events].sort((a, b) => a.start.localeCompare(b.start));
 
   return (
     <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
@@ -201,143 +199,106 @@ export function GoogleCalendarDashboard({ data, onSendPrompt }: GoogleCalendarDa
             <CalendarDays className="w-5 h-5 ui-accent-text shrink-0" />
             <h2 className="text-lg font-semibold ui-text-primary">{data.title || 'Google Calendar'}</h2>
           </div>
-          <p className="text-xs ui-text-muted mt-1">{data.subtitle || 'Your calendars and upcoming events'} · {timeZone}</p>
+          <p className="text-xs ui-text-muted mt-1">Upcoming events · {timeZone}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => onSendPrompt('Help me create a Google Calendar event. Ask for any missing title, date, start/end time, timezone, and calendar details. Create it only after I provide the details, and honor any Google approval request. Do not modify existing events.')} className="inline-flex items-center gap-1.5 rounded-lg border ui-accent-soft px-3 py-2 text-xs font-medium">
-            <Plus className="w-3.5 h-3.5" /> Create event
+          <a href="https://calendar.google.com/calendar/u/0/r" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
+            Open Calendar <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          <button type="button" onClick={openCreate} className="inline-flex items-center gap-1.5 rounded-lg border ui-accent-soft px-3 py-2 text-xs font-medium">
+            <Plus className="w-3.5 h-3.5" /> Add event
           </button>
-          <button type="button" onClick={() => requestRange(anchorDate, view)} className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
+          <button type="button" onClick={() => void refresh()} disabled={isBusy} className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary disabled:opacity-50">
             <RefreshCw className="w-3.5 h-3.5" /> Refresh
           </button>
         </div>
       </header>
 
-      <div className="px-4 sm:px-6 py-3 border-b ui-border flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Select calendar"
-            value={calendarId}
-            onChange={(event) => {
-              const next = event.target.value;
-              setCalendarId(next);
-              requestRange(anchorDate, view, next);
-            }}
-            className="max-w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary"
-            disabled={data.calendars.length === 0}
-          >
-            {data.calendars.map((calendar) => (
-              <option key={calendar.id} value={calendar.id}>{calendar.name}{calendar.primary ? ' · Primary' : ''}</option>
-            ))}
-          </select>
-          <div className="inline-flex items-center rounded-lg border ui-border ui-subsurface p-1" role="group" aria-label="Calendar view">
-            {(['day', 'week', 'month'] as const).map((option) => (
-              <button key={option} type="button" aria-pressed={view === option} onClick={() => changeView(option)} className={'px-3 py-1.5 rounded-md text-xs capitalize ' + (view === option ? 'ui-accent-soft font-semibold' : 'ui-text-muted hover:ui-text-primary')}>
-                {option}
-              </button>
-            ))}
+      {status && <div role="status" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-border ui-subsurface px-3 py-2 text-xs">{status}</div>}
+      {error && <div role="alert" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-status-error-box px-3 py-2 text-xs">{error}</div>}
+
+      {showCreate && (
+        <section className="m-4 sm:m-6 rounded-xl border ui-border ui-subsurface overflow-hidden shrink-0">
+          <div className="px-4 py-3 border-b ui-border flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold ui-text-primary">{review ? 'Review event' : 'New calendar event'}</h3>
+            <button type="button" onClick={() => { setShowCreate(false); setReview(false); }} className="text-xs ui-text-muted hover:ui-text-primary">Close</button>
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={() => navigate(-1)} aria-label="Previous range" className="rounded-lg border ui-control p-2 ui-text-secondary"><ChevronLeft className="w-4 h-4" /></button>
-          <button type="button" onClick={() => {
-            const next = todayInZone(timeZone);
-            setAnchorDate(next);
-            requestRange(next, view);
-          }} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Today</button>
-          <button type="button" onClick={() => navigate(1)} aria-label="Next range" className="rounded-lg border ui-control p-2 ui-text-secondary"><ChevronRight className="w-4 h-4" /></button>
-          <input
-            aria-label="Choose anchor date"
-            type="date"
-            value={anchorDate}
-            onChange={(event) => {
-              const next = event.target.value;
-              if (!next) return;
-              setAnchorDate(next);
-              requestRange(next, view);
-            }}
-            className="max-w-[145px] rounded-lg border ui-control px-2 py-2 text-xs ui-text-primary"
-          />
-        </div>
-      </div>
-
-      <div className="px-4 sm:px-6 py-3 border-b ui-border flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="text-sm font-semibold ui-text-primary">{rangeLabel(data.rangeStart || activeRange.start, data.rangeEnd || activeRange.end)}</div>
-        <div className="text-xs ui-text-muted">{data.events.length} event{data.events.length === 1 ? '' : 's'}{selectedCalendar ? ' · ' + selectedCalendar.name : ''}</div>
-      </div>
-
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
-        {view === 'month' && (
-          <section className="rounded-lg border ui-border ui-subsurface p-2 sm:p-3">
-            <div className="grid grid-cols-7 gap-1 mb-1">
-              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
-                <div key={day} className="px-1 py-2 text-center text-[10px] sm:text-xs font-medium ui-text-muted">{day}</div>
-              ))}
+          {review ? (
+            <div className="p-4 space-y-3">
+              <div className="text-sm font-semibold ui-text-primary">{draft.summary}</div>
+              <div className="text-xs ui-text-secondary">{draft.date} · {draft.startTime}–{draft.endTime} ({timeZone})</div>
+              {draft.location && <div className="text-xs ui-text-secondary">{draft.location}</div>}
+              {draft.description && <p className="text-xs ui-text-secondary whitespace-pre-wrap">{draft.description}</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => setReview(false)} disabled={isBusy} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Back to edit</button>
+                <button type="button" onClick={() => void createEvent()} disabled={isBusy || approvalPending} className="rounded-lg border ui-accent-soft px-3 py-2 text-xs font-semibold disabled:opacity-50">{approvalPending ? 'Approval pending' : isBusy ? 'Creating…' : 'Create event'}</button>
+              </div>
+              <p className="text-[11px] ui-text-muted">The event is created only after you confirm here. Google may request an additional approval in the Jarvis chat.</p>
             </div>
-            <div className="grid grid-cols-7 gap-1">
-              {monthDays.map((day) => {
-                const count = eventCountByDay.get(day) || 0;
-                const inMonth = day.slice(0, 7) === currentMonthKey;
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => {
-                      setAnchorDate(day);
-                      setView('day');
-                      requestRange(day, 'day');
-                    }}
-                    className={'min-h-[66px] sm:min-h-[92px] rounded-md border p-1.5 text-left transition-colors hover:ui-accent-border ' + (inMonth ? 'ui-surface ui-border' : 'ui-control opacity-60')}
-                    aria-label={formatDayLabel(day) + ', ' + count + ' events. Open day view.'}
-                  >
-                    <span className="text-[11px] sm:text-xs font-semibold ui-text-primary tabular-nums">{Number(day.slice(-2))}</span>
-                    {count > 0 && <span className="block mt-1 text-[9px] sm:text-[10px] ui-accent-text font-medium">{count} event{count === 1 ? '' : 's'}</span>}
-                    <span className="hidden sm:block mt-1 text-[10px] ui-text-muted line-clamp-2">
-                      {groupedEvents.find((group) => group.day === day)?.events.slice(0, 2).map((event) => event.summary).join(' · ')}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-        {groupedEvents.length === 0 ? (
-          <div className="min-h-48 flex flex-col items-center justify-center text-center gap-2">
+          ) : (
+            <form onSubmit={submitReview} className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="text-xs ui-text-secondary sm:col-span-2">Event title
+                <input value={draft.summary} onChange={(event) => setDraft((current) => ({ ...current, summary: event.target.value }))} required placeholder="Meeting, appointment, reminder…" className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
+              </label>
+              <label className="text-xs ui-text-secondary">Calendar
+                <div className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
+                  {data.calendars.find((calendar) => calendar.id === selectedCalendarId)?.name || 'Primary calendar'}
+                </div>
+              </label>
+              <label className="text-xs ui-text-secondary">Date
+                <input type="date" value={draft.date} onChange={(event) => setDraft((current) => ({ ...current, date: event.target.value }))} required className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
+              </label>
+              <label className="text-xs ui-text-secondary">Start time
+                <input type="time" value={draft.startTime} onChange={(event) => setDraft((current) => ({ ...current, startTime: event.target.value }))} required className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
+              </label>
+              <label className="text-xs ui-text-secondary">End time
+                <input type="time" value={draft.endTime} onChange={(event) => setDraft((current) => ({ ...current, endTime: event.target.value }))} required className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
+              </label>
+              <label className="text-xs ui-text-secondary sm:col-span-2">Location (optional)
+                <input value={draft.location} onChange={(event) => setDraft((current) => ({ ...current, location: event.target.value }))} placeholder="Location" className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
+              </label>
+              <label className="text-xs ui-text-secondary sm:col-span-2">Description (optional)
+                <textarea value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} rows={3} placeholder="Event details" className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary resize-y" />
+              </label>
+              <div className="sm:col-span-2 flex items-center justify-end gap-2">
+                <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Cancel</button>
+                <button type="submit" className="rounded-lg border ui-accent-soft px-3 py-2 text-xs font-semibold">Review event</button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+
+      <div className="px-4 sm:px-6 py-3 border-b ui-border flex items-center justify-between gap-2 shrink-0">
+        <div className="text-sm font-semibold ui-text-primary">Upcoming</div>
+        <div className="text-xs ui-text-muted">{data.events.length} event{data.events.length === 1 ? '' : 's'}</div>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y ui-border">
+        {sortedEvents.length === 0 ? (
+          <div className="min-h-48 flex flex-col items-center justify-center text-center gap-2 p-6">
             <CalendarDays className="w-8 h-8 ui-text-muted" />
-            <div className="text-sm font-medium ui-text-primary">No events in this range</div>
-            <p className="text-xs ui-text-muted max-w-md">There are no events in the returned date range, or the selected calendar has not been loaded yet. Refresh to check again.</p>
+            <div className="text-sm font-medium ui-text-primary">No upcoming events</div>
+            <p className="text-xs ui-text-muted max-w-md">Add an event here or open Google Calendar to view your full schedule.</p>
           </div>
-        ) : groupedEvents.map(({ day, events }) => (
-          <section key={day} className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold ui-text-primary">{formatDayLabel(day)}</h3>
-              <span className="text-xs ui-text-muted tabular-nums">{events.length} event{events.length === 1 ? '' : 's'}</span>
+        ) : sortedEvents.slice(0, 30).map((event) => (
+          <article key={event.calendarId + ':' + event.id} className="px-4 sm:px-6 py-3.5 hover:ui-subsurface transition-colors">
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-semibold ui-text-primary break-words">{event.summary}</div>
+                <div className="text-xs font-medium ui-accent-text mt-1">{formatEventTime(event, timeZone)}</div>
+                {event.location && <div className="mt-1.5 flex items-center gap-1.5 text-xs ui-text-secondary"><MapPin className="w-3 h-3 shrink-0" /><span className="break-words">{event.location}</span></div>}
+                {event.description && <p className="mt-1 text-xs ui-text-muted line-clamp-2">{event.description}</p>}
+              </div>
+              <a href={event.htmlLink || 'https://calendar.google.com/calendar/u/0/r'} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + event.summary + ' in Google Calendar'} className="rounded-lg border ui-control p-2 ui-text-muted shrink-0">
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             </div>
-            <div className="space-y-2">
-              {events.map((event) => (
-                <article key={event.calendarId + ':' + event.id} className="rounded-lg border ui-subsurface p-3.5 sm:p-4 flex flex-col gap-3">
-                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold ui-text-primary break-words">{event.summary}</span>
-                        {event.status && event.status !== 'confirmed' && <span className="rounded-full border ui-border px-2 py-0.5 text-[10px] ui-text-muted capitalize">{event.status}</span>}
-                      </div>
-                      <div className="mt-1 text-xs font-medium ui-accent-text tabular-nums">{formatEventTime(event, timeZone)}</div>
-                      {event.location && <div className="mt-1.5 flex items-center gap-1.5 text-xs ui-text-secondary"><MapPin className="w-3 h-3 shrink-0" /><span className="break-words">{event.location}</span></div>}
-                      {event.description && <p className="mt-2 text-xs ui-text-muted whitespace-pre-wrap break-words line-clamp-4">{event.description}</p>}
-                      {typeof event.attendeesCount === 'number' && <div className="mt-2 text-[11px] ui-text-muted">{event.attendeesCount} attendee{event.attendeesCount === 1 ? '' : 's'}</div>}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button type="button" onClick={() => onSendPrompt('Create a Jarvis reminder 15 minutes before this Google Calendar event: "' + event.summary + '". Event start is ' + event.start + '; allDay=' + event.allDay + '; timezone=' + timeZone + '. Use the exact event time and the Jarvis Scheduler. If it is an all-day event or not in the future, ask me for a reminder time instead of guessing. Do not modify the calendar event.')} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Remind me</button>
-                      {event.htmlLink && <a href={event.htmlLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary"><span>Open event</span><ExternalLink className="w-3 h-3" /></a>}
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
+          </article>
         ))}
       </div>
+      <footer className="px-4 sm:px-6 py-3 border-t ui-border text-[11px] ui-text-muted shrink-0">
+        Jarvis shows your upcoming agenda and supports quick event creation. Open Google Calendar for full scheduling and event management.
+      </footer>
     </div>
   );
 }
