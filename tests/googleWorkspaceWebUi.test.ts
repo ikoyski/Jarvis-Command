@@ -95,3 +95,48 @@ test('Gmail dashboard derives unread state, bounds thread content, and rejects n
 test('unknown Workspace dashboard kinds are not accepted', () => {
   assert.equal(parseGoogleWorkspaceDashboard('unknown', 'Unknown', '', {}), undefined);
 });
+
+test('Gmail dashboard accepts native Gmail MCP thread and draft resource shapes', () => {
+  const result = parseGoogleWorkspaceDashboard('gmail_dashboard', 'Gmail', 'Inbox', {
+    folder: 'inbox',
+    messages: [{
+      id: 'thread-native',
+      messageCount: 3,
+      viewUrl: 'https://mail.google.com/mail/u/0/#all/thread-native',
+      messages: [{
+        id: 'message-latest',
+        sender: 'noreply@example.com',
+        addressDisplayNames: [{ emailAddress: 'noreply@example.com', displayName: 'Example Alerts' }],
+        subject: 'Native result shape',
+        date: '2026-12-18T08:00:00Z',
+        snippet: 'Summary from the latest message',
+        labelIds: ['INBOX', 'UNREAD'],
+      }],
+    }],
+    selectedThread: {
+      id: 'thread-native',
+      subject: 'Native result shape',
+      viewUrl: 'https://mail.google.com/mail/u/0/#all/thread-native',
+      messages: [{
+        id: 'message-latest',
+        sender: 'noreply@example.com',
+        toRecipients: [{ emailAddress: 'ikoyski@gmail.com' }],
+        subject: 'Native result shape',
+        date: '2026-12-18T08:00:00Z',
+        plaintextBody: 'Plain text from Gmail.',
+        attachments: [{ fileName: 'report.txt', sizeEstimatedBytes: 2048 }],
+      }],
+    },
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, 'gmail_dashboard');
+  if (result.kind !== 'gmail_dashboard') return;
+  assert.equal(result.messages[0].sender, 'Example Alerts');
+  assert.equal(result.messages[0].messageCount, 3);
+  assert.equal(result.messages[0].unread, true);
+  assert.equal(result.selectedThread?.viewUrl, 'https://mail.google.com/mail/u/0/#all/thread-native');
+  assert.equal(result.selectedThread?.messages[0].bodyText, 'Plain text from Gmail.');
+  assert.equal(result.selectedThread?.messages[0].to, 'ikoyski@gmail.com');
+  assert.equal(result.selectedThread?.messages[0].attachments[0].sizeBytes, 2048);
+});
