@@ -178,7 +178,7 @@ async function sendJsonRpc(
   }
   const raw = await response.text();
   if (!response.ok) {
-    throw new Error(`Google Workspace MCP HTTP error (${response.status}): ${raw.slice(0, 1000)}`);
+    throw new Error(`Google Workspace MCP ${method} request failed (HTTP ${response.status}, JSON-RPC id ${id}): ${raw.slice(0, 1000)}`);
   }
 
   const payload = parseJsonRpcPayload(raw, response.headers.get('content-type') || '', id);
@@ -196,7 +196,11 @@ export async function discoverGoogleWorkspaceMcp(
   url: string,
   accessToken: string
 ): Promise<{ serverInfo?: GoogleWorkspaceServerInfo; tools: GoogleWorkspaceMcpTool[] }> {
-  const discovery = await sendJsonRpc(url, accessToken, 'server/discover', {});
+  // Google’s published guide shows empty discovery params, but the live Calendar
+  // endpoint rejects the request without the required per-request protocol metadata.
+  const discovery = await sendJsonRpc(url, accessToken, 'server/discover', {
+    _meta: requestMeta(),
+  });
   const discoveryMeta = asRecord(discovery._meta);
   const serverInfo = asRecord(discoveryMeta?.['io.modelcontextprotocol/serverInfo']) as GoogleWorkspaceServerInfo | undefined;
 
