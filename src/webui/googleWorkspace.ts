@@ -63,7 +63,7 @@ function parseCalendarDashboard(
   subtitle: string,
   extra: RecordValue
 ): WebUiPayload {
-  const calendars = (Array.isArray(extra.calendars) ? extra.calendars : [])
+  const calendars = (Array.isArray(extra.calendars) ? extra.calendars : Array.isArray(extra.items) ? extra.items : [])
     .slice(0, 30)
     .map((raw) => {
       const calendar = asRecord(raw);
@@ -81,7 +81,7 @@ function parseCalendarDashboard(
     .filter((value): value is NonNullable<typeof value> => Boolean(value));
 
   const selectedCalendarId = text(extra.selectedCalendarId, 512);
-  const events = (Array.isArray(extra.events) ? extra.events : [])
+  const events = (Array.isArray(extra.events) ? extra.events : Array.isArray(extra.items) ? extra.items : [])
     .slice(0, 200)
     .map((raw) => {
       const event = asRecord(raw);
@@ -140,9 +140,11 @@ function parseGmailDashboard(
     : 'inbox';
   const rawMessageItems = Array.isArray(extra.messages)
     ? extra.messages
-    : Array.isArray(extra.drafts)
-      ? extra.drafts
-      : [];
+    : Array.isArray(extra.threads)
+      ? extra.threads
+      : Array.isArray(extra.drafts)
+        ? extra.drafts
+        : [];
   const messages = rawMessageItems
     .slice(0, 50)
     .map((raw) => {
