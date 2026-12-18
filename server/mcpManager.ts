@@ -1271,7 +1271,7 @@ export class McpHubManager {
     server.registerTool(
       'system_runtime_metrics',
       {
-        description: 'Get live host CPU, memory utilization, platform, and server uptime metrics.',
+        description: 'Get live host CPU, memory utilization, platform, server uptime, and the authoritative current date/time from the Jarvis Scheduler clock.',
         inputSchema: {},
       },
       async () => {
@@ -1294,6 +1294,7 @@ export class McpHubManager {
                 usedMemMb,
                 memoryUsedPct: Number(((usedMemMb / totalMemMb) * 100).toFixed(1)),
                 uptimeSeconds: Math.round(process.uptime()),
+                dateTime: schedulerService.getCurrentDateTime(),
               }),
             },
           ],
