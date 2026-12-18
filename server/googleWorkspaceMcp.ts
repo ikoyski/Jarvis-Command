@@ -300,7 +300,7 @@ function extractApprovalRequest(result: Record<string, unknown>): GoogleWorkspac
   } else if (Array.isArray(field?.oneOf)) {
     choices = field.oneOf
       .map((option) => asRecord(option))
-      .filter((option): option is Record<string, unknown> => Boolean(option) && typeof option.const === 'string')
+      .filter((option): option is Record<string, unknown> => option !== undefined && typeof option.const === 'string')
       .map((option) => ({
         value: option.const as string,
         label: stringValue(option.title) || option.const as string,
