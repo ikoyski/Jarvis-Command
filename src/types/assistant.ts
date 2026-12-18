@@ -170,7 +170,91 @@ export interface WebEmbedInspection {
   reason?: string;
 }
 
+export interface WorkspaceCalendarInfo {
+  id: string;
+  name: string;
+  primary?: boolean;
+  accessRole?: string;
+}
+
+export interface WorkspaceCalendarEvent {
+  id: string;
+  calendarId: string;
+  summary: string;
+  /** ISO-8601 date-time for timed events, or YYYY-MM-DD for all-day events. */
+  start: string;
+  /** ISO-8601 date-time for timed events, or exclusive YYYY-MM-DD for all-day events. */
+  end?: string;
+  allDay: boolean;
+  location?: string;
+  description?: string;
+  status?: string;
+  htmlLink?: string;
+  attendeesCount?: number;
+}
+
+export interface GmailThreadSummary {
+  id: string;
+  threadId: string;
+  sender: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  messageCount: number;
+  unread: boolean;
+  labels: string[];
+  viewUrl?: string;
+}
+
+export interface GmailAttachmentSummary {
+  fileName: string;
+  mimeType?: string;
+  sizeBytes?: number;
+}
+
+export interface GmailMessageDetail {
+  id: string;
+  sender: string;
+  to?: string;
+  cc?: string;
+  subject: string;
+  date: string;
+  /** Plain text only. The WebUI never renders email HTML. */
+  bodyText: string;
+  attachments: GmailAttachmentSummary[];
+}
+
+export interface GmailThreadDetail {
+  id: string;
+  subject: string;
+  messages: GmailMessageDetail[];
+  viewUrl?: string;
+}
+
 export type WebUiPayload =
+  | {
+      kind: 'calendar_dashboard';
+      title: string;
+      subtitle: string;
+      timeZone: string;
+      calendars: WorkspaceCalendarInfo[];
+      events: WorkspaceCalendarEvent[];
+      view: 'day' | 'week' | 'month';
+      selectedCalendarId?: string;
+      rangeStart?: string;
+      rangeEnd?: string;
+    }
+  | {
+      kind: 'gmail_dashboard';
+      title: string;
+      subtitle: string;
+      folder: 'inbox' | 'sent' | 'drafts' | 'search';
+      messages: GmailThreadSummary[];
+      searchQuery?: string;
+      nextPageToken?: string;
+      resultCountEstimate?: string;
+      selectedThread?: GmailThreadDetail;
+    }
   | {
       kind: 'home_dashboard';
       title: string;

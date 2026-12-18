@@ -23,6 +23,8 @@ import type { DirectDashboardId } from '../webui/registry.ts';
 import { CctvViewer } from './CctvViewer.tsx';
 import { WebUiHomepage } from './WebUiHomepage.tsx';
 import { SentinelIncidentReportView } from './SentinelIncidentReportView.tsx';
+import { GoogleCalendarDashboard } from './GoogleCalendarDashboard.tsx';
+import { GmailDashboard } from './GmailDashboard.tsx';
 
 interface SmartPlugPowerOffConfirmation {
   confirmationId: string;
@@ -141,6 +143,14 @@ export function DynamicWebUiStage({
 
   if (!webUi) {
     return <WebUiHomepage homeEntityCount={homeEntities.length} onSendPrompt={onSendPrompt} onOpenDashboard={onOpenDashboard} />;
+  }
+
+  if (webUi.kind === 'calendar_dashboard') {
+    return <GoogleCalendarDashboard data={webUi} onSendPrompt={onSendPrompt} />;
+  }
+
+  if (webUi.kind === 'gmail_dashboard') {
+    return <GmailDashboard data={webUi} onSendPrompt={onSendPrompt} />;
   }
 
   if (webUi.kind === 'incident_report') {

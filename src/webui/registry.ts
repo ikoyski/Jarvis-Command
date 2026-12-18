@@ -10,6 +10,16 @@ export interface WebUiViewDefinition {
 
 /** The single catalog of views supported by the shared WebUI renderer. */
 export const WEBUI_VIEW_REGISTRY = {
+  calendar_dashboard: {
+    label: 'Google Calendar',
+    description: 'Theme-aware day, week, and month agenda with event details and Jarvis reminders.',
+    group: 'workspace',
+  },
+  gmail_dashboard: {
+    label: 'Gmail',
+    description: 'Theme-aware inbox, search, drafts, and plain-text email thread reader.',
+    group: 'workspace',
+  },
   home_dashboard: {
     label: 'Smart Home',
     description: 'Live Home Assistant devices, Area filters, sensors, and safe controls.',
@@ -77,6 +87,24 @@ export const DASHBOARD_SHORTCUT_REGISTRY = [
     viewKind: 'analytics_dashboard',
     mode: 'direct',
     icon: 'activity',
+  },
+  {
+    id: 'calendar',
+    label: 'Calendar & Agenda',
+    description: 'Browse your Google calendars and upcoming events in day, week, or month view.',
+    viewKind: 'calendar_dashboard',
+    mode: 'agent',
+    icon: 'calendar-days',
+    prompt: 'Open my Google Calendar dashboard. Use the connected Google Calendar MCP tools to list my calendars and retrieve the next seven days of events from my primary calendar in Asia/Manila. Include the available calendars so I can switch calendars in the view. Use only returned event data, preserve all-day dates, and present a calendar_dashboard payload with calendars, events, selectedCalendarId, rangeStart, rangeEnd, view="week", and timeZone="Asia/Manila". This is read-only; do not create or modify events.',
+  },
+  {
+    id: 'gmail',
+    label: 'Gmail Inbox',
+    description: 'Browse recent inbox conversations, search messages, and read threads without changing read state.',
+    viewKind: 'gmail_dashboard',
+    mode: 'agent',
+    icon: 'mail',
+    prompt: 'Open my Gmail dashboard. Use the connected Gmail MCP search_threads tool to retrieve the 15 most recent inbox conversations using THREAD_VIEW_SUMMARY. Keep this read-only: do not mark messages as read, archive, label, delete, or modify anything. Present a gmail_dashboard payload with folder="inbox", messages containing threadId, sender, subject, date, snippet, messageCount, unread, labels, and viewUrl when returned, plus nextPageToken and resultCountEstimate when available.',
   },
   {
     id: 'proxmox',
