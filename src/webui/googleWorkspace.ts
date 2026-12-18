@@ -169,7 +169,7 @@ function parseGmailDashboard(
       return {
         id,
         threadId: text(thread.threadId ?? wrapper.threadId, 512) || id,
-        sender: senderLabel || (folder === 'drafts' ? (recipientLabel ? 'Draft to ' + recipientLabel : 'Draft') : 'Unknown sender'),
+        sender: folder === 'drafts' ? (recipientLabel ? 'Draft to ' + recipientLabel : 'Draft') : (senderLabel || 'Unknown sender'),
         subject: text(thread.subject ?? latest?.subject, 500) || '(No subject)',
         date: text(thread.date ?? thread.internalDate ?? latest?.date ?? latest?.internalDate, 100) || '',
         snippet,
