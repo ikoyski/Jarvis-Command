@@ -657,7 +657,13 @@ export class JarvisOAuthManager {
     authorizationUrl.searchParams.set('code_challenge', codeChallenge);
     authorizationUrl.searchParams.set('code_challenge_method', 'S256');
     authorizationUrl.searchParams.set('resource', connection.resourceUri || connection.url);
-    if (clientSecret) authorizationUrl.searchParams.set('access_type', 'offline');
+    if (clientSecret || isWorkspaceConnection) authorizationUrl.searchParams.set('access_type', 'offline');
+    if (isWorkspaceConnection) {
+      // Google may omit refresh_token after a prior grant to this OAuth client.
+      // Explicit consent ensures each Workspace service authorization and
+      // reauthorization can receive a refresh token for offline operation.
+      authorizationUrl.searchParams.set('prompt', 'consent');
+    }
     const { clientSecret: _clientSecret, ...safeConnection } = connection;
     return { authorizationUrl: authorizationUrl.toString(), connection: safeConnection };
   }
@@ -705,7 +711,13 @@ export class JarvisOAuthManager {
     });
     if (pending.clientSecret) body.set('client_secret', pending.clientSecret);
     const payload = await this.postToken(pending.tokenEndpoint, body);
-    this.tokens.set(pending.connection.id, this.parseTokenSet(payload, pending.connection.scope || ''));
+    // Google does not always return a new refresh_token on repeat authorization.
+    // Preserve the previously stored token instead of replacing it with undefined.
+    const previousRefreshToken = this.tokens.get(pending.connection.id)?.refreshToken;
+    this.tokens.set(
+      pending.connection.id,
+      this.parseTokenSet(payload, pending.connection.scope || '', previousRefreshToken)
+    );
     this.connections.set(pending.connection.id, pending.connection);
     session.lastActivityAt = Date.now();
     await this.persistRegistry();
