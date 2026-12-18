@@ -299,18 +299,18 @@ function parseDriveDashboard(
       const owner = typeof ownerEntry === 'string'
         ? text(ownerEntry, 300)
         : text(ownerRecord?.displayName ?? ownerRecord?.emailAddress ?? ownerRecord?.email, 300);
-      const rawSize = file.sizeBytes ?? file.size ?? wrapper.sizeBytes;
+      const rawSize = file.sizeBytes ?? file.fileSize ?? file.size ?? wrapper.sizeBytes;
       const parsedSize = typeof rawSize === 'number'
         ? rawSize
         : typeof rawSize === 'string' && /^\d+$/.test(rawSize)
           ? Number(rawSize)
           : undefined;
-      const parentsRaw = Array.isArray(file.parents) ? file.parents : [];
+      const parentsRaw = Array.isArray(file.parents) ? file.parents : file.parentId ? [file.parentId] : [];
       const parents = parentsRaw
         .map((entry) => typeof entry === 'string' ? entry : text(asRecord(entry)?.id, 512))
         .filter((entry): entry is string => Boolean(entry))
         .slice(0, 10);
-      const webViewLink = safeDriveLink(file.webViewLink ?? file.webViewUrl ?? file.url ?? wrapper.webViewLink);
+      const webViewLink = safeDriveLink(file.webViewLink ?? file.webViewUrl ?? file.viewUrl ?? file.url ?? wrapper.webViewLink);
       return {
         id,
         name,
@@ -336,7 +336,8 @@ function parseDriveDashboard(
     const selectedName = text(selectedRaw.name ?? selectedRaw.title, 500);
     if (selectedId && selectedName) {
       const matchingFile = files.find((file) => file.id === selectedId);
-      const rawContent = selectedRaw.plainText
+      const rawContent = selectedRaw.fileContent
+        ?? selectedRaw.plainText
         ?? selectedRaw.textContent
         ?? selectedRaw.extractedText
         ?? selectedRaw.bodyText
@@ -346,9 +347,9 @@ function parseDriveDashboard(
       const mimeType = text(selectedRaw.mimeType ?? selectedRaw.mime_type, 200)
         || matchingFile?.mimeType
         || 'application/octet-stream';
-      const selectedLink = safeDriveLink(selectedRaw.webViewLink ?? selectedRaw.webViewUrl ?? selectedRaw.url);
+      const selectedLink = safeDriveLink(selectedRaw.webViewLink ?? selectedRaw.webViewUrl ?? selectedRaw.viewUrl ?? selectedRaw.url);
       const webViewLink = selectedLink || matchingFile?.webViewLink;
-      const rawSize = selectedRaw.sizeBytes ?? selectedRaw.size;
+      const rawSize = selectedRaw.sizeBytes ?? selectedRaw.fileSize ?? selectedRaw.size;
       const parsedSize = typeof rawSize === 'number'
         ? rawSize
         : typeof rawSize === 'string' && /^\d+$/.test(rawSize)
