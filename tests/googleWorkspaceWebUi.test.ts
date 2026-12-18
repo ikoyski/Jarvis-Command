@@ -176,6 +176,7 @@ test('Gmail dashboard accepts a plain-text draft detail response without exposin
   if (result.kind !== 'gmail_dashboard') return;
   assert.equal(result.folder, 'drafts');
   assert.equal(result.messages[0].id, 'draft-123');
+  assert.equal(result.messages[0].sender, 'Draft to recipient@example.com');
   assert.equal(result.selectedThread?.messages[0].id, 'message-456');
   assert.equal(result.selectedThread?.messages[0].bodyText, 'This is a saved draft.');
   assert.equal(result.selectedThread?.viewUrl, 'https://mail.google.com/mail/u/0/#drafts/draft-123');
