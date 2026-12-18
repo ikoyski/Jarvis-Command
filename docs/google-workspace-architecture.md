@@ -132,11 +132,18 @@ A shared Google OAuth client can be configured for the enabled services, but ser
 
 Google evaluates required OAuth scopes when a tool is called. A successful `tools/list` response does not prove that the current token has permission to execute every listed tool. Each discovered tool's Google reference specifies its required scopes.
 
-Request only the scopes needed for the enabled services and selected capabilities. Prefer read-only access first where Google's available scopes and tools support it; add write scopes only when the corresponding feature is enabled. Do not request broad Gmail or Drive scopes merely for convenience.
+Request only the scopes needed for the enabled services and selected capabilities. Do not request broad Gmail or Drive scopes merely for convenience. Google Calendar's current MCP setup guide lists these four scopes for its full toolset:
+
+- `https://www.googleapis.com/auth/calendar.calendarlist.readonly` — list calendars.
+- `https://www.googleapis.com/auth/calendar.events.freebusy` — check availability.
+- `https://www.googleapis.com/auth/calendar.events.readonly` — read event details.
+- `https://www.googleapis.com/auth/calendar.events` — create, update, and delete events.
+
+The first Calendar connection preset uses Google's documented set so the complete Calendar MCP toolset can be exercised. Google still enforces scope requirements per tool, and Jarvis must test read/availability calls before attempting writes. A narrower read-only grant can be used for a separate read-only connection, but it will not authorize the full Calendar workflow.
 
 | Service | Initial rollout |
 | --- | --- |
-| Calendar | Read calendars/events and availability first; add event creation/update only for the enabled workflow. |
+| Calendar | Use the four scopes above for the complete Calendar toolset; verify calendar/event reads and availability before testing approval-controlled writes. |
 | Gmail | Search/read messages and threads; draft creation; sending only with explicit approval. |
 | Drive | Search and retrieve metadata/content for supported file types; add file mutations later. |
 | Tasks | List and manage task lists/items only after the Tasks service is enabled. |
@@ -245,6 +252,7 @@ A unified **Google Workspace** area can group its service connections and dashbo
    - Add tests before connecting a real Google account.
 2. **Calendar first**
    - Configure the Google Cloud project, AI-agent OAuth client, Calendar API/MCP service, and exact Jarvis callback URI.
+   - Use the MCP Hub's Google Calendar preset for the official endpoint, issuer, and documented Calendar scopes; supply the AI-agent OAuth Client ID and Client Secret.
    - Connect `https://calendarmcp.googleapis.com/mcp/v1`.
    - Test tool discovery, scoped reads, event search, time-zone behavior, event creation/update, approval challenges, denial, and refresh.
    - Add a basic Calendar view based only on verified MCP results.
