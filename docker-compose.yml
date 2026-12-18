@@ -14,6 +14,8 @@ services:
       - JARVIS_DATA_DIR=/data
       - SCHEDULER_TIME_ZONE=${SCHEDULER_TIME_ZONE:-Asia/Manila}
       - JARVIS_TOKEN_ENCRYPTION_KEY=${JARVIS_TOKEN_ENCRYPTION_KEY:?Set JARVIS_TOKEN_ENCRYPTION_KEY in your private .env file}
+      # Exact URLs in this list may reach private DNS targets; keep it limited to administered MCP endpoints.
+      - TRUSTED_INTERNAL_MCP_ROUTES=${TRUSTED_INTERNAL_MCP_ROUTES:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - GEMINI_TTS_API_KEY=${GEMINI_TTS_API_KEY:-}
       - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}

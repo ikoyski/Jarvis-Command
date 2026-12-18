@@ -21,7 +21,7 @@ import { deriveSystemTelemetry } from '../src/types/telemetry.ts';
 import type { AgentEngineStatus, McpServerSummary, ToolExecutionLog } from '../src/types/assistant.ts';
 import { DEFAULT_TTS_ROUTER_SETTINGS } from '../src/types/providers.ts';
 import { activityStateAfterEndingContinuousSession, isContinuousSessionStartCurrent } from '../src/hooks/continuousSessionState.ts';
-import { validateExternalUrl } from '../server/mcpManager.ts';
+import { getConfiguredTrustedInternalMcpRoutes, isTrustedInternalMcpUrl, validateExternalUrl } from '../server/mcpManager.ts';
 import { JarvisOAuthManager } from '../server/oauthManager.ts';
 import { MediaStackConfigStore, normalizeMediaServiceBaseUrl } from '../server/mediaStack.ts';
 import {
@@ -225,6 +225,22 @@ test('validateExternalUrl blocks loopback, private, CGNAT, metadata, and IPv6-ma
   const allowed = validateExternalUrl('https://mcp.example.com/v1/mcp');
   assert.equal(allowed.hostname, 'mcp.example.com');
   assert.equal(allowed.protocol, 'https:');
+});
+
+test('trusted internal MCP bypass requires an exact explicitly configured URL', () => {
+  const routes = JSON.stringify([
+    { url: 'https://homelab-mcp.ikoyski.top/mcp' },
+    { url: 'https://api.ikoyski.top/kanban-mcp/mcp' },
+  ]);
+
+  assert.deepEqual(getConfiguredTrustedInternalMcpRoutes(routes), [
+    { url: 'https://homelab-mcp.ikoyski.top/mcp' },
+    { url: 'https://api.ikoyski.top/kanban-mcp/mcp' },
+  ]);
+  assert.equal(isTrustedInternalMcpUrl('https://homelab-mcp.ikoyski.top/mcp', routes), true);
+  assert.equal(isTrustedInternalMcpUrl('https://api.ikoyski.top/kanban-mcp/mcp', routes), true);
+  assert.equal(isTrustedInternalMcpUrl('https://homelab-mcp.ikoyski.top/other', routes), false);
+  assert.equal(isTrustedInternalMcpUrl('https://homelab-mcp.ikoyski.top/mcp/', routes), false);
 });
 
 test('getEngineStatus requires explicit OLLAMA_BASE_URL without hardcoded LAN IP fallback', async () => {
