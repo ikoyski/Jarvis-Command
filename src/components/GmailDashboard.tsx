@@ -105,8 +105,9 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
       setError('Enter a message before continuing.');
       return;
     }
-    if (recipients.some((address) => !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(address))) {
-      setError('Check the To addresses. Separate multiple email addresses with commas.');
+    const allRecipients = [...recipients, ...recipientList(draft.cc), ...recipientList(draft.bcc)];
+    if (allRecipients.some((address) => !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(address))) {
+      setError('Check the recipient addresses. Separate multiple email addresses with commas.');
       return;
     }
     setReview(true);
