@@ -192,7 +192,9 @@ export async function discoverGoogleWorkspaceMcp(
   url: string,
   accessToken: string
 ): Promise<{ serverInfo?: GoogleWorkspaceServerInfo; tools: GoogleWorkspaceMcpTool[] }> {
-  const discovery = await sendJsonRpc(url, accessToken, 'server/discover', {});
+  const discovery = await sendJsonRpc(url, accessToken, 'server/discover', {
+    _meta: requestMeta(),
+  });
   const discoveryMeta = asRecord(discovery._meta);
   const serverInfo = asRecord(discoveryMeta?.['io.modelcontextprotocol/serverInfo']) as GoogleWorkspaceServerInfo | undefined;
 
