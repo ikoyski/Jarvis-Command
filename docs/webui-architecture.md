@@ -79,3 +79,7 @@ CCTV is rendered through the shared WebUI but streams are server-proxied. The br
 - Preserve stable IDs used for tab deduplication and view updates.
 - Keep browser embeds subject to exact-URL preflight.
 - Keep privileged data-source connections and secrets on the server.
+
+## Planned Google Workspace views
+
+Google Workspace will use this same registry and renderer. The planned `google_workspace` view family will carry a typed service payload for Gmail, Calendar, Drive, Tasks, Contacts, Docs, or Sheets. The server-side Workspace adapters and action registry will normalize API results and construct the payload; model providers will not generate UI. See [Google Workspace Integration Architecture](google-workspace-architecture.md) for the action, OAuth, scope, confirmation, and delivery design. This is planned architecture; the service integration is not yet implemented.
