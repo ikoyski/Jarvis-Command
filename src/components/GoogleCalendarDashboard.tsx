@@ -183,6 +183,15 @@ export function GoogleCalendarDashboard({ data, onSendPrompt }: GoogleCalendarDa
   };
 
   const selectedCalendar = data.calendars.find((calendar) => calendar.id === calendarId);
+  const monthDays = useMemo(() => {
+    const parts = (validDateKey(anchorDate) || todayInZone(timeZone)).split('-').map(Number);
+    const first = new Date(Date.UTC(parts[0], parts[1] - 1, 1));
+    const mondayOffset = (first.getUTCDay() + 6) % 7;
+    const gridStart = addDays(first, -mondayOffset);
+    return Array.from({ length: 42 }, (_, index) => dateKey(addDays(gridStart, index)));
+  }, [anchorDate, timeZone]);
+  const eventCountByDay = new Map(groupedEvents.map((group) => [group.day, group.events.length]));
+  const currentMonthKey = anchorDate.slice(0, 7);
 
   return (
     <div className="h-full min-h-0 flex flex-col ui-surface border rounded-xl overflow-hidden">
@@ -258,6 +267,40 @@ export function GoogleCalendarDashboard({ data, onSendPrompt }: GoogleCalendarDa
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-5">
+        {view === 'month' && (
+          <section className="rounded-lg border ui-border ui-subsurface p-2 sm:p-3">
+            <div className="grid grid-cols-7 gap-1 mb-1">
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+                <div key={day} className="px-1 py-2 text-center text-[10px] sm:text-xs font-medium ui-text-muted">{day}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1">
+              {monthDays.map((day) => {
+                const count = eventCountByDay.get(day) || 0;
+                const inMonth = day.slice(0, 7) === currentMonthKey;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    onClick={() => {
+                      setAnchorDate(day);
+                      setView('day');
+                      requestRange(day, 'day');
+                    }}
+                    className={'min-h-[66px] sm:min-h-[92px] rounded-md border p-1.5 text-left transition-colors hover:ui-accent-border ' + (inMonth ? 'ui-surface ui-border' : 'ui-control opacity-60')}
+                    aria-label={formatDayLabel(day) + ', ' + count + ' events. Open day view.'}
+                  >
+                    <span className="text-[11px] sm:text-xs font-semibold ui-text-primary tabular-nums">{Number(day.slice(-2))}</span>
+                    {count > 0 && <span className="block mt-1 text-[9px] sm:text-[10px] ui-accent-text font-medium">{count} event{count === 1 ? '' : 's'}</span>}
+                    <span className="hidden sm:block mt-1 text-[10px] ui-text-muted line-clamp-2">
+                      {groupedEvents.find((group) => group.day === day)?.events.slice(0, 2).map((event) => event.summary).join(' · ')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
         {groupedEvents.length === 0 ? (
           <div className="min-h-48 flex flex-col items-center justify-center text-center gap-2">
             <CalendarDays className="w-8 h-8 ui-text-muted" />
