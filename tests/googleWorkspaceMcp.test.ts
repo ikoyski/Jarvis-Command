@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   callGoogleWorkspaceMcpTool,
   discoverGoogleWorkspaceMcp,
+  getGoogleWorkspacePublicToolName,
   isGoogleWorkspaceMcpUrl,
   type GoogleWorkspaceApprovalResponse,
 } from '../server/googleWorkspaceMcp.ts';
@@ -28,6 +29,20 @@ function withFetch(
     globalThis.fetch = original;
   };
 }
+
+test('Google Workspace tool aliases are stable, service-qualified, and within provider limits', () => {
+  const calendarName = getGoogleWorkspacePublicToolName('calendar', 'create_event');
+  const gmailName = getGoogleWorkspacePublicToolName('gmail', 'create_event');
+  assert.equal(calendarName, getGoogleWorkspacePublicToolName('calendar', 'create_event'));
+  assert.notEqual(calendarName, gmailName);
+  assert.match(calendarName, /^gws_calendar_/);
+  assert.ok(calendarName.length <= 64);
+  assert.ok(gmailName.length <= 64);
+
+  const longName = getGoogleWorkspacePublicToolName('drive', 'a'.repeat(200));
+  assert.ok(longName.length <= 64);
+  assert.match(longName, /^gws_drive_/);
+});
 
 test('Google Workspace endpoint detection is limited to approved HTTPS /mcp/v1 hosts', () => {
   assert.equal(isGoogleWorkspaceMcpUrl(calendarUrl), true);
@@ -264,6 +279,26 @@ test('Google Workspace MCP accepts JSON-RPC payloads sent in SSE event streams',
   try {
     const result = await callGoogleWorkspaceMcpTool(calendarUrl, accessToken, 'list_events', {});
     assert.equal(result.result.tools instanceof Array, true);
+  } finally {
+    restore();
+  }
+});
+
+test('Google Workspace MCP rejects JSON-RPC responses with a mismatched request ID', async () => {
+  const restore = withFetch((_url, init) => {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return jsonResponse({
+      jsonrpc: '2.0',
+      id: Number(body.id) + 1,
+      result: { content: [{ type: 'text', text: 'This response belongs to another request.' }] },
+    });
+  });
+
+  try {
+    await assert.rejects(
+      callGoogleWorkspaceMcpTool(calendarUrl, accessToken, 'list_events', {}),
+      /mismatched JSON-RPC response/
+    );
   } finally {
     restore();
   }

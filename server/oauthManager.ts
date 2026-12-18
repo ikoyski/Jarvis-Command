@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { validateExternalUrl } from './mcpManager.ts';
+import { isGoogleWorkspaceServiceUrl } from '../src/config/googleWorkspace.ts';
 
 export type OAuthMcpTransport = 'streamable-http' | 'stateless-http' | 'sse';
 
@@ -60,9 +61,15 @@ interface OAuthTokenSet {
   scope: string;
 }
 
+interface GoogleWorkspaceOAuthClientProfile {
+  clientId: string;
+  clientSecret: string;
+}
+
 interface PendingAuthorization {
   connection: OAuthMcpConnection;
   clientId: string;
+  clientSecret?: string;
   issuer: string;
   tokenEndpoint: string;
   redirectUri: string;
@@ -194,6 +201,7 @@ export class JarvisOAuthManager {
   private readonly persistRegistryEnabled: boolean;
   private readonly sessions = new Map<string, JarvisSession>();
   private readonly connections = new Map<string, OAuthMcpConnection>();
+  private googleWorkspaceOAuthClient: GoogleWorkspaceOAuthClientProfile | null = null;
   private readonly remoteServers = new Map<string, PersistedRemoteMcpServer>();
   private readonly tokens = new Map<string, OAuthTokenSet>();
   private readonly clients = new Map<string, RegisteredClient>();
@@ -289,14 +297,52 @@ export class JarvisOAuthManager {
       const decipher = crypto.createDecipheriv('aes-256-gcm', this.encryptionKey, Buffer.from(envelope.iv, 'base64'));
       decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
       const plaintext = Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final()]).toString('utf8');
-      const stored = JSON.parse(plaintext) as { connections?: OAuthMcpConnection[]; tokens?: Record<string, OAuthTokenSet>; remoteServers?: PersistedRemoteMcpServer[] };
+      const stored = JSON.parse(plaintext) as { connections?: OAuthMcpConnection[]; tokens?: Record<string, OAuthTokenSet>; remoteServers?: PersistedRemoteMcpServer[]; googleWorkspaceOAuthClient?: GoogleWorkspaceOAuthClientProfile };
       if (!Array.isArray(stored.connections) || !stored.tokens || typeof stored.tokens !== 'object') {
         throw new Error('Encrypted MCP registry payload has an invalid shape.');
       }
+      if (stored.googleWorkspaceOAuthClient &&
+          typeof stored.googleWorkspaceOAuthClient.clientId === 'string' &&
+          typeof stored.googleWorkspaceOAuthClient.clientSecret === 'string') {
+        this.googleWorkspaceOAuthClient = {
+          clientId: stored.googleWorkspaceOAuthClient.clientId,
+          clientSecret: stored.googleWorkspaceOAuthClient.clientSecret,
+        };
+      }
+
+      let migratedWorkspaceClient = false;
       for (const item of stored.connections) {
-        if (item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.url === 'string' &&
-            ['streamable-http', 'stateless-http', 'sse'].includes(item.transport) && typeof item.issuer === 'string' &&
-            typeof item.clientId === 'string') this.connections.set(item.id, item);
+        if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.url !== 'string' ||
+            !['streamable-http', 'stateless-http', 'sse'].includes(item.transport) ||
+            typeof item.issuer !== 'string' || typeof item.clientId !== 'string') continue;
+
+        const connection = { ...item };
+        if (isGoogleWorkspaceServiceUrl(connection.url)) {
+          // Older versions stored the same Google client secret on every service
+          // connection. Consolidate it into one encrypted Workspace client profile.
+          const legacyClientId = typeof item.clientId === 'string' ? item.clientId.trim() : '';
+          const legacyClientSecret = typeof item.clientSecret === 'string' ? item.clientSecret : '';
+          if (legacyClientSecret) {
+            if (!legacyClientId) {
+              throw new Error('A legacy Google Workspace OAuth client secret was found without its Client ID. Reconfigure the Workspace OAuth client and reconnect those services.');
+            }
+            if (!this.googleWorkspaceOAuthClient) {
+              this.googleWorkspaceOAuthClient = {
+                clientId: legacyClientId,
+                clientSecret: legacyClientSecret,
+              };
+              migratedWorkspaceClient = true;
+            } else if (
+              this.googleWorkspaceOAuthClient.clientId !== legacyClientId ||
+              this.googleWorkspaceOAuthClient.clientSecret !== legacyClientSecret
+            ) {
+              throw new Error('The saved Google Workspace connections use different OAuth clients. Reconfigure the Workspace OAuth client and reconnect those services.');
+            }
+            delete connection.clientSecret;
+            migratedWorkspaceClient = true;
+          }
+        }
+        this.connections.set(connection.id, connection);
       }
       for (const [id, token] of Object.entries(stored.tokens)) {
         if (this.connections.has(id) && token && typeof token.accessToken === 'string' &&
@@ -331,6 +377,7 @@ export class JarvisOAuthManager {
           ...(customHeaders && Object.keys(customHeaders).length ? { customHeaders } : {}),
         });
       }
+      if (migratedWorkspaceClient) await this.persistRegistry();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw new Error('Unable to decrypt or load the persistent MCP registry. Check JARVIS_TOKEN_ENCRYPTION_KEY; no stored credentials were overwritten. ' +
@@ -419,6 +466,48 @@ export class JarvisOAuthManager {
     }
   }
 
+  getGoogleWorkspaceOAuthClientStatus(sessionId: string): { configured: boolean; clientId?: string; redirectUri: string } {
+    this.requireSession(sessionId);
+    return {
+      configured: Boolean(this.googleWorkspaceOAuthClient),
+      ...(this.googleWorkspaceOAuthClient ? { clientId: this.googleWorkspaceOAuthClient.clientId } : {}),
+      redirectUri: this.redirectUri,
+    };
+  }
+
+  async saveGoogleWorkspaceOAuthClient(
+    sessionId: string,
+    clientIdValue: string,
+    clientSecretValue: string
+  ): Promise<{ configured: boolean; clientId: string; redirectUri: string }> {
+    this.requireSession(sessionId);
+    const clientId = clientIdValue.trim();
+    const clientSecret = clientSecretValue.trim();
+    if (!clientId || clientId.length > 2048) {
+      throw new Error('Google OAuth Client ID must contain 1 to 2048 characters.');
+    }
+    if (!clientSecret || clientSecret.length > 2048) {
+      throw new Error('Google OAuth Client Secret must contain 1 to 2048 characters.');
+    }
+
+    const existing = this.googleWorkspaceOAuthClient;
+    const hasWorkspaceConnections = [...this.connections.values()].some(
+      (connection) => isGoogleWorkspaceServiceUrl(connection.url)
+    );
+    if (existing && existing.clientId !== clientId && hasWorkspaceConnections) {
+      throw new Error('Disconnect all Google Workspace services before changing the OAuth Client ID. You can rotate the secret while keeping the same Client ID.');
+    }
+
+    this.googleWorkspaceOAuthClient = { clientId, clientSecret };
+    try {
+      await this.persistRegistry();
+    } catch (error) {
+      this.googleWorkspaceOAuthClient = existing;
+      throw error;
+    }
+    return { configured: true, clientId, redirectUri: this.redirectUri };
+  }
+
   getStatus(sessionId: string): OAuthConnectionStatus[] {
     if (!this.getSession(sessionId)) return [];
     return [...this.connections.values()].map((connection) => {
@@ -443,6 +532,23 @@ export class JarvisOAuthManager {
   ): Promise<{ authorizationUrl: string; connection: Omit<OAuthMcpConnection, 'clientSecret'> }> {
     const session = this.requireSession(sessionId);
     const validated = validateConnection(input);
+    const isWorkspaceConnection = isGoogleWorkspaceServiceUrl(validated.url);
+    let clientSecret = validated.clientSecret;
+    if (isWorkspaceConnection) {
+      if (validated.clientId && validated.clientSecret) {
+        await this.saveGoogleWorkspaceOAuthClient(sessionId, validated.clientId, validated.clientSecret);
+      }
+      if (!this.googleWorkspaceOAuthClient) {
+        throw new Error('Configure the Google Workspace OAuth Client ID and Secret in MCP Hub before connecting a Workspace service.');
+      }
+      if (validated.clientId && validated.clientId !== this.googleWorkspaceOAuthClient.clientId) {
+        throw new Error('The supplied Google OAuth Client ID does not match the saved Workspace OAuth client.');
+      }
+      validated.clientId = this.googleWorkspaceOAuthClient.clientId;
+      clientSecret = this.googleWorkspaceOAuthClient.clientSecret;
+      delete validated.clientSecret;
+    }
+
     const connection: OAuthMcpConnection = {
       ...validated,
       id: existingConnectionId || crypto.randomBytes(16).toString('hex'),
@@ -504,6 +610,7 @@ export class JarvisOAuthManager {
       tokenEndpoint: metadata.token_endpoint,
       redirectUri: this.redirectUri,
       codeVerifier,
+      ...(clientSecret ? { clientSecret } : {}),
       requireResponseIssuer: metadata.authorization_response_iss_parameter_supported === true,
     });
     session.lastActivityAt = Date.now();
@@ -517,7 +624,7 @@ export class JarvisOAuthManager {
     authorizationUrl.searchParams.set('code_challenge', codeChallenge);
     authorizationUrl.searchParams.set('code_challenge_method', 'S256');
     authorizationUrl.searchParams.set('resource', connection.resourceUri || connection.url);
-    if (connection.clientSecret) authorizationUrl.searchParams.set('access_type', 'offline');
+    if (clientSecret) authorizationUrl.searchParams.set('access_type', 'offline');
     const { clientSecret: _clientSecret, ...safeConnection } = connection;
     return { authorizationUrl: authorizationUrl.toString(), connection: safeConnection };
   }
@@ -563,7 +670,7 @@ export class JarvisOAuthManager {
       code_verifier: pending.codeVerifier,
       resource: pending.connection.resourceUri || pending.connection.url,
     });
-    if (pending.connection.clientSecret) body.set('client_secret', pending.connection.clientSecret);
+    if (pending.clientSecret) body.set('client_secret', pending.clientSecret);
     const payload = await this.postToken(pending.tokenEndpoint, body);
     this.tokens.set(pending.connection.id, this.parseTokenSet(payload, pending.connection.scope || ''));
     this.connections.set(pending.connection.id, pending.connection);
@@ -895,7 +1002,13 @@ export class JarvisOAuthManager {
         resource: connection.resourceUri || connection.url,
       });
       if (connection.scope) body.set('scope', connection.scope);
-      if (connection.clientSecret) body.set('client_secret', connection.clientSecret);
+      const clientSecret = isGoogleWorkspaceServiceUrl(connection.url)
+        ? this.googleWorkspaceOAuthClient?.clientSecret
+        : connection.clientSecret;
+      if (isGoogleWorkspaceServiceUrl(connection.url) && !clientSecret) {
+        throw new Error('The saved Google Workspace OAuth client is not configured. Reconnect the service after saving its Client ID and Secret.');
+      }
+      if (clientSecret) body.set('client_secret', clientSecret);
       const payload = await this.postToken(metadata.token_endpoint, body);
       const next = this.parseTokenSet(payload, connection.scope || '', current.refreshToken);
       this.tokens.set(connection.id, next);
@@ -974,6 +1087,7 @@ export class JarvisOAuthManager {
         connections: [...this.connections.values()],
         tokens: Object.fromEntries(this.tokens.entries()),
         remoteServers: [...this.remoteServers.values()],
+        ...(this.googleWorkspaceOAuthClient ? { googleWorkspaceOAuthClient: this.googleWorkspaceOAuthClient } : {}),
       });
       const iv = crypto.randomBytes(12);
       const cipher = crypto.createCipheriv('aes-256-gcm', this.encryptionKey!, iv);

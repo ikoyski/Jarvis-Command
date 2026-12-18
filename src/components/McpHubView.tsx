@@ -3,6 +3,13 @@ import { ClaudeCodeConfigPanel } from './ClaudeCodeConfigPanel.tsx';
 import { MediaStackConfigPanel } from './MediaStackConfigPanel.tsx';
 import { Fragment, useEffect, useState } from 'react';
 import type { McpServerSummary, ToolExecutionLog } from '../types/assistant.ts';
+import {
+  GOOGLE_WORKSPACE_OAUTH_ISSUER,
+  GOOGLE_WORKSPACE_SERVICES,
+  getGoogleWorkspaceServiceById,
+  isGoogleWorkspaceServiceUrl,
+  type GoogleWorkspaceServiceId,
+} from '../config/googleWorkspace.ts';
 
 interface McpHubViewProps {
   servers: McpServerSummary[];
@@ -22,6 +29,16 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const [authMode, setAuthMode] = useState<'headers' | 'oauth'>('headers');
+  const [workspaceServiceId, setWorkspaceServiceId] = useState<GoogleWorkspaceServiceId>('calendar');
+  const [includeOptionalWorkspaceScopes, setIncludeOptionalWorkspaceScopes] = useState(false);
+  const [workspaceOAuthClientId, setWorkspaceOAuthClientId] = useState('');
+  const [workspaceOAuthClientSecret, setWorkspaceOAuthClientSecret] = useState('');
+  const [workspaceOAuthConfigured, setWorkspaceOAuthConfigured] = useState(false);
+  const [workspaceOAuthRedirectUri, setWorkspaceOAuthRedirectUri] = useState('');
+  const [savingWorkspaceOAuth, setSavingWorkspaceOAuth] = useState(false);
+  const [workspaceOAuthError, setWorkspaceOAuthError] = useState<string | null>(null);
+  const selectedWorkspaceService = getGoogleWorkspaceServiceById(workspaceServiceId);
+  const isWorkspaceOAuthUrl = isGoogleWorkspaceServiceUrl(url);
   const [oauthIssuer, setOauthIssuer] = useState('');
   const [oauthScope, setOauthScope] = useState('');
   const [oauthClientId, setOauthClientId] = useState('');
@@ -37,7 +54,12 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
   const [expandedToolServers, setExpandedToolServers] = useState<Record<string, boolean>>({});
 
   const allTools = servers.flatMap((s) => s.tools);
-  const orderedServers = [...servers].sort((a, b) => Number(a.transport === 'builtin') - Number(b.transport === 'builtin'));
+  const getServerGroup = (server: McpServerSummary) =>
+    server.transport === 'builtin' ? 'builtin' : server.integrationGroup || 'custom';
+  const groupOrder = { builtin: 0, 'google-workspace': 1, custom: 2 } as const;
+  const orderedServers = [...servers].sort(
+    (a, b) => groupOrder[getServerGroup(a)] - groupOrder[getServerGroup(b)]
+  );
   const [selectedToolName, setSelectedToolName] = useState<string>(
     allTools[0]?.name || ''
   );
@@ -54,6 +76,56 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
       setSelectedToolName(allTools[0].name);
     }
   }, [allTools, selectedToolName]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadWorkspaceOAuthClient = async () => {
+      try {
+        const response = await fetch('/api/mcp/google-workspace/oauth-client');
+        const data = await response.json() as { configured?: boolean; clientId?: string; redirectUri?: string };
+        if (!response.ok) throw new Error('Unable to load Google Workspace OAuth settings.');
+        if (cancelled) return;
+        setWorkspaceOAuthConfigured(data.configured === true);
+        setWorkspaceOAuthClientId(data.clientId || '');
+        setWorkspaceOAuthRedirectUri(data.redirectUri || '');
+      } catch (error) {
+        if (!cancelled) setWorkspaceOAuthError(
+          error instanceof Error ? error.message : 'Unable to load Google Workspace OAuth settings.'
+        );
+      }
+    };
+    void loadWorkspaceOAuthClient();
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleSaveWorkspaceOAuthClient = async () => {
+    setSavingWorkspaceOAuth(true);
+    setWorkspaceOAuthError(null);
+    try {
+      const response = await fetch('/api/mcp/google-workspace/oauth-client', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: workspaceOAuthClientId,
+          clientSecret: workspaceOAuthClientSecret,
+        }),
+      });
+      const data = await response.json() as { configured?: boolean; clientId?: string; redirectUri?: string; error?: string };
+      if (!response.ok || !data.configured || !data.clientId) {
+        throw new Error(data.error || 'Unable to save Google Workspace OAuth settings.');
+      }
+      setWorkspaceOAuthConfigured(true);
+      setWorkspaceOAuthClientId(data.clientId);
+      setWorkspaceOAuthRedirectUri(data.redirectUri || '');
+      setWorkspaceOAuthClientSecret('');
+    } catch (error) {
+      setWorkspaceOAuthError(
+        error instanceof Error ? error.message : 'Unable to save Google Workspace OAuth settings.'
+      );
+    } finally {
+      setSavingWorkspaceOAuth(false);
+    }
+  };
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -90,17 +162,15 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
     }
   };
 
-  const applyGoogleCalendarPreset = () => {
-    setName('Google Calendar');
-    setUrl('https://calendarmcp.googleapis.com/mcp/v1');
+  const applyGoogleWorkspacePreset = () => {
+    setName(selectedWorkspaceService.title);
+    setUrl(selectedWorkspaceService.endpoint);
     setTransport('stateless-http');
     setAuthMode('oauth');
-    setOauthIssuer('https://accounts.google.com');
+    setOauthIssuer(GOOGLE_WORKSPACE_OAUTH_ISSUER);
     setOauthScope([
-      'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
-      'https://www.googleapis.com/auth/calendar.events.freebusy',
-      'https://www.googleapis.com/auth/calendar.events.readonly',
-      'https://www.googleapis.com/auth/calendar.events',
+      ...selectedWorkspaceService.scopes,
+      ...(includeOptionalWorkspaceScopes ? (selectedWorkspaceService.optionalScopes || []) : []),
     ].join(' '));
     setFormError(null);
   };
@@ -120,8 +190,8 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
             transport,
             issuer: oauthIssuer.trim() || undefined,
             scope: oauthScope.trim() || undefined,
-            clientId: oauthClientId.trim() || undefined,
-            clientSecret: oauthClientSecret.trim() || undefined,
+            clientId: isWorkspaceOAuthUrl ? undefined : (oauthClientId.trim() || undefined),
+            clientSecret: isWorkspaceOAuthUrl ? undefined : (oauthClientSecret.trim() || undefined),
           }),
         });
         const data = await res.json() as { error?: string; authorizationUrl?: string };
@@ -277,15 +347,25 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-4">
           {orderedServers.map((srv, index) => {
-            const isBuiltin = srv.transport === 'builtin';
-            const previousIsBuiltin = index > 0 && orderedServers[index - 1].transport === 'builtin';
-            const showGroupHeading = index === 0 || isBuiltin !== previousIsBuiltin;
+            const group = getServerGroup(srv);
+            const previousGroup = index > 0 ? getServerGroup(orderedServers[index - 1]) : undefined;
+            const showGroupHeading = group !== previousGroup;
+            const groupTitle = group === 'builtin'
+              ? 'Built-in MCPs'
+              : group === 'google-workspace'
+                ? 'Google Workspace'
+                : 'Custom MCPs';
+            const groupDescription = group === 'builtin'
+              ? 'Native Jarvis integrations and their available tools.'
+              : group === 'google-workspace'
+                ? 'Google-hosted Workspace services, grouped together with service-level tools and OAuth connections.'
+                : 'Your other remote MCP servers and saved CLI configurations.';
             return (
               <Fragment key={srv.id}>
                 {showGroupHeading && (
                   <div className={index === 0 ? 'pb-1' : 'pt-3 pb-1'}>
-                    <h2 className="text-sm font-semibold ui-text-primary">{isBuiltin ? 'Built-in MCPs' : 'Custom MCPs'}</h2>
-                    <p className="text-xs ui-text-muted mt-0.5">{isBuiltin ? 'Native Jarvis integrations and their available tools.' : 'Your connected remote MCP servers and saved CLI configurations.'}</p>
+                    <h2 className="text-sm font-semibold ui-text-primary">{groupTitle}</h2>
+                    <p className="text-xs ui-text-muted mt-0.5">{groupDescription}</p>
                   </div>
                 )}
                 <div key={srv.id} className="p-3 sm:p-5 rounded-xl border ui-surface">
@@ -434,17 +514,96 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
         </div>
 
         <div className="space-y-6">
-          <div className="p-4 rounded-xl border ui-surface space-y-2">
+          <div className="p-4 rounded-xl border ui-surface space-y-3">
             <div className="text-sm font-semibold ui-text-primary">Google Workspace</div>
             <p className="text-xs ui-text-muted">
-              Start with Calendar. The preset fills Google's official endpoint, OAuth issuer, and Calendar MCP scopes; you still provide your own AI-agent OAuth client credentials.
+              Configure one shared AI-agent OAuth client here, then connect any of the nine Google-hosted services. Each service still receives its own OAuth grant and token.
+            </p>
+            <div className="space-y-2 rounded-lg border ui-border p-3">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-medium ui-text-secondary">Authorized redirect URI</label>
+                <div className="rounded-lg border ui-control px-3 py-2 text-[11px] font-mono break-all ui-text-secondary">
+                  {workspaceOAuthRedirectUri || 'Set JARVIS_PUBLIC_URL to the HTTPS URL users open in their browser.'}
+                </div>
+                <p className="text-[10px] ui-text-muted">Register this exact value in Google Cloud under your Web application OAuth client's Authorized redirect URIs.</p>
+              </div>
+              <label className="block text-[11px] font-medium ui-text-secondary">Google OAuth Client ID</label>
+              <input
+                type="text"
+                value={workspaceOAuthClientId}
+                onChange={(event) => setWorkspaceOAuthClientId(event.target.value)}
+                placeholder="Web application OAuth client ID"
+                autoComplete="off"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border ui-control focus:outline-none"
+              />
+              <label className="block text-[11px] font-medium ui-text-secondary">Google OAuth Client Secret</label>
+              <input
+                type="password"
+                value={workspaceOAuthClientSecret}
+                onChange={(event) => setWorkspaceOAuthClientSecret(event.target.value)}
+                placeholder={workspaceOAuthConfigured ? 'Saved securely — enter only to rotate it' : 'Enter client secret'}
+                autoComplete="new-password"
+                className="w-full px-3 py-2 text-xs font-mono rounded-lg border ui-control focus:outline-none"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] ui-text-muted">
+                  {workspaceOAuthConfigured ? 'OAuth client saved in encrypted server storage.' : 'OAuth client not configured yet.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveWorkspaceOAuthClient()}
+                  disabled={savingWorkspaceOAuth || !workspaceOAuthClientId.trim() || !workspaceOAuthClientSecret.trim()}
+                  className="px-3 py-2 text-xs font-medium rounded-lg border ui-control ui-text-secondary hover:ui-accent-border disabled:opacity-50"
+                >
+                  {savingWorkspaceOAuth ? 'Saving…' : workspaceOAuthConfigured ? 'Update credentials' : 'Save OAuth client'}
+                </button>
+              </div>
+              {workspaceOAuthError && <p className="text-xs ui-status-error">{workspaceOAuthError}</p>}
+            </div>
+            <select
+              value={workspaceServiceId}
+              onChange={(event) => {
+                setWorkspaceServiceId(event.target.value as GoogleWorkspaceServiceId);
+                setIncludeOptionalWorkspaceScopes(false);
+              }}
+              className="w-full px-3 py-2 text-sm rounded-lg border ui-control focus:outline-none"
+            >
+              {GOOGLE_WORKSPACE_SERVICES.map((service) => (
+                <option key={service.id} value={service.id}>{service.title}</option>
+              ))}
+            </select>
+            {selectedWorkspaceService.setupNote && (
+              <p className="text-[11px] ui-text-muted">{selectedWorkspaceService.setupNote}</p>
+            )}
+            {selectedWorkspaceService.optionalScopes?.length ? (
+              <label className="flex items-start gap-2 text-[11px] ui-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={includeOptionalWorkspaceScopes}
+                  onChange={(event) => {
+                    const include = event.target.checked;
+                    setIncludeOptionalWorkspaceScopes(include);
+                    if (url === selectedWorkspaceService.endpoint) {
+                      setOauthScope([
+                        ...selectedWorkspaceService.scopes,
+                        ...(include ? (selectedWorkspaceService.optionalScopes || []) : []),
+                      ].join(' '));
+                    }
+                  }}
+                  className="mt-0.5"
+                />
+                Include optional scopes: {selectedWorkspaceService.optionalScopes.join(', ')}
+              </label>
+            ) : null}
+            <p className="text-[11px] ui-text-muted">
+              Jarvis fills the official endpoint, issuer, and documented service scopes. Use the same AI-agent OAuth client for each service; its secret is stored encrypted on the server.
             </p>
             <button
               type="button"
-              onClick={applyGoogleCalendarPreset}
+              onClick={applyGoogleWorkspacePreset}
               className="w-full px-3 py-2 text-xs font-medium rounded-lg border ui-control ui-text-secondary hover:ui-accent-border transition-colors"
             >
-              Configure Google Calendar
+              Configure selected service
             </button>
           </div>
 
@@ -581,34 +740,40 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
                         Enter only the scopes this MCP server requires. Leave blank only when the Authorization Server documents a default scope set.
                       </p>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium ui-text-secondary mb-1.5">
-                        OAuth Client ID (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={oauthClientId}
-                        onChange={(e) => setOauthClientId(e.target.value)}
-                        placeholder="Google: Web application OAuth client ID"
-                        className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium ui-text-secondary mb-1.5">
-                        OAuth Client Secret (Confidential Clients)
-                      </label>
-                      <input
-                        type="password"
-                        autoComplete="new-password"
-                        value={oauthClientSecret}
-                        onChange={(e) => setOauthClientSecret(e.target.value)}
-                        placeholder="Google: Web application OAuth client secret"
-                        className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
-                      />
-                    </div>
-                    <p className="text-[11px] ui-text-muted">
-                      Jarvis uses PKCE. For Google Workspace, create a Web application OAuth client marked for an AI-powered agent, enter its Client ID and Secret, and allow Jarvis's exact callback URL. The secret is stored encrypted on the server and is never sent back to the browser.
-                    </p>
+                    {!isWorkspaceOAuthUrl && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                            OAuth Client ID (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={oauthClientId}
+                            onChange={(e) => setOauthClientId(e.target.value)}
+                            placeholder="Pre-registered OAuth client ID"
+                            className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                            OAuth Client Secret (Confidential Clients)
+                          </label>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={oauthClientSecret}
+                            onChange={(e) => setOauthClientSecret(e.target.value)}
+                            placeholder="Confidential OAuth client secret"
+                            className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+                    {isWorkspaceOAuthUrl && (
+                      <p className="text-[11px] ui-text-muted">
+                        Uses the shared Google Workspace OAuth client configured above. The Client Secret is stored only in encrypted server storage and is not repeated for each service.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <>

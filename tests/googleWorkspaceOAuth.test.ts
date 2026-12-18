@@ -152,3 +152,83 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     await fs.rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test('Google Workspace OAuth client is saved once and reused by service-level connections', async () => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-google-workspace-profile-'));
+  const envKeys = ['JARVIS_PUBLIC_URL', 'JARVIS_DATA_DIR', 'JARVIS_TOKEN_ENCRYPTION_KEY'] as const;
+  const previousEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  const originalFetch = globalThis.fetch;
+  const key = crypto.randomBytes(32).toString('base64');
+
+  process.env.JARVIS_PUBLIC_URL = 'http://localhost:3211';
+  process.env.JARVIS_DATA_DIR = tempDir;
+  process.env.JARVIS_TOKEN_ENCRYPTION_KEY = key;
+
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    if (url === calendarUrl && method === 'GET') {
+      return new Response('', {
+        status: 401,
+        headers: { 'WWW-Authenticate': 'Bearer realm="google-workspace"' },
+      });
+    }
+    if (url === 'https://calendarmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1') {
+      return jsonResponse({
+        resource: calendarUrl,
+        authorization_servers: [issuer],
+        scopes_supported: ['https://www.googleapis.com/auth/calendar.events'],
+      });
+    }
+    if (url === 'https://accounts.google.com/.well-known/oauth-authorization-server') {
+      return jsonResponse({
+        issuer,
+        authorization_endpoint: 'https://accounts.google.com/o/oauth2/v2/auth',
+        token_endpoint: 'https://oauth2.googleapis.com/token',
+        code_challenge_methods_supported: ['S256'],
+      });
+    }
+    throw new Error(`Unexpected test fetch: ${method} ${url}`);
+  }) as typeof fetch;
+
+  try {
+    const manager = new JarvisOAuthManager();
+    await manager.initialize();
+    const sessionId = manager.createSession();
+    assert.deepEqual(manager.getGoogleWorkspaceOAuthClientStatus(sessionId), { configured: false, redirectUri: 'http://localhost:3211/auth/callback' });
+
+    const saved = await manager.saveGoogleWorkspaceOAuthClient(sessionId, clientId, clientSecret);
+    assert.deepEqual(saved, { configured: true, clientId, redirectUri: 'http://localhost:3211/auth/callback' });
+    assert.deepEqual(manager.getGoogleWorkspaceOAuthClientStatus(sessionId), { configured: true, clientId, redirectUri: 'http://localhost:3211/auth/callback' });
+
+    const started = await manager.createAuthorizationUrl(sessionId, {
+      name: 'Google Calendar',
+      url: calendarUrl,
+      transport: 'stateless-http',
+      issuer,
+      scope: 'https://www.googleapis.com/auth/calendar.events',
+    });
+    const authorizationUrl = new URL(started.authorizationUrl);
+    assert.equal(authorizationUrl.searchParams.get('client_id'), clientId);
+    assert.equal(authorizationUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(authorizationUrl.searchParams.get('client_secret'), null);
+    assert.equal('clientSecret' in started.connection, false);
+
+    const registryPath = path.join(tempDir, 'mcp-registry.enc');
+    const encryptedRegistry = await fs.readFile(registryPath, 'utf8');
+    assert.doesNotMatch(encryptedRegistry, new RegExp(clientSecret));
+
+    const reloaded = new JarvisOAuthManager();
+    await reloaded.initialize();
+    const reloadedSession = reloaded.createSession();
+    assert.deepEqual(reloaded.getGoogleWorkspaceOAuthClientStatus(reloadedSession), { configured: true, clientId, redirectUri: 'http://localhost:3211/auth/callback' });
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const keyName of envKeys) {
+      const previous = previousEnv[keyName];
+      if (previous === undefined) delete process.env[keyName];
+      else process.env[keyName] = previous;
+    }
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+});
