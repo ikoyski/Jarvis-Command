@@ -75,8 +75,12 @@ function parseCalendarDashboard(
       if (!event) return undefined;
       const id = text(event.id ?? event.eventId, 512);
       const summary = text(event.summary ?? event.title, 500);
-      const start = dateString(event.start ?? asRecord(event.start)?.dateTime ?? asRecord(event.start)?.date);
-      const end = dateString(event.end ?? asRecord(event.end)?.dateTime ?? asRecord(event.end)?.date);
+      const startRaw = event.start;
+      const endRaw = event.end;
+      const startValue = typeof startRaw === 'string' ? startRaw : asRecord(startRaw)?.dateTime ?? asRecord(startRaw)?.date;
+      const endValue = typeof endRaw === 'string' ? endRaw : asRecord(endRaw)?.dateTime ?? asRecord(endRaw)?.date;
+      const start = dateString(startValue);
+      const end = dateString(endValue);
       if (!id || !summary || !start) return undefined;
       return {
         id,
