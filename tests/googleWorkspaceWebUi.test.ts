@@ -166,6 +166,44 @@ test('Drive dashboard supports folder navigation and caps plain-text previews wi
   assert.equal(result.selectedFile?.content.includes('<h1>'), false);
 });
 
+test('Drive dashboard accepts the native Google Drive MCP File and read_file_content response fields', () => {
+  const result = parseGoogleWorkspaceDashboard('drive_dashboard', 'Google Drive', 'Search results', {
+    view: 'search',
+    searchQuery: 'competition rules',
+    files: [{
+      id: 'native-file-id',
+      title: 'Competition rules.pdf',
+      mimeType: 'application/pdf',
+      fileSize: '4096',
+      modifiedTime: '2026-12-18T08:00:00Z',
+      owner: 'owner@example.com',
+      description: 'Official competition rules',
+      viewUrl: 'https://drive.google.com/file/d/native-file-id/view',
+      parentId: 'folder-123',
+    }],
+    selectedFile: {
+      id: 'native-file-id',
+      title: 'Competition rules.pdf',
+      mimeType: 'application/pdf',
+      fileSize: '4096',
+      viewUrl: 'https://drive.google.com/file/d/native-file-id/view',
+      fileContent: 'Extracted plain-text document content.',
+    },
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, 'drive_dashboard');
+  if (result.kind !== 'drive_dashboard') return;
+  assert.equal(result.view, 'search');
+  assert.equal(result.files[0].name, 'Competition rules.pdf');
+  assert.equal(result.files[0].sizeBytes, 4096);
+  assert.equal(result.files[0].owner, 'owner@example.com');
+  assert.equal(result.files[0].parents?.[0], 'folder-123');
+  assert.equal(result.files[0].webViewLink, 'https://drive.google.com/file/d/native-file-id/view');
+  assert.equal(result.selectedFile?.content, 'Extracted plain-text document content.');
+  assert.equal(result.selectedFile?.webViewLink, 'https://drive.google.com/file/d/native-file-id/view');
+});
+
 test('unknown Workspace dashboard kinds are not accepted', () => {
   assert.equal(parseGoogleWorkspaceDashboard('unknown', 'Unknown', '', {}), undefined);
 });
