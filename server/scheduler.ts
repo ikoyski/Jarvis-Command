@@ -901,6 +901,18 @@ export function registerSchedulerTools(
   validateHomeAssistantTarget: (entityId: string) => Promise<void>
 ): void {
   server.registerTool(
+    'system_get_current_datetime',
+    {
+      description: 'Read the authoritative current date and time directly from the Jarvis server runtime clock. Returns the UTC timestamp, configured Scheduler timezone, local date/time with UTC offset, and server/container timezone. Use this instead of model knowledge or web search whenever the current time is requested or relative calendar terms such as today or tomorrow must be resolved.',
+      inputSchema: {},
+    },
+    async () => {
+      try { return toolSuccess(service.getCurrentDateTime()); }
+      catch (error) { return toolError(error); }
+    }
+  );
+
+  server.registerTool(
     'scheduler_create_timer',
     {
       description: 'Create a persistent server-side countdown timer. It continues while Jarvis chat is closed or another AI provider is selected, and notifies the browser when due. Use this for requests such as "give me 20 minutes". Duration is limited to 7 days.',
