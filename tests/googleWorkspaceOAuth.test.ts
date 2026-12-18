@@ -130,9 +130,18 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     await reloaded.completeAuthorization(reloadedSession, 'second-authorization-code', nextState!);
     assert.equal(tokenRequests[1].get('client_secret'), clientSecret);
 
+    const internalTokens = (reloaded as unknown as {
+      tokens: Map<string, { expiresAt: number }>;
+    }).tokens;
+    const storedToken = internalTokens.get(completed.id);
+    assert.ok(storedToken);
+    storedToken.expiresAt = Date.now() - 1;
+
     const systemToken = await reloaded.getSystemAccessToken('Google Calendar');
     assert.equal('clientSecret' in systemToken.connection, false);
     assert.equal(systemToken.accessToken, 'google-workspace-access-token');
+    assert.equal(tokenRequests[2].get('grant_type'), 'refresh_token');
+    assert.equal(tokenRequests[2].get('client_secret'), clientSecret);
   } finally {
     globalThis.fetch = originalFetch;
     for (const keyName of envKeys) {
