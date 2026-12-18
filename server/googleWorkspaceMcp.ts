@@ -103,7 +103,7 @@ export function getGoogleWorkspaceServiceTitle(rawUrl: string): string {
       'calendarmcp.googleapis.com': 'Google Calendar',
       'chatmcp.googleapis.com': 'Google Chat',
       'tasksmcp.googleapis.com': 'Google Tasks',
-      'people.googleapis.com': 'Google People',
+      'people.googleapis.com': 'Google Contacts',
     };
     return titles[host] || 'Google Workspace';
   } catch {
@@ -286,18 +286,28 @@ function extractApprovalRequest(result: Record<string, unknown>): GoogleWorkspac
 
   const [fieldName, rawField] = Object.entries(properties)[0];
   const field = asRecord(rawField);
-  const enumValues = Array.isArray(field?.enum)
-    ? field.enum.filter((value): value is string => typeof value === 'string')
-    : [];
-  const enumNames = Array.isArray(field?.enumNames)
-    ? field.enumNames.filter((value): value is string => typeof value === 'string')
-    : [];
-  const choices = enumValues.map((value, index) => ({
-    value,
-    label: enumNames[index] || value,
-  }));
+  let choices: GoogleWorkspaceApprovalChoice[] = [];
+  if (Array.isArray(field?.enum)) {
+    const enumNames = Array.isArray(field.enumNames)
+      ? field.enumNames.filter((value): value is string => typeof value === 'string')
+      : [];
+    choices = field.enum
+      .filter((value): value is string => typeof value === 'string')
+      .map((value, index) => ({
+        value,
+        label: enumNames[index] || value,
+      }));
+  } else if (Array.isArray(field?.oneOf)) {
+    choices = field.oneOf
+      .map((option) => asRecord(option))
+      .filter((option): option is Record<string, unknown> => Boolean(option) && typeof option.const === 'string')
+      .map((option) => ({
+        value: option.const as string,
+        label: stringValue(option.title) || option.const as string,
+      }));
+  }
 
-  if (fieldName !== 'approval_choice' || field?.type !== 'string' ||
+  if (fieldName !== 'approval_choice' || (field?.type !== 'string' && !Array.isArray(field?.oneOf)) ||
       !choices.some((choice) => choice.value === 'ALLOW_ONCE') ||
       !choices.some((choice) => choice.value === 'DENY_ONCE')) {
     throw new Error('Google Workspace returned an approval form that Jarvis cannot safely render.');
