@@ -6,7 +6,7 @@
 
 Google documents nine generally available service MCP servers: Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat, Tasks, and People API. Each product has its own remote MCP endpoint. Google's Universal Search MCP server is a separate Developer Preview and is not part of the initial production scope.
 
-The shared Google Workspace MCP, OAuth, and approval foundation is implemented in Jarvis. A shared service catalog and MCP Hub setup flow cover all nine generally available services. No Google account is connected yet, and live tool calls, account identity, and service-specific behavior remain to be validated.
+The shared Google Workspace MCP, OAuth, and approval foundation is implemented in Jarvis. A shared service catalog and MCP Hub setup flow cover all nine generally available services. Google Calendar and Gmail are connected and have passed core live tests on the Jarvis deployment: Calendar list/event reads and event creation; Gmail thread search, plain-text thread retrieval, draft creation, and sending an existing draft. The Google interactive approval prompt has not yet been triggered in a live test, and the remaining Workspace services still require service-specific validation.
 
 Documentation reviewed: 2026-12-18. Google may change endpoint behavior, tool definitions, OAuth requirements, or protocol versions; verify the official references again during implementation.
 
@@ -33,6 +33,17 @@ Implementation should extend the current architecture rather than create another
 - MCP Hub remains the operator surface for connecting services and inspecting connection state, discovered tools, and execution history.
 
 Google Workspace is represented as a **grouped integration in Jarvis**, composed of multiple Google-hosted remote MCP service connections. The OAuth Client ID and Client Secret are configured once in the shared Workspace profile and stored in the encrypted MCP registry. Each service still performs its own OAuth authorization, receives its own resource-bound token set, and has its own scopes. Do not reuse an access token across service endpoints. Connected service entries are grouped in MCP Hub, and their tool names are namespaced to avoid cross-service name collisions.
+
+## Theme-independent Calendar and Gmail WebUI
+
+Calendar and Gmail have dedicated agent-powered WebUI payload kinds: `calendar_dashboard` and `gmail_dashboard`. Both are registered in the shared `WEBUI_VIEW_REGISTRY`, rendered by `DynamicWebUiStage`, and opened from the homepage through the canonical dashboard shortcut registry. The views use Jarvis's semantic theme classes (`ui-surface`, `ui-subsurface`, `ui-control`, `ui-accent-soft`, and text/status tokens) rather than fixed theme colors, so they follow the active Jarvis theme without a separate LCARS-only implementation.
+
+- Calendar supports day, week, and month navigation, calendar selection, event details, safe Google Calendar links, and Jarvis Scheduler reminder prompts. Event reads are bounded to the requested date range and use Asia/Manila unless a returned event/calendar indicates otherwise. All-day dates remain date-only values.
+- Gmail supports Inbox, Sent, Drafts, search, paginated thread summaries, plain-text thread reading, attachment metadata, and links back to Gmail. Opening a thread does not mark it as read. Compose and reply actions prepare drafts only; sending remains an explicit separate request.
+- Dashboard interactions that need fresh data or a write action submit a new Jarvis agent prompt. They do not call Google APIs or carry OAuth tokens directly from the browser. Google approval challenges continue through Jarvis's trusted host-side approval flow.
+- The server normalizes dashboard payloads, bounds event/thread/message counts and plain-text body lengths, and accepts only HTTPS links on the expected Google Calendar/Gmail hosts. Email HTML and attachment bytes are never rendered.
+
+A unified Calendar/Gmail briefing can be added later on top of these views; it is not a separate MCP connection or token store.
 
 ## Architecture
 
@@ -256,18 +267,17 @@ A unified **Google Workspace** area can group its service connections and dashbo
    - Per-service token refresh and server-side token resolution; no Google bearer token in generic MCP headers.
    - Google stateless protocol, JSON/SSE parsing, service-qualified tool names, and trusted host-controlled form elicitation.
    - Tests cover protocol discovery, pagination, JSON/SSE responses, request-ID correlation, approval parsing/retry, and encrypted OAuth profile/secret persistence.
-2. **Calendar first — next live validation**
-   - Configure the Google Cloud project, AI-agent OAuth client, Calendar MCP service, and exact Jarvis callback URI.
-   - Save the shared Google OAuth client once in MCP Hub, then select Calendar from the Workspace service selector.
-   - Connect `https://calendarmcp.googleapis.com/mcp/v1`.
-   - Test tool discovery, scoped reads, event search, time-zone behavior, event creation/update, approval challenges, denial, and refresh.
-   - Add a basic Calendar view based only on verified MCP results.
+2. **Calendar — live pilot verified**
+   - Google Calendar MCP is connected; calendar enumeration, event reads, and event creation have been exercised on the personal calendar.
+   - Both the personal calendar and Philippines holidays calendar were read successfully.
+   - The theme-independent Calendar WebUI is implemented in this milestone with day/week/month navigation, calendar switching, event links, and Jarvis reminder prompts.
+   - Google approval challenges, denial, token refresh, and event update/cancellation still need explicit live acceptance tests.
 
-
-3. **Gmail**
-   - Add Gmail service authorization and search/read/thread workflows.
-   - Prepare drafts and test Google approval handling for sending and other governed actions.
-   - Add a safe message/thread view; never claim a message was sent without a completed tool result.
+3. **Gmail — live pilot verified**
+   - Gmail MCP is connected and all 30 service tools were discovered.
+   - Search threads, plain-text thread reading, draft creation, and sending an existing draft have been exercised successfully.
+   - The theme-independent Gmail WebUI is implemented in this milestone with Inbox/Sent/Drafts, search, pagination, plain-text thread reading, and draft-only compose/reply actions.
+   - The Google interactive approval prompt remains untested; do not treat a normal successful send as proof that an approval challenge was exercised.
 4. **Drive**
    - Add bounded search, metadata, content retrieval, and supported file preview/export workflows.
    - Apply scope, MIME type, size, and sharing safeguards.
