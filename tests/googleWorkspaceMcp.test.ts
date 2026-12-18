@@ -153,7 +153,7 @@ test('Google Workspace tool calls expose one-time approval choices without expos
     });
     assert.equal(result.approval?.question, 'Allow Jarvis to create this event?');
     assert.equal(result.approval?.message, '**Design review**\nTue · 10:00–10:30 AM');
-    assert.deepEqual(result.approval?.choices.map((choice) => choice.value), ['ALLOW_ONCE', 'DENY_ONCE']);
+    assert.deepEqual(result.approval?.choices.map((choice) => choice.value), ['ALLOW_ONCE', 'ALLOW_TOOL_ALWAYS', 'DENY_ONCE']);
     assert.equal(result.approval?.requestState, requestState);
   } finally {
     restore();
