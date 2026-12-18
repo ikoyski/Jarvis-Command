@@ -69,6 +69,7 @@ interface PendingGoogleWorkspaceApproval {
   requestState: string;
   requestKey: string;
   responseFieldName: string;
+  round: number;
   expiresAt: number;
   presentation: McpPendingApproval;
 }
@@ -2224,7 +2225,8 @@ export class McpHubManager {
     toolName: string,
     upstreamToolName: string,
     args: Record<string, unknown>,
-    request: GoogleWorkspaceApprovalRequest
+    request: GoogleWorkspaceApprovalRequest,
+    round = 1
   ): McpPendingApproval {
     const createdAt = Date.now();
     for (const [id, pending] of this.pendingGoogleWorkspaceApprovals) {
@@ -2255,6 +2257,7 @@ export class McpHubManager {
       requestState: request.requestState,
       requestKey: request.requestKey,
       responseFieldName: request.responseFieldName,
+      round,
       expiresAt: createdAt + 15 * 60 * 1000,
       presentation,
     });
@@ -2336,12 +2339,30 @@ export class McpHubManager {
     }
 
     if (callResult.approval) {
+      if (pending.round >= MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS) {
+        const result = {
+          message: `Google Workspace requested more than ${MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS} approval rounds. Jarvis stopped without submitting another response.`,
+        };
+        this.recordLog({
+          id: `tool-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          serverId: server.id,
+          toolName: pending.toolName,
+          args: pending.args,
+          result,
+          durationMs: Date.now() - started,
+          status: 'error',
+          timestamp: new Date().toISOString(),
+          stopAgent: true,
+        });
+        return { status: 'error', result };
+      }
       const nextApproval = this.createGoogleWorkspaceApproval(
         server,
         pending.toolName,
         pending.upstreamToolName,
         pending.args,
-        callResult.approval
+        callResult.approval,
+        pending.round + 1
       );
       return { status: 'pending', pendingApproval: nextApproval };
     }
@@ -2364,6 +2385,14 @@ export class McpHubManager {
       }
     }
     const isError = rawResult.isError === true;
+    const selectedValue = response.action === 'accept' ? response.value : undefined;
+    const status = !isError
+      ? 'completed'
+      : response.action === 'cancel'
+        ? 'cancelled'
+        : selectedValue === 'DENY_ONCE'
+          ? 'denied'
+          : 'error';
     this.recordLog({
       id: `tool-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
       serverId: server.id,
@@ -2373,8 +2402,9 @@ export class McpHubManager {
       durationMs: Date.now() - started,
       status: isError ? 'error' : 'ok',
       timestamp: new Date().toISOString(),
+      ...(isError && status === 'error' ? { stopAgent: true } : {}),
     });
-    return { status: 'completed', result: parsed };
+    return { status, result: parsed };
   }
 
   async callTool(
@@ -2404,6 +2434,7 @@ export class McpHubManager {
         status: 'error',
         timestamp: new Date().toISOString(),
       };
+      if (targetServer.googleWorkspace) errLog.stopAgent = true;
       this.recordLog(errLog);
       return { log: errLog, parsedJson: errLog.result };
     }
@@ -2510,6 +2541,7 @@ export class McpHubManager {
         durationMs: Date.now() - started,
         status: response.isError ? 'error' : 'ok',
         timestamp: new Date().toISOString(),
+        ...(targetServer.googleWorkspace && response.isError ? { stopAgent: true } : {}),
       };
       this.recordLog(log);
       return { log, parsedJson: parsed };
