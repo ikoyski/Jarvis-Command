@@ -86,13 +86,44 @@ function validateTimeZone(value: string): string {
   return timeZone;
 }
 
-function validateDueAt(value: string, now: number): string {
+function formatClockInTimeZone(timestamp: number, timeZone: string): {
+  localDate: string;
+  localTime: string;
+  utcOffset: string;
+  localTimestamp: string;
+} {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'longOffset',
+  }).formatToParts(new Date(timestamp));
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const localDate = String(values.year) + '-' + String(values.month) + '-' + String(values.day);
+  const localTime = String(values.hour) + ':' + String(values.minute) + ':' + String(values.second);
+  const rawOffset = String(values.timeZoneName || 'GMT');
+  const utcOffset = rawOffset.replace(/^GMT/, '') || '+00:00';
+  return { localDate, localTime, utcOffset, localTimestamp: localDate + 'T' + localTime + utcOffset };
+}
+
+function validateDueAt(value: string, now: number, timeZone = DEFAULT_TIME_ZONE): string {
   if (typeof value !== 'string' || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(value.trim())) {
     throw new Error('Provide a full ISO-8601 date and time with an explicit timezone offset.');
   }
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) throw new Error('The requested date and time is invalid.');
-  if (timestamp <= now) throw new Error('The requested date and time must be in the future.');
+  if (timestamp <= now) {
+    const current = formatClockInTimeZone(now, timeZone);
+    throw new Error(
+      'The requested date and time must be in the future. Current scheduler time is ' +
+      current.localTimestamp + ' (' + timeZone + '; UTC ' + new Date(now).toISOString() + ').'
+    );
+  }
   return new Date(timestamp).toISOString();
 }
 
@@ -244,6 +275,27 @@ export class SchedulerService {
 
   get timeZone(): string {
     return this.configuredTimeZone;
+  }
+
+  getCurrentDateTime(): {
+    epochMilliseconds: number;
+    utcTimestamp: string;
+    timeZone: string;
+    localDate: string;
+    localTime: string;
+    utcOffset: string;
+    localTimestamp: string;
+    serverTimeZone: string;
+  } {
+    const now = this.clock();
+    const local = formatClockInTimeZone(now, this.configuredTimeZone);
+    return {
+      epochMilliseconds: now,
+      utcTimestamp: new Date(now).toISOString(),
+      timeZone: this.configuredTimeZone,
+      ...local,
+      serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown',
+    };
   }
 
   setHomeAssistantActionExecutor(
@@ -576,7 +628,7 @@ export class SchedulerService {
         recurrence = validateRecurrence(input.recurrence!);
         dueAt = calculateNextOccurrence(now, recurrence, timeZone).toISOString();
       } else {
-        dueAt = validateDueAt(input.dueAt!, now);
+        dueAt = validateDueAt(input.dueAt!, now, timeZone);
       }
       const entry: SchedulerEntry = {
         id: crypto.randomUUID(),
@@ -620,8 +672,9 @@ export class SchedulerService {
         throw new Error('Only alarms and reminders can be rescheduled. Use scheduler_extend_timer for a timer.');
       }
       if (schedule.status !== 'scheduled') throw new Error('Only a pending schedule can be rescheduled.');
-      schedule.dueAt = validateDueAt(dueAt, this.clock());
-      schedule.updatedAt = new Date(this.clock()).toISOString();
+      const now = this.clock();
+      schedule.dueAt = validateDueAt(dueAt, now, schedule.timeZone);
+      schedule.updatedAt = new Date(now).toISOString();
       await this.persist();
       return clone(schedule);
     });
@@ -847,6 +900,18 @@ export function registerSchedulerTools(
   service: SchedulerService,
   validateHomeAssistantTarget: (entityId: string) => Promise<void>
 ): void {
+  server.registerTool(
+    'system_get_current_datetime',
+    {
+      description: 'Read the authoritative current date and time directly from the Jarvis server runtime clock. Returns the UTC timestamp, configured Scheduler timezone, local date/time with UTC offset, and server/container timezone. Use this instead of model knowledge or web search whenever the current time is requested or relative calendar terms such as today or tomorrow must be resolved.',
+      inputSchema: {},
+    },
+    async () => {
+      try { return toolSuccess(service.getCurrentDateTime()); }
+      catch (error) { return toolError(error); }
+    }
+  );
+
   server.registerTool(
     'scheduler_create_timer',
     {

@@ -48,6 +48,23 @@ test('recurring schedules use the selected timezone across daylight-saving trans
   assert.equal(next.toISOString(), '2026-03-08T13:15:00.000Z');
 });
 
+test('runtime clock exposes the Scheduler timezone and past-time errors include the actual clock', async () => {
+  await withScheduler(async (service) => {
+    const clock = service.getCurrentDateTime();
+    assert.equal(clock.utcTimestamp, '2026-12-18T01:00:00.000Z');
+    assert.equal(clock.timeZone, 'Asia/Manila');
+    assert.equal(clock.localDate, '2026-12-18');
+    assert.equal(clock.localTime, '09:00:00');
+    assert.equal(clock.utcOffset, '+08:00');
+    assert.equal(clock.localTimestamp, '2026-12-18T09:00:00+08:00');
+
+    await assert.rejects(
+      service.createAlarm({ dueAt: '2026-12-18T08:59:00+08:00' }),
+      /Current scheduler time is 2026-12-18T09:00:00\+08:00.*UTC 2026-12-18T01:00:00\.000Z/
+    );
+  }, Date.parse('2026-12-18T01:00:00.000Z'));
+});
+
 test('timers persist across service restarts and produce an acknowledged notification when due', async () => {
   await withScheduler(async (service, dataDir) => {
     const created = await service.createTimer(30, 'Tea break');
