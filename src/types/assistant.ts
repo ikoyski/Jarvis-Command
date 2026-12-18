@@ -57,7 +57,7 @@ export interface McpPendingApproval {
   choices: McpApprovalChoice[];
   createdAt: string;
   expiresAt: string;
-  status: 'pending' | 'completed' | 'denied' | 'cancelled' | 'error';
+  status: 'pending' | 'continued' | 'completed' | 'denied' | 'cancelled' | 'error';
   resultText?: string;
 }
 
