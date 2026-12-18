@@ -184,7 +184,7 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
         </div>
       </header>
 
-      {status && <div role="status" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-status-ok-box px-3 py-2 text-xs">{status}</div>}
+      {status && <div role="status" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-border ui-subsurface px-3 py-2 text-xs">{status}</div>}
       {error && <div role="alert" className="mx-4 sm:mx-6 mt-3 rounded-lg border ui-status-error-box px-3 py-2 text-xs">{error}</div>}
 
       {showCompose && (
