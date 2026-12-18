@@ -166,7 +166,7 @@ Google's current guide documents the `2026-07-28` MCP protocol version for the e
 
 **Implemented compatibility foundation:**
 
-- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and HTTP routing headers, calls `server/discover` with empty params, paginates `tools/list`, and sends protocol version, client identity, and elicitation capability metadata with `tools/list` and `tools/call`. `Mcp-Method` mirrors each JSON-RPC method, and `Mcp-Name` mirrors a named tool call.
+- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and HTTP routing headers, paginates `tools/list`, and sends protocol version, client identity, and elicitation capability metadata with `server/discover`, `tools/list`, and `tools/call`. Although Google's guide shows empty `server/discover` params, the live Calendar endpoint returned a missing/invalid metadata error when Jarvis sent that shape; Jarvis therefore includes the same `_meta` block during discovery as a compatibility measure. `Mcp-Method` mirrors each JSON-RPC method, and `Mcp-Name` mirrors a named tool call.
 - The stateless transport accepts JSON and SSE responses and correlates each JSON-RPC response with its request ID.
 - The client detects and validates form-mode `InputRequiredResult` challenges, keeps opaque `requestState` server-side, and retries with the same tool name and exact arguments plus the user's exact selected `inputResponses`.
 - Jarvis renders approval cards through its trusted chat UI; approval IDs are short-lived and one-use. The model cannot approve or change a pending request. Denial, cancellation, expiry, tool errors, and repeated approval rounds stop the model's action loop.
