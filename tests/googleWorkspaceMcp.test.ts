@@ -103,14 +103,12 @@ test('Google Workspace discovery uses server/discover then paginated tools/list 
     assert.deepEqual(result.tools.map((tool) => tool.name), ['list_events', 'create_event']);
     assert.equal(requests.length, 3);
     assert.equal(requests[0].body.method, 'server/discover');
-    const discoveryParams = requests[0].body.params as Record<string, unknown>;
-    const discoveryMeta = discoveryParams._meta as Record<string, unknown>;
-    assert.equal(discoveryMeta['io.modelcontextprotocol/protocolVersion'], '2026-07-28');
-    assert.deepEqual(discoveryMeta['io.modelcontextprotocol/clientCapabilities'], { elicitation: { form: {} } });
-    assert.deepEqual(discoveryMeta['io.modelcontextprotocol/clientInfo'], {
-      name: 'Jarvis Command',
-      version: '1.0.0',
-    });
+    assert.deepEqual(requests[0].body.params, {});
+    const discoveryHeaders = new Headers(requests[0].init.headers);
+    assert.equal(discoveryHeaders.get('Mcp-Protocol-Version'), '2026-07-28');
+    assert.equal(discoveryHeaders.get('Mcp-Method'), 'server/discover');
+    assert.equal(discoveryHeaders.get('Mcp-Name'), null);
+
     assert.equal(requests[1].body.method, 'tools/list');
     assert.equal(requests[2].body.method, 'tools/list');
 
@@ -121,8 +119,13 @@ test('Google Workspace discovery uses server/discover then paginated tools/list 
 
     const headers = new Headers(requests[1].init.headers);
     assert.equal(headers.get('Authorization'), 'Bearer test-access-token');
-    assert.equal(headers.get('MCP-Protocol-Version'), '2026-07-28');
+    assert.equal(headers.get('Mcp-Protocol-Version'), '2026-07-28');
+    assert.equal(headers.get('Mcp-Method'), 'tools/list');
+    assert.equal(headers.get('Mcp-Name'), null);
     assert.equal(headers.get('Accept-Language'), 'en-PH, en;q=0.9');
+
+    const listMeta = (requests[1].body.params as Record<string, unknown>)._meta as Record<string, unknown>;
+    assert.equal(listMeta['io.modelcontextprotocol/protocolVersion'], headers.get('Mcp-Protocol-Version'));
   } finally {
     restore();
   }
@@ -133,8 +136,12 @@ test('Google Workspace tool calls preserve exact approval choices while keeping 
   const restore = withFetch((_url, init) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     assert.equal(body.method, 'tools/call');
+    const requestHeaders = new Headers(init.headers);
+    assert.equal(requestHeaders.get('Mcp-Method'), 'tools/call');
+    assert.equal(requestHeaders.get('Mcp-Name'), 'create_event');
+    assert.equal(requestHeaders.get('Mcp-Protocol-Version'), '2026-07-28');
     const params = body.params as Record<string, unknown>;
-    assert.equal(params.name, 'create_event');
+    assert.equal(params.name, requestHeaders.get('Mcp-Name'));
     assert.deepEqual(params.arguments, { calendarId: 'primary', summary: 'Design review' });
     assert.ok((params._meta as Record<string, unknown>)['io.modelcontextprotocol/clientCapabilities']);
     return jsonResponse({

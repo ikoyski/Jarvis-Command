@@ -162,11 +162,11 @@ If this project is later made available to users beyond the intended single-acco
 
 Google Workspace MCP servers use stateless Streamable HTTP. The primary endpoint requires support for Google's current MCP form-elicitation flow. This is not equivalent to the existing generic remote MCP happy path.
 
-Google's current guide documents the `2026-07-28` MCP protocol version for the elicitation exchange. Its requests require, at minimum, the documented JSON/SSE-compatible Accept header, bearer authorization, JSON content type, the MCP protocol-version header, and an `Accept-Language` preference when localized approval text is desired. The transport must correctly accept both JSON and Server-Sent Events response bodies.
+Google's current guide documents the `2026-07-28` MCP protocol version for the elicitation exchange. Every POST request includes bearer authorization, JSON content type, the JSON/SSE-compatible Accept header, `Mcp-Protocol-Version`, and `Mcp-Method` matching the JSON-RPC body method. Requests that identify a named tool also include `Mcp-Name` matching `params.name`. Include `Accept-Language` when localized approval text is desired. These routing headers must mirror the JSON-RPC body or Google rejects the request with a header-mismatch error. The transport must correctly accept both JSON and Server-Sent Events response bodies.
 
 **Implemented compatibility foundation:**
 
-- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and required request headers, calls `server/discover`, paginates `tools/list`, and sends protocol version, client identity, and elicitation capability metadata in every request, including `server/discover`, `tools/list`, and `tools/call`.
+- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and HTTP routing headers, calls `server/discover` with empty params, paginates `tools/list`, and sends protocol version, client identity, and elicitation capability metadata with `tools/list` and `tools/call`. `Mcp-Method` mirrors each JSON-RPC method, and `Mcp-Name` mirrors a named tool call.
 - The stateless transport accepts JSON and SSE responses and correlates each JSON-RPC response with its request ID.
 - The client detects and validates form-mode `InputRequiredResult` challenges, keeps opaque `requestState` server-side, and retries with the same tool name and exact arguments plus the user's exact selected `inputResponses`.
 - Jarvis renders approval cards through its trusted chat UI; approval IDs are short-lived and one-use. The model cannot approve or change a pending request. Denial, cancellation, expiry, tool errors, and repeated approval rounds stop the model's action loop.
