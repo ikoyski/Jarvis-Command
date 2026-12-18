@@ -2287,7 +2287,7 @@ export class McpHubManager {
       throw new Error('The Google Workspace MCP connection is no longer available.');
     }
     const bearerHeader = server.customHeaders?.Authorization || '';
-    const accessToken = bearerHeader.replace(/^Bearer\\s+/i, '').trim();
+    const accessToken = bearerHeader.replace(/^Bearer\s+/i, '').trim();
     if (!accessToken) {
       this.pendingGoogleWorkspaceApprovals.delete(approvalId);
       throw new Error('The Google Workspace OAuth session is unavailable. Reconnect the Workspace service.');
@@ -2353,7 +2353,7 @@ export class McpHubManager {
     const joined = responseContent
       .filter((item) => item.type === 'text' && typeof item.text === 'string')
       .map((item) => item.text as string)
-      .join('\\n');
+      .join('\n');
     let parsed: unknown = asRecord(rawResult.structuredContent) || rawResult;
     if (joined) {
       parsed = joined;
@@ -2427,7 +2427,7 @@ export class McpHubManager {
       };
       if (targetServer.googleWorkspace && targetServer.url) {
         const bearerHeader = targetServer.customHeaders?.Authorization || '';
-        const accessToken = bearerHeader.replace(/^Bearer\\s+/i, '').trim();
+        const accessToken = bearerHeader.replace(/^Bearer\s+/i, '').trim();
         if (!accessToken) throw new Error('The Google Workspace OAuth access token is unavailable.');
         const workspaceCall = await callGoogleWorkspaceMcpTool(
           targetServer.url,
@@ -2492,11 +2492,13 @@ export class McpHubManager {
             .map((c: { text: string }) => c.text)
         : [];
       const joined = textParts.join('\n');
-      let parsed: unknown = joined;
-      try {
-        parsed = JSON.parse(joined);
-      } catch {
-        // Keep plain text when not JSON
+      let parsed: unknown = asRecord(response.structuredContent) || joined;
+      if (joined) {
+        try {
+          parsed = JSON.parse(joined);
+        } catch {
+          // Keep the structured result or plain text when the content is not JSON.
+        }
       }
 
       const log: ToolExecutionLog = {
