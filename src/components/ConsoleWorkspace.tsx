@@ -116,6 +116,7 @@ interface ConsoleWorkspaceProps {
   onSendPrompt: (text: string) => void;
   onUnlockAudio: () => void;
   onSpeakMessage: (text: string) => void;
+  onRespondMcpApproval: (messageId: string, approvalId: string, choiceValue: string | null) => Promise<void>;
   activeWebUi: WebUiPayload | null;
   webUiTabs: WebUiTab[];
   activeWebUiTabId: string;
@@ -169,6 +170,7 @@ export function ConsoleWorkspace({
   onSendPrompt,
   onUnlockAudio,
   onSpeakMessage,
+  onRespondMcpApproval,
   activeWebUi,
   webUiTabs,
   activeWebUiTabId,
@@ -188,6 +190,8 @@ export function ConsoleWorkspace({
 
   const workspaceContainerRef = useRef<HTMLDivElement | null>(null);
   const [hasWideWorkspace, setHasWideWorkspace] = useState(false);
+  const [approvalActions, setApprovalActions] = useState<Record<string, boolean>>({});
+  const [approvalErrors, setApprovalErrors] = useState<Record<string, string>>({});
   const isWideDesktopSidebar = webUiLayout === 'wide' && hasWideWorkspace;
   const shouldExpandWideJarvis = isWideDesktopSidebar || isWideJarvisExpanded;
 
@@ -218,6 +222,25 @@ export function ConsoleWorkspace({
     e.preventDefault();
     onUnlockAudio();
     onSendPrompt(inputText);
+  };
+
+  const handleMcpApprovalResponse = async (
+    messageId: string,
+    approvalId: string,
+    choiceValue: string | null
+  ) => {
+    setApprovalActions((current) => ({ ...current, [approvalId]: true }));
+    setApprovalErrors((current) => ({ ...current, [approvalId]: '' }));
+    try {
+      await onRespondMcpApproval(messageId, approvalId, choiceValue);
+    } catch (error) {
+      setApprovalErrors((current) => ({
+        ...current,
+        [approvalId]: error instanceof Error ? error.message : 'Unable to submit this approval.',
+      }));
+    } finally {
+      setApprovalActions((current) => ({ ...current, [approvalId]: false }));
+    }
   };
 
   return (
@@ -453,6 +476,81 @@ export function ConsoleWorkspace({
                   </div>
                 )}
 
+                {msg.role === 'assistant' && msg.toolCalls.some((tc) => tc.pendingApproval) && (
+                  <div className="ml-2 max-w-2xl space-y-3">
+                    {msg.toolCalls.filter((tc) => tc.pendingApproval).map((tc) => {
+                      const approval = tc.pendingApproval!;
+                      const busy = Boolean(approvalActions[approval.id]);
+                      const error = approvalErrors[approval.id];
+                      const expiry = new Date(approval.expiresAt).toLocaleString();
+                      const completed = approval.status === 'completed';
+                      return (
+                        <section
+                          key={approval.id}
+                          className="rounded-xl border ui-border ui-subsurface p-4 space-y-3"
+                          aria-live="polite"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold ui-accent-text">{approval.serviceTitle}</p>
+                              <p className="text-[11px] ui-text-muted mt-0.5">
+                                {approval.serverName} · {approval.toolName}
+                              </p>
+                            </div>
+                            <span className="text-[10px] uppercase tracking-wide ui-text-muted">
+                              {approval.status === 'pending' ? 'Approval required' : approval.status}
+                            </span>
+                          </div>
+                          <div className="rounded-lg border ui-border px-3 py-2.5 space-y-2">
+                            <p className="text-xs ui-text-secondary whitespace-pre-wrap">{renderMessageText(approval.message)}</p>
+                            <p className="text-sm font-semibold ui-text-primary">{approval.question}</p>
+                            {approval.status === 'pending' ? (
+                              <div className="flex flex-wrap gap-2 pt-1">
+                                {approval.choices.map((choice) => (
+                                  <button
+                                    key={choice.value}
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleMcpApprovalResponse(msg.id, approval.id, choice.value)}
+                                    className="rounded-lg border ui-accent-soft px-3 py-2 text-xs font-medium disabled:opacity-50"
+                                  >
+                                    {busy ? 'Submitting…' : choice.label}
+                                  </button>
+                                ))}
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleMcpApprovalResponse(msg.id, approval.id, null)}
+                                  className="rounded-lg border ui-control px-3 py-2 text-xs font-medium disabled:opacity-50"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-xs ui-text-secondary">
+                                {completed
+                                  ? 'Google Workspace completed the approved request.'
+                                  : approval.status === 'denied'
+                                    ? 'The request was declined. No action was performed.'
+                                    : approval.status === 'cancelled'
+                                      ? 'The approval was cancelled.'
+                                      : 'This approval is no longer active.'}
+                              </p>
+                            )}
+                          </div>
+                          {approval.status === 'pending' && (
+                            <p className="text-[10px] ui-text-muted">This approval expires {expiry}. Only the decision selected here is sent to Google.</p>
+                          )}
+                          {approval.resultText && (
+                            <pre className="text-[11px] ui-text-secondary whitespace-pre-wrap break-words">{approval.resultText}</pre>
+                          )}
+                          {error && <p className="text-xs ui-status-error" role="alert">{error}</p>}
+                        </section>
+                      );
+                    })}
+                  </div>
+                )}
+
                 {msg.toolCalls.length > 0 && (
                   <div className="space-y-1">
                     {msg.toolCalls.map((tc) => (
@@ -461,7 +559,7 @@ export function ConsoleWorkspace({
                         className="text-[11px] font-mono ui-text-muted flex items-center justify-between px-3 py-1.5 rounded-md ui-subsurface border"
                       >
                         <span className="truncate">
-                          {tc.toolName} · {tc.serverId}
+                          {tc.toolName} · {tc.serverId}{tc.status === 'pending' ? ' · approval pending' : ''}
                         </span>
                         <span className="tabular-nums ui-text-muted shrink-0 ml-2">
                           {tc.durationMs} ms
