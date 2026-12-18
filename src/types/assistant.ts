@@ -228,6 +228,7 @@ export interface GmailThreadDetail {
   id: string;
   subject: string;
   messages: GmailMessageDetail[];
+  viewUrl?: string;
 }
 
 export type WebUiPayload =
