@@ -536,7 +536,9 @@ export function ConsoleWorkspace({
                                       ? 'The request was declined. No action was performed.'
                                       : approval.status === 'cancelled'
                                         ? 'The approval was cancelled.'
-                                        : 'This approval is no longer active.'}
+                                        : approval.status === 'error'
+                                          ? 'Google Workspace could not complete this request.'
+                                          : 'This approval is no longer active.'}
                               </p>
                             )}
                           </div>
