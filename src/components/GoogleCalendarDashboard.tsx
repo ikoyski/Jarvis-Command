@@ -101,6 +101,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
     description: '',
   });
   const [isBusy, setIsBusy] = useState(false);
+  const [approvalPending, setApprovalPending] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -179,7 +180,8 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
         ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
       });
       if (approvalRequired(raw)) {
-        setStatus('Google requested approval. Review the approval card in the Jarvis chat; do not submit this event again.');
+        setApprovalPending(true);
+        setStatus('Google requested approval. Review the approval card in the Jarvis chat. Event creation is paused to prevent a duplicate.');
         return;
       }
       setStatus('Calendar event created.');
@@ -236,7 +238,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
               {draft.description && <p className="text-xs ui-text-secondary whitespace-pre-wrap">{draft.description}</p>}
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => setReview(false)} disabled={isBusy} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Back to edit</button>
-                <button type="button" onClick={() => void createEvent()} disabled={isBusy} className="rounded-lg border ui-accent-soft px-3 py-2 text-xs font-semibold disabled:opacity-50">{isBusy ? 'Creating…' : 'Create event'}</button>
+                <button type="button" onClick={() => void createEvent()} disabled={isBusy || approvalPending} className="rounded-lg border ui-accent-soft px-3 py-2 text-xs font-semibold disabled:opacity-50">{approvalPending ? 'Approval pending' : isBusy ? 'Creating…' : 'Create event'}</button>
               </div>
               <p className="text-[11px] ui-text-muted">The event is created only after you confirm here. Google may request an additional approval in the Jarvis chat.</p>
             </div>
