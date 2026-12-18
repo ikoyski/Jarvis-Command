@@ -33,6 +33,7 @@ import {
 } from './types/providers.ts';
 import { deriveSystemTelemetry } from './types/telemetry.ts';
 import { HOME_WEBUI_TAB, addOrUpdateWebUiTab, closeWebUiTab, getWebUiTabId, type WebUiTab } from './webui/tabs.ts';
+import { parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from './webui/googleWorkspace.ts';
 import type { DirectDashboardId } from './webui/registry.ts';
 import type { SentinelUiEvent } from './types/sentinel.ts';
 import type {
@@ -634,6 +635,7 @@ export default function App() {
     });
     const data = (await res.json()) as {
       parsedJson?: unknown;
+      log?: ToolExecutionLog;
       homeEntities?: HomeEntity[];
       recentLogs?: ToolExecutionLog[];
       error?: string;
@@ -641,7 +643,61 @@ export default function App() {
     if (data.homeEntities) setHomeEntities(data.homeEntities);
     if (data.recentLogs) setRecentLogs(data.recentLogs);
     if (!res.ok) throw new Error(data.error || 'MCP call failed');
+
+    if (data.log?.pendingApproval) {
+      const approval = data.log;
+      setMessages((previous) => [...previous, {
+        id: 'msg-' + Date.now() + '-workspace-approval-' + approval.pendingApproval!.id,
+        role: 'assistant',
+        text: 'Google Workspace needs your approval. Review the approval card in the Jarvis chat before continuing.',
+        timestamp: new Date().toISOString(),
+        toolCalls: [approval],
+      }]);
+      return data.parsedJson || { approvalRequired: true };
+    }
+
+    if (data.log?.status === 'error') {
+      const result = data.log.result && typeof data.log.result === 'object'
+        ? data.log.result as Record<string, unknown>
+        : {};
+      throw new Error(typeof result.error === 'string' ? result.error : 'The connected MCP tool returned an error.');
+    }
     return data.parsedJson;
+  };
+
+  const handleCallGoogleWorkspaceTool = async (
+    serviceId: GoogleWorkspaceDashboardService,
+    upstreamToolName: string,
+    args: Record<string, unknown>
+  ): Promise<unknown> => {
+    const hostByService: Record<GoogleWorkspaceDashboardService, string> = {
+      calendar: 'calendarmcp.googleapis.com',
+      gmail: 'gmailmcp.googleapis.com',
+      drive: 'drivemcp.googleapis.com',
+    };
+    const safeToolName = upstreamToolName.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const prefix = 'gws_' + serviceId + '_' + safeToolName + '_';
+    const findTool = (availableServers: McpServerSummary[]) => {
+      const server = availableServers.find((candidate) =>
+        candidate.status === 'connected' && candidate.url?.includes(hostByService[serviceId])
+      );
+      return server?.tools?.find((tool) => tool.name.startsWith(prefix));
+    };
+
+    let tool = findTool(servers);
+    if (!tool) {
+      const response = await fetch('/api/mcp/servers');
+      const data = (await response.json()) as { servers?: McpServerSummary[]; error?: string };
+      if (!response.ok) throw new Error(data.error || 'Unable to load connected Google Workspace tools.');
+      const availableServers = Array.isArray(data.servers) ? data.servers : [];
+      setServers(availableServers);
+      tool = findTool(availableServers);
+    }
+
+    if (!tool) {
+      throw new Error('The Google ' + serviceId + ' MCP tool "' + upstreamToolName + '" is not available. Check that this Workspace service is connected in MCP Hub.');
+    }
+    return handleCallMcpTool(tool.name, args);
   };
 
   const handleRespondMcpApproval = async (
@@ -753,6 +809,31 @@ export default function App() {
   const handleOpenDirectDashboard = async (dashboardId: DirectDashboardId) => {
     setErrorBanner(null);
     try {
+      const unpack = (value: unknown): Record<string, unknown> => {
+        let parsed = value;
+        if (typeof parsed === 'string') {
+          try { parsed = JSON.parse(parsed) as unknown; } catch { return {}; }
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const record = parsed as Record<string, unknown>;
+        const nested = record.structuredContent ?? record.result ?? record.data;
+        return nested && typeof nested === 'object' && !Array.isArray(nested)
+          ? nested as Record<string, unknown>
+          : record;
+      };
+      const rows = (value: unknown, ...keys: string[]): unknown[] => {
+        const record = unpack(value);
+        for (const key of keys) if (Array.isArray(record[key])) return record[key] as unknown[];
+        return [];
+      };
+      const localDateTime = (value: Date, timeZone: string): string => {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+        }).formatToParts(value);
+        const fields = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+        return fields.year + '-' + fields.month + '-' + fields.day + 'T' + fields.hour + ':' + fields.minute + ':' + fields.second;
+      };
       let payload: WebUiPayload;
       let dashboardTitle: string;
 
@@ -793,6 +874,75 @@ export default function App() {
           totalPowerWatts,
           connectionMode: inventory.connectionMode === 'live-ha' ? 'live-ha' : 'local-mcp-bridge',
         };
+      } else if (dashboardId === 'calendar') {
+        dashboardTitle = 'Google Calendar';
+        const timeZone = 'Asia/Manila';
+        const calendarsResult = await handleCallGoogleWorkspaceTool('calendar', 'list_calendars', { pageSize: 20 });
+        const calendars = rows(calendarsResult, 'calendars', 'items');
+        const primaryCalendar = calendars.map((item) => item && typeof item === 'object' ? item as Record<string, unknown> : {})
+          .find((calendar) => calendar.primary === true) || calendars[0];
+        const selectedCalendarId = primaryCalendar && typeof primaryCalendar === 'object'
+          ? String((primaryCalendar as Record<string, unknown>).id || (primaryCalendar as Record<string, unknown>).calendarId || 'primary')
+          : 'primary';
+        const now = new Date();
+        const rangeEndDate = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const startTime = localDateTime(now, timeZone);
+        const endTime = localDateTime(rangeEndDate, timeZone);
+        const eventsResult = await handleCallGoogleWorkspaceTool('calendar', 'list_events', {
+          calendarId: selectedCalendarId,
+          pageSize: 30,
+          startTime,
+          endTime,
+          timeZone,
+          orderBy: 'startTime',
+        });
+        const calendarPayload = parseGoogleWorkspaceDashboard('calendar_dashboard', dashboardTitle, 'Upcoming events', {
+          calendars,
+          events: rows(eventsResult, 'events', 'items'),
+          selectedCalendarId,
+          rangeStart: startTime.slice(0, 10),
+          rangeEnd: endTime.slice(0, 10),
+          timeZone,
+          view: 'week',
+        });
+        if (!calendarPayload || calendarPayload.kind !== 'calendar_dashboard') {
+          throw new Error('Google Calendar returned an unexpected event list.');
+        }
+        payload = calendarPayload;
+      } else if (dashboardId === 'gmail') {
+        dashboardTitle = 'Gmail';
+        const inboxResult = await handleCallGoogleWorkspaceTool('gmail', 'search_threads', {
+          query: 'in:inbox',
+          pageSize: 12,
+          view: 'THREAD_VIEW_SUMMARY',
+        });
+        const inboxRecord = unpack(inboxResult);
+        const gmailPayload = parseGoogleWorkspaceDashboard('gmail_dashboard', dashboardTitle, 'Recent inbox messages', {
+          ...inboxRecord,
+          folder: 'inbox',
+          messages: rows(inboxResult, 'threads', 'messages'),
+        });
+        if (!gmailPayload || gmailPayload.kind !== 'gmail_dashboard') {
+          throw new Error('Gmail returned an unexpected inbox response.');
+        }
+        payload = gmailPayload;
+      } else if (dashboardId === 'drive') {
+        dashboardTitle = 'Google Drive';
+        const filesResult = await handleCallGoogleWorkspaceTool('drive', 'list_recent_files', {
+          pageSize: 10,
+          orderBy: 'recency',
+          excludeContentSnippets: true,
+        });
+        const driveRecord = unpack(filesResult);
+        const drivePayload = parseGoogleWorkspaceDashboard('drive_dashboard', dashboardTitle, 'Recent files', {
+          ...driveRecord,
+          view: 'recent',
+          files: rows(filesResult, 'files', 'items', 'results'),
+        });
+        if (!drivePayload || drivePayload.kind !== 'drive_dashboard') {
+          throw new Error('Google Drive returned an unexpected file list.');
+        }
+        payload = drivePayload;
       } else {
         dashboardTitle = 'Host Telemetry Dashboard';
         const result = await handleCallMcpTool('system_runtime_metrics', {});
@@ -985,6 +1135,7 @@ export default function App() {
           onCloseWebUiTab={handleCloseWebUiTab}
           onSelectWebUi={handleSelectWebUi}
           onOpenDashboard={handleOpenDirectDashboard}
+          onCallWorkspaceTool={handleCallGoogleWorkspaceTool}
           onCloseActiveWebUi={handleCloseActiveWebUi}
           homeEntities={homeEntities}
           onControlHomeEntity={handleControlHomeEntity}
