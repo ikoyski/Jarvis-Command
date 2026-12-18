@@ -148,7 +148,7 @@ export function GmailDashboard({ data, onSendPrompt }: GmailDashboardProps) {
               <button type="button" onClick={() => onSendPrompt('Create a Gmail reply draft to conversation thread ID "' + selectedThread.id + '". Use the latest message as the reply context, ask me for the reply content if it is not supplied, and save a draft only. Do not send the reply.')} className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
                 <PenLine className="w-3.5 h-3.5" /> Reply as draft
               </button>
-              {selectedThreadSummary?.viewUrl && <a href={selectedThreadSummary.viewUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Open in Gmail <ExternalLink className="w-3 h-3" /></a>}
+              {(selectedThread.viewUrl || selectedThreadSummary?.viewUrl) && <a href={selectedThread.viewUrl || selectedThreadSummary?.viewUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Open in Gmail <ExternalLink className="w-3 h-3" /></a>}
             </div>
           </div>
 
