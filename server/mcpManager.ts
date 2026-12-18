@@ -2438,7 +2438,7 @@ export class McpHubManager {
         status: 'error',
         timestamp: new Date().toISOString(),
       };
-      if (targetServer.googleWorkspace) errLog.stopAgent = true;
+      if (targetServer?.googleWorkspace) errLog.stopAgent = true;
       this.recordLog(errLog);
       return { log: errLog, parsedJson: errLog.result };
     }
