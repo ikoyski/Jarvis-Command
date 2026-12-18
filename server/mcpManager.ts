@@ -36,6 +36,12 @@ import type {
 const WORKSPACE_ROOT = path.resolve(process.cwd());
 const MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS = 3;
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
 interface PendingHomeAssistantControl {
   entityId: string;
   entityName: string;
@@ -2455,11 +2461,7 @@ export class McpHubManager {
       }
 
       browserTransportAttempted = targetServer.id === 'playwright-browser';
-      let response: {
-        content?: Array<{ type?: string; text?: string }>;
-        isError?: boolean;
-        structuredContent?: unknown;
-      };
+      let response: unknown;
       if (targetServer.googleWorkspace && targetServer.url) {
         const bearerHeader = targetServer.customHeaders?.Authorization || '';
         const accessToken = bearerHeader.replace(/^Bearer\s+/i, '').trim();
@@ -2521,13 +2523,14 @@ export class McpHubManager {
         });
       }
 
-      const textParts = Array.isArray(response.content)
-        ? response.content
-            .filter((c: { type?: string; text?: string }) => c.type === 'text' && typeof c.text === 'string')
-            .map((c: { text: string }) => c.text)
-        : [];
+      const responseRecord = asRecord(response) || {};
+      const responseContent = Array.isArray(responseRecord.content) ? responseRecord.content : [];
+      const textParts = responseContent.flatMap((item) => {
+        const entry = asRecord(item);
+        return entry?.type === 'text' && typeof entry.text === 'string' ? [entry.text] : [];
+      });
       const joined = textParts.join('\n');
-      let parsed: unknown = asRecord(response.structuredContent) || joined;
+      let parsed: unknown = asRecord(responseRecord.structuredContent) || joined;
       if (joined) {
         try {
           parsed = JSON.parse(joined);
@@ -2543,9 +2546,9 @@ export class McpHubManager {
         args,
         result: parsed,
         durationMs: Date.now() - started,
-        status: response.isError ? 'error' : 'ok',
+        status: responseRecord.isError === true ? 'error' : 'ok',
         timestamp: new Date().toISOString(),
-        ...(targetServer.googleWorkspace && response.isError ? { stopAgent: true } : {}),
+        ...(targetServer.googleWorkspace && responseRecord.isError === true ? { stopAgent: true } : {}),
       };
       this.recordLog(log);
       return { log, parsedJson: parsed };
