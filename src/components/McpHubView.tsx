@@ -528,7 +528,7 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
                 href="https://pages.ikoyski.top/Jarvis-Command/privacy/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex text-[11px] ui-accent-text underline underline-offset-2 hover:opacity-80"
+                className="inline-flex text-[11px] ui-text-secondary underline underline-offset-2 hover:opacity-80"
               >
                 Read the Jarvis Command Privacy Policy ↗
               </a>
