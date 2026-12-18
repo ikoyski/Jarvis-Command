@@ -355,9 +355,9 @@ export class JarvisOAuthManager {
     return this.getSession(sessionId) !== undefined;
   }
 
-  getConnections(sessionId: string): OAuthMcpConnection[] {
+  getConnections(sessionId: string): Array<Omit<OAuthMcpConnection, 'clientSecret'>> {
     this.requireSession(sessionId);
-    return [...this.connections.values()];
+    return [...this.connections.values()].map(({ clientSecret: _clientSecret, ...connection }) => connection);
   }
 
   getRemoteMcpServers(): PersistedRemoteMcpServer[] {
@@ -550,7 +550,7 @@ export class JarvisOAuthManager {
     code: string,
     state: string,
     responseIssuer?: string
-  ): Promise<OAuthMcpConnection> {
+  ): Promise<Omit<OAuthMcpConnection, 'clientSecret'>> {
     const session = this.requireSession(sessionId);
     const pending = this.takePendingAuthorization(sessionId, state, responseIssuer);
 
@@ -568,7 +568,8 @@ export class JarvisOAuthManager {
     this.connections.set(pending.connection.id, pending.connection);
     session.lastActivityAt = Date.now();
     await this.persistRegistry();
-    return pending.connection;
+    const { clientSecret: _clientSecret, ...safeConnection } = pending.connection;
+    return safeConnection;
   }
 
   private takePendingAuthorization(
