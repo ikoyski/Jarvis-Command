@@ -10,6 +10,7 @@ import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
 import { createMcpManager, isTrustedInternalMcpUrl, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
+import { isGoogleWorkspaceMcpUrl } from './server/googleWorkspaceMcp.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import { registerCctvRoutes } from './server/cctv.ts';
@@ -629,25 +630,33 @@ async function startServer() {
 
   app.post('/api/mcp/oauth/start', async (req, res) => {
     try {
-      const { name, url, transport, issuer, scope, clientId } = req.body as {
+      const { name, url, transport, issuer, scope, clientId, clientSecret } = req.body as {
         name?: string;
         url?: string;
         transport?: OAuthMcpTransport;
         issuer?: string;
         scope?: string;
         clientId?: string;
+        clientSecret?: string;
       };
       if (!name || !url || !transport) {
         return res.status(400).json({ error: 'Name, MCP URL, and transport are required.' });
+      }
+      const googleWorkspace = isGoogleWorkspaceMcpUrl(url);
+      if (googleWorkspace && (!clientId?.trim() || !clientSecret?.trim())) {
+        return res.status(400).json({
+          error: 'Google Workspace requires a pre-registered Web application OAuth Client ID and Client Secret created for an AI-powered agent.',
+        });
       }
       const sessionId = ensureSessionId(req, res);
       const result = await oauthManager.createAuthorizationUrl(sessionId, {
         name,
         url,
-        transport,
-        issuer,
+        transport: googleWorkspace ? 'stateless-http' : transport,
+        issuer: googleWorkspace ? (issuer?.trim() || 'https://accounts.google.com') : issuer,
         scope,
         clientId,
+        clientSecret,
       });
       res.json({ authorizationUrl: result.authorizationUrl, connection: result.connection });
     } catch (err) {
@@ -663,6 +672,31 @@ async function startServer() {
       connections: oauthManager.getStatus(sessionId),
       errors: Object.fromEntries(connectionErrors.get(sessionId) || new Map()),
     });
+  });
+
+  app.post('/api/mcp/elicitation/respond', async (req, res) => {
+    try {
+      const approvalId = typeof req.body?.approvalId === 'string' ? req.body.approvalId.trim() : '';
+      const choiceValue = typeof req.body?.choiceValue === 'string' ? req.body.choiceValue.trim() : '';
+      const cancel = req.body?.cancel === true;
+      if (!approvalId || approvalId.length > 128 || (!cancel && (!choiceValue || choiceValue.length > 128))) {
+        return res.status(400).json({ error: 'A valid Google Workspace approval ID and decision are required.' });
+      }
+
+      const decision = cancel
+        ? { action: 'cancel' as const }
+        : { action: 'accept' as const, value: choiceValue };
+      const result = await mcpManager.respondToGoogleWorkspaceApproval(approvalId, decision);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({
+        ...result,
+        recentLogs: mcpManager.getRecentToolLogs(),
+      });
+    } catch (err) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to submit the Google Workspace approval.',
+      });
+    }
   });
 
   app.get('/api/home-assistant/events', (req, res) => {

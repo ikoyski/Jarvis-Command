@@ -28,7 +28,7 @@ export interface SystemTelemetry {
   recentActivity: {
     toolName: string;
     serverName: string;
-    status: 'ok' | 'error';
+    status: 'ok' | 'error' | 'pending';
     timestamp: string;
   } | null;
 }

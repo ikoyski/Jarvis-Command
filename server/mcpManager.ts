@@ -13,6 +13,15 @@ import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
 import { registerSchedulerTools, schedulerService, type ScheduledHomeAssistantAction } from './scheduler.ts';
+import {
+  callGoogleWorkspaceMcpTool,
+  createGoogleWorkspaceApprovalId,
+  discoverGoogleWorkspaceMcp,
+  getGoogleWorkspaceServiceTitle,
+  isGoogleWorkspaceMcpUrl,
+  type GoogleWorkspaceApprovalRequest,
+  type GoogleWorkspaceApprovalResponse,
+} from './googleWorkspaceMcp.ts';
 import { assertHomeAssistantScheduledTarget, fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, removeHomeAssistantEntityState, resolveHomeAssistantControl, upsertHomeAssistantEntityState, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
@@ -20,10 +29,18 @@ import type {
   MapRoute,
   McpServerSummary,
   McpToolInfo,
+  McpPendingApproval,
   ToolExecutionLog,
 } from '../src/types/assistant.ts';
 
 const WORKSPACE_ROOT = path.resolve(process.cwd());
+const MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS = 3;
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
 
 interface PendingHomeAssistantControl {
   entityId: string;
@@ -48,6 +65,20 @@ interface ManagedMcpServer {
   error?: string;
   customHeaders?: Record<string, string>;
   upstreamToolNames?: Record<string, string>;
+  googleWorkspace?: boolean;
+}
+
+interface PendingGoogleWorkspaceApproval {
+  serverId: string;
+  toolName: string;
+  upstreamToolName: string;
+  args: Record<string, unknown>;
+  requestState: string;
+  requestKey: string;
+  responseFieldName: string;
+  round: number;
+  expiresAt: number;
+  presentation: McpPendingApproval;
 }
 
 const initialHomeEntities: HomeEntity[] = [
@@ -364,6 +395,7 @@ export class McpHubManager {
   private homeAssistantSubscriptionStopped = false;
   private homeAssistantListeners = new Set<(entities: HomeEntity[]) => void>();
   private pendingHomeAssistantControls = new Map<string, PendingHomeAssistantControl>();
+  private pendingGoogleWorkspaceApprovals = new Map<string, PendingGoogleWorkspaceApproval>();
   private recentLogs: ToolExecutionLog[] = [];
   private initialized = false;
 
@@ -1796,6 +1828,13 @@ export class McpHubManager {
     headerMode?: 'auto' | 'cloudflare-access' | 'custom';
     customHeaders?: Record<string, string>;
   }): Promise<McpServerSummary> {
+    const googleWorkspace = isGoogleWorkspaceMcpUrl(input.url);
+    if (googleWorkspace && input.transport !== 'stateless-http') {
+      throw new Error('Google Workspace MCP requires the stateless-http transport and the dedicated Google OAuth connection flow.');
+    }
+    if (googleWorkspace && !input.bearerToken?.trim()) {
+      throw new Error('Google Workspace MCP must be connected through Jarvis OAuth; a bearer access token is required.');
+    }
     const validatedUrl = await validateExternalUrlWithDns(input.url);
     return this.connectRemoteMcpServer(input, validatedUrl);
   }
@@ -1853,6 +1892,17 @@ export class McpHubManager {
 
     const clientName = cleanClientId || 'jarvis-command-host';
 
+    const googleWorkspace = isGoogleWorkspaceMcpUrl(validatedUrl.toString());
+    const tryGoogleWorkspaceConnect = async () => {
+      const accessToken = input.bearerToken?.trim() || '';
+      const discovered = await discoverGoogleWorkspaceMcp(validatedUrl.toString(), accessToken);
+      return {
+        client: null as Client | null,
+        listed: { tools: discovered.tools },
+        mode: 'stateless-http' as const,
+      };
+    };
+
     const tryStatelessConnect = async () => {
       await this.sendStatelessJsonRpc(validatedUrl.toString(), headers, 'initialize', {
         protocolVersion: '2025-11-25',
@@ -1903,7 +1953,9 @@ export class McpHubManager {
 
     try {
       let connected;
-      if (input.transport === 'stateless-http') {
+      if (googleWorkspace) {
+        connected = await tryGoogleWorkspaceConnect();
+      } else if (input.transport === 'stateless-http') {
         connected = await tryStatelessConnect();
       } else {
         try {
@@ -1937,10 +1989,13 @@ export class McpHubManager {
         transport: connected.mode,
         status: 'connected',
         url: validatedUrl.toString(),
-        description: `Remote ${connected.mode.toUpperCase()} MCP server`,
+        description: googleWorkspace
+          ? `${getGoogleWorkspaceServiceTitle(validatedUrl.toString())} (Google Workspace MCP)`
+          : `Remote ${connected.mode.toUpperCase()} MCP server`,
         client: connected.client,
         tools,
         customHeaders: headers,
+        ...(googleWorkspace ? { googleWorkspace: true } : {}),
       };
       this.servers.set(id, entry);
       return this.toSummary(entry);
@@ -2154,6 +2209,9 @@ export class McpHubManager {
   buildClaudeCodeMcpConfig(includeAuthHeaders = false): Record<string, unknown> {
     const mcpServers: Record<string, unknown> = {};
     for (const srv of this.servers.values()) {
+      // Google Workspace approval callbacks must stay inside Jarvis's trusted host UI.
+      // Do not pass its OAuth bearer token to the external Claude Code CLI process.
+      if (srv.googleWorkspace) continue;
       const headers =
         includeAuthHeaders && srv.customHeaders && Object.keys(srv.customHeaders).length > 0
           ? { headers: { ...srv.customHeaders } }
@@ -2170,6 +2228,193 @@ export class McpHubManager {
       }
     }
     return { mcpServers };
+  }
+
+  private createGoogleWorkspaceApproval(
+    server: ManagedMcpServer,
+    toolName: string,
+    upstreamToolName: string,
+    args: Record<string, unknown>,
+    request: GoogleWorkspaceApprovalRequest,
+    round = 1
+  ): McpPendingApproval {
+    const createdAt = Date.now();
+    for (const [id, pending] of this.pendingGoogleWorkspaceApprovals) {
+      if (pending.expiresAt <= createdAt) this.pendingGoogleWorkspaceApprovals.delete(id);
+    }
+
+    const id = createGoogleWorkspaceApprovalId();
+    const serverHost = server.url ? new URL(server.url).hostname : 'Google Workspace';
+    const presentation: McpPendingApproval = {
+      id,
+      serviceTitle: getGoogleWorkspaceServiceTitle(server.url || ''),
+      serverName: server.name,
+      serverHost,
+      toolName,
+      message: request.message,
+      question: request.question,
+      choices: request.choices,
+      createdAt: new Date(createdAt).toISOString(),
+      expiresAt: new Date(createdAt + 15 * 60 * 1000).toISOString(),
+      status: 'pending',
+    };
+
+    this.pendingGoogleWorkspaceApprovals.set(id, {
+      serverId: server.id,
+      toolName,
+      upstreamToolName,
+      args: structuredClone(args),
+      requestState: request.requestState,
+      requestKey: request.requestKey,
+      responseFieldName: request.responseFieldName,
+      round,
+      expiresAt: createdAt + 15 * 60 * 1000,
+      presentation,
+    });
+    return presentation;
+  }
+
+  async respondToGoogleWorkspaceApproval(
+    approvalId: string,
+    response: GoogleWorkspaceApprovalResponse
+  ): Promise<{
+    status: 'completed' | 'denied' | 'cancelled' | 'pending' | 'error';
+    result?: unknown;
+    pendingApproval?: McpPendingApproval;
+  }> {
+    const pending = this.pendingGoogleWorkspaceApprovals.get(approvalId);
+    if (!pending) throw new Error('This Google Workspace approval is no longer available. Refresh the chat and try again.');
+    if (pending.expiresAt <= Date.now()) {
+      this.pendingGoogleWorkspaceApprovals.delete(approvalId);
+      throw new Error('This Google Workspace approval expired. Ask Jarvis to repeat the action.');
+    }
+    if (response.action === 'accept') {
+      const selectedValue = response.value || '';
+      if (!pending.presentation.choices.some((choice) => choice.value === selectedValue)) {
+        throw new Error('The selected Google Workspace approval option is not valid for this request.');
+      }
+    }
+    const server = this.servers.get(pending.serverId);
+    if (!server || server.status !== 'connected' || !server.googleWorkspace || !server.url) {
+      this.pendingGoogleWorkspaceApprovals.delete(approvalId);
+      throw new Error('The Google Workspace MCP connection is no longer available.');
+    }
+    const bearerHeader = server.customHeaders?.Authorization || '';
+    const accessToken = bearerHeader.replace(/^Bearer\s+/i, '').trim();
+    if (!accessToken) {
+      this.pendingGoogleWorkspaceApprovals.delete(approvalId);
+      throw new Error('The Google Workspace OAuth session is unavailable. Reconnect the Workspace service.');
+    }
+
+    // Consume before making the remote request so a retry cannot replay an approval.
+    this.pendingGoogleWorkspaceApprovals.delete(approvalId);
+    const started = Date.now();
+    let callResult;
+    try {
+      callResult = await callGoogleWorkspaceMcpTool(
+        server.url,
+        accessToken,
+        pending.upstreamToolName,
+        pending.args,
+        {
+          requestState: pending.requestState,
+          requestKey: pending.requestKey,
+          responseFieldName: pending.responseFieldName,
+          response,
+        }
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Google Workspace approval could not be completed.';
+      const details = error instanceof Error && 'data' in error ? JSON.stringify((error as { data?: unknown }).data) : '';
+      const deniedByGoogle = /User(?:Denied|Cancelled)Action/i.test(`${message} ${details}`);
+      if (!deniedByGoogle) throw error;
+
+      const status = response.action === 'cancel' ? 'cancelled' : 'denied';
+      const result = {
+        message: status === 'cancelled'
+          ? 'The Google Workspace approval was cancelled. No action was performed.'
+          : 'The Google Workspace action was declined. No action was performed.',
+      };
+      this.recordLog({
+        id: `tool-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        serverId: server.id,
+        toolName: pending.toolName,
+        args: pending.args,
+        result,
+        durationMs: Date.now() - started,
+        status: 'error',
+        timestamp: new Date().toISOString(),
+      });
+      return { status, result };
+    }
+
+    if (callResult.approval) {
+      if (pending.round >= MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS) {
+        const result = {
+          message: `Google Workspace requested more than ${MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS} approval rounds. Jarvis stopped without submitting another response.`,
+        };
+        this.recordLog({
+          id: `tool-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+          serverId: server.id,
+          toolName: pending.toolName,
+          args: pending.args,
+          result,
+          durationMs: Date.now() - started,
+          status: 'error',
+          timestamp: new Date().toISOString(),
+          stopAgent: true,
+        });
+        return { status: 'error', result };
+      }
+      const nextApproval = this.createGoogleWorkspaceApproval(
+        server,
+        pending.toolName,
+        pending.upstreamToolName,
+        pending.args,
+        callResult.approval,
+        pending.round + 1
+      );
+      return { status: 'pending', pendingApproval: nextApproval };
+    }
+
+    const rawResult = callResult.result;
+    const responseContent = Array.isArray(rawResult.content)
+      ? rawResult.content as Array<{ type?: string; text?: string }>
+      : [];
+    const joined = responseContent
+      .filter((item) => item.type === 'text' && typeof item.text === 'string')
+      .map((item) => item.text as string)
+      .join('\n');
+    let parsed: unknown = asRecord(rawResult.structuredContent) || rawResult;
+    if (joined) {
+      parsed = joined;
+      try {
+        parsed = JSON.parse(joined);
+      } catch {
+        // Keep plain text when Google Workspace returns a textual result.
+      }
+    }
+    const isError = rawResult.isError === true;
+    const selectedValue = response.action === 'accept' ? response.value : undefined;
+    const status = !isError
+      ? 'completed'
+      : response.action === 'cancel'
+        ? 'cancelled'
+        : selectedValue === 'DENY_ONCE'
+          ? 'denied'
+          : 'error';
+    this.recordLog({
+      id: `tool-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+      serverId: server.id,
+      toolName: pending.toolName,
+      args: pending.args,
+      result: parsed,
+      durationMs: Date.now() - started,
+      status: isError ? 'error' : 'ok',
+      timestamp: new Date().toISOString(),
+      ...(isError && status === 'error' ? { stopAgent: true } : {}),
+    });
+    return { status, result: parsed };
   }
 
   async callTool(
@@ -2199,6 +2444,7 @@ export class McpHubManager {
         status: 'error',
         timestamp: new Date().toISOString(),
       };
+      if (targetServer?.googleWorkspace) errLog.stopAgent = true;
       this.recordLog(errLog);
       return { log: errLog, parsedJson: errLog.result };
     }
@@ -2215,30 +2461,82 @@ export class McpHubManager {
       }
 
       browserTransportAttempted = targetServer.id === 'playwright-browser';
-      const response =
-        targetServer.transport === 'stateless-http' && targetServer.url
-          ? ((await this.sendStatelessJsonRpc(
-              targetServer.url,
-              targetServer.customHeaders || {},
-              'tools/call',
-              { name: upstreamToolName, arguments: callArgs }
-            )) as { content?: Array<{ type?: string; text?: string }>; isError?: boolean })
-          : await targetServer.client!.callTool({
-              name: upstreamToolName,
-              arguments: callArgs,
-            });
+      let response: unknown;
+      if (targetServer.googleWorkspace && targetServer.url) {
+        const bearerHeader = targetServer.customHeaders?.Authorization || '';
+        const accessToken = bearerHeader.replace(/^Bearer\s+/i, '').trim();
+        if (!accessToken) throw new Error('The Google Workspace OAuth access token is unavailable.');
+        const workspaceCall = await callGoogleWorkspaceMcpTool(
+          targetServer.url,
+          accessToken,
+          upstreamToolName,
+          callArgs
+        );
+        if (workspaceCall.approval) {
+          const pendingApproval = this.createGoogleWorkspaceApproval(
+            targetServer,
+            toolName,
+            upstreamToolName,
+            callArgs,
+            workspaceCall.approval
+          );
+          const log: ToolExecutionLog = {
+            id: `tool-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+            serverId: targetServer.id,
+            toolName,
+            args: callArgs,
+            result: { approvalRequired: true, message: 'Waiting for user approval.' },
+            durationMs: Date.now() - started,
+            status: 'pending',
+            timestamp: new Date().toISOString(),
+            pendingApproval,
+          };
+          this.recordLog(log);
+          return {
+            log,
+            parsedJson: {
+              approvalRequired: true,
+              message: 'Google Workspace requires an explicit user decision. Jarvis has displayed an approval card. Do not retry or approve this action on the user\'s behalf.',
+            },
+          };
+        }
+        response = workspaceCall.result as {
+          content?: Array<{ type?: string; text?: string }>;
+          isError?: boolean;
+          structuredContent?: unknown;
+        };
+      } else if (targetServer.transport === 'stateless-http' && targetServer.url) {
+        response = (await this.sendStatelessJsonRpc(
+          targetServer.url,
+          targetServer.customHeaders || {},
+          'tools/call',
+          { name: upstreamToolName, arguments: callArgs }
+        )) as {
+          content?: Array<{ type?: string; text?: string }>;
+          isError?: boolean;
+          structuredContent?: unknown;
+        };
+      } else {
+        response = await targetServer.client!.callTool({
+          name: upstreamToolName,
+          arguments: callArgs,
+        });
+      }
 
-      const textParts = Array.isArray(response.content)
-        ? response.content
-            .filter((c: { type?: string; text?: string }) => c.type === 'text' && typeof c.text === 'string')
-            .map((c: { text: string }) => c.text)
-        : [];
+      const responseRecord = asRecord(response) || {};
+      const responseContent = Array.isArray(responseRecord.content) ? responseRecord.content : [];
+      const textParts = responseContent.flatMap((item) => {
+        const entry = asRecord(item);
+        return entry?.type === 'text' && typeof entry.text === 'string' ? [entry.text] : [];
+      });
       const joined = textParts.join('\n');
-      let parsed: unknown = joined;
-      try {
-        parsed = JSON.parse(joined);
-      } catch {
-        // Keep plain text when not JSON
+      let parsed: unknown = asRecord(responseRecord.structuredContent) || joined;
+      if (joined) {
+        try {
+          parsed = JSON.parse(joined);
+        } catch {
+          // Keep the structured result or plain text when the content is not JSON.
+        }
       }
 
       const log: ToolExecutionLog = {
@@ -2248,8 +2546,9 @@ export class McpHubManager {
         args,
         result: parsed,
         durationMs: Date.now() - started,
-        status: response.isError ? 'error' : 'ok',
+        status: responseRecord.isError === true ? 'error' : 'ok',
         timestamp: new Date().toISOString(),
+        ...(targetServer.googleWorkspace && responseRecord.isError === true ? { stopAgent: true } : {}),
       };
       this.recordLog(log);
       return { log, parsedJson: parsed };

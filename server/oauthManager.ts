@@ -14,6 +14,8 @@ export interface OAuthMcpConnection {
   issuer?: string;
   scope?: string;
   clientId?: string;
+  /** Confidential OAuth client secret; persisted only inside the encrypted MCP registry. */
+  clientSecret?: string;
 }
 
 export interface PersistedRemoteMcpServer {
@@ -168,6 +170,10 @@ function validateConnection(input: Omit<OAuthMcpConnection, 'id'>): Omit<OAuthMc
   if (scope.length > 1000) throw new Error('OAuth scopes are too long.');
   const clientId = input.clientId?.trim() || undefined;
   if (clientId && clientId.length > 2048) throw new Error('OAuth Client ID is too long.');
+  const clientSecret = input.clientSecret?.trim() || undefined;
+  if (clientSecret && (!clientId || clientSecret.length > 2048)) {
+    throw new Error('A confidential OAuth Client Secret requires a Client ID and must not exceed 2048 characters.');
+  }
   return {
     name,
     url,
@@ -175,6 +181,7 @@ function validateConnection(input: Omit<OAuthMcpConnection, 'id'>): Omit<OAuthMc
     issuer: issuerRaw,
     scope: scope || undefined,
     clientId,
+    ...(clientSecret ? { clientSecret } : {}),
   };
 }
 
@@ -348,9 +355,9 @@ export class JarvisOAuthManager {
     return this.getSession(sessionId) !== undefined;
   }
 
-  getConnections(sessionId: string): OAuthMcpConnection[] {
+  getConnections(sessionId: string): Array<Omit<OAuthMcpConnection, 'clientSecret'>> {
     this.requireSession(sessionId);
-    return [...this.connections.values()];
+    return [...this.connections.values()].map(({ clientSecret: _clientSecret, ...connection }) => connection);
   }
 
   getRemoteMcpServers(): PersistedRemoteMcpServer[] {
@@ -433,7 +440,7 @@ export class JarvisOAuthManager {
     sessionId: string,
     input: Omit<OAuthMcpConnection, 'id'>,
     existingConnectionId?: string
-  ): Promise<{ authorizationUrl: string; connection: OAuthMcpConnection }> {
+  ): Promise<{ authorizationUrl: string; connection: Omit<OAuthMcpConnection, 'clientSecret'> }> {
     const session = this.requireSession(sessionId);
     const validated = validateConnection(input);
     const connection: OAuthMcpConnection = {
@@ -465,11 +472,12 @@ export class JarvisOAuthManager {
 
       const resource = stringValue(resourceMetadata.resource) || connection.url;
       connection.resourceUri = safeUrl(resource, 'Protected Resource identifier').toString();
-      const scopes = resourceMetadata.selectedScope ||
+      const explicitlyRequestedScope = normalizeScope(connection.scope);
+      const discoveredScope = resourceMetadata.selectedScope ||
         (resourceMetadata.scopes_supported?.length
           ? resourceMetadata.scopes_supported.join(' ')
           : '');
-      connection.scope = normalizeScope(scopes || connection.scope) || undefined;
+      connection.scope = normalizeScope(explicitlyRequestedScope || discoveredScope) || undefined;
     } else {
       connection.resourceUri = connection.url;
       connection.scope = normalizeScope(connection.scope) || undefined;
@@ -509,13 +517,15 @@ export class JarvisOAuthManager {
     authorizationUrl.searchParams.set('code_challenge', codeChallenge);
     authorizationUrl.searchParams.set('code_challenge_method', 'S256');
     authorizationUrl.searchParams.set('resource', connection.resourceUri || connection.url);
-    return { authorizationUrl: authorizationUrl.toString(), connection };
+    if (connection.clientSecret) authorizationUrl.searchParams.set('access_type', 'offline');
+    const { clientSecret: _clientSecret, ...safeConnection } = connection;
+    return { authorizationUrl: authorizationUrl.toString(), connection: safeConnection };
   }
 
   async createReauthorizationUrl(
     sessionId: string,
     connectionId: string
-  ): Promise<{ authorizationUrl: string; connection: OAuthMcpConnection }> {
+  ): Promise<{ authorizationUrl: string; connection: Omit<OAuthMcpConnection, 'clientSecret'> }> {
     this.requireSession(sessionId);
     const existing = this.connections.get(connectionId);
     if (!existing) {
@@ -528,6 +538,7 @@ export class JarvisOAuthManager {
       issuer: existing.issuer,
       scope: existing.scope,
       clientId: existing.clientId,
+      clientSecret: existing.clientSecret,
     }, existing.id);
   }
 
@@ -540,7 +551,7 @@ export class JarvisOAuthManager {
     code: string,
     state: string,
     responseIssuer?: string
-  ): Promise<OAuthMcpConnection> {
+  ): Promise<Omit<OAuthMcpConnection, 'clientSecret'>> {
     const session = this.requireSession(sessionId);
     const pending = this.takePendingAuthorization(sessionId, state, responseIssuer);
 
@@ -552,12 +563,14 @@ export class JarvisOAuthManager {
       code_verifier: pending.codeVerifier,
       resource: pending.connection.resourceUri || pending.connection.url,
     });
+    if (pending.connection.clientSecret) body.set('client_secret', pending.connection.clientSecret);
     const payload = await this.postToken(pending.tokenEndpoint, body);
     this.tokens.set(pending.connection.id, this.parseTokenSet(payload, pending.connection.scope || ''));
     this.connections.set(pending.connection.id, pending.connection);
     session.lastActivityAt = Date.now();
     await this.persistRegistry();
-    return pending.connection;
+    const { clientSecret: _clientSecret, ...safeConnection } = pending.connection;
+    return safeConnection;
   }
 
   private takePendingAuthorization(
@@ -593,7 +606,7 @@ export class JarvisOAuthManager {
    * This method is deliberately internal and is not exposed by an HTTP route.
    */
   async getSystemAccessToken(connectionName: string): Promise<{
-    connection: OAuthMcpConnection;
+    connection: Omit<OAuthMcpConnection, 'clientSecret'>;
     accessToken: string;
   }> {
     const requestedName = connectionName.trim().toLowerCase();
@@ -603,7 +616,8 @@ export class JarvisOAuthManager {
     );
     if (!connection) throw new Error(`The OAuth MCP connection "${connectionName}" is not configured.`);
     const accessToken = await this.resolveAccessToken(connection.id);
-    return { connection: { ...connection }, accessToken };
+    const { clientSecret: _clientSecret, ...safeConnection } = connection;
+    return { connection: safeConnection, accessToken };
   }
 
   private async resolveAccessToken(connectionId: string): Promise<string> {
@@ -881,6 +895,7 @@ export class JarvisOAuthManager {
         resource: connection.resourceUri || connection.url,
       });
       if (connection.scope) body.set('scope', connection.scope);
+      if (connection.clientSecret) body.set('client_secret', connection.clientSecret);
       const payload = await this.postToken(metadata.token_endpoint, body);
       const next = this.parseTokenSet(payload, connection.scope || '', current.refreshToken);
       this.tokens.set(connection.id, next);

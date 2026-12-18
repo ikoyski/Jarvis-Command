@@ -272,6 +272,7 @@ function buildSystemInstruction(voicePersona: VoicePersona, tools: McpToolInfo[]
     `AUTHORITATIVE JARVIS RUNTIME CLOCK FOR THIS TURN: ${JSON.stringify(runtimeClock)}. This timestamp was generated server-side from the same clock used by the Jarvis Scheduler. Use its timeZone, localDate, localTime, localTimestamp, and utcTimestamp to resolve relative dates and times. Do not substitute model knowledge, conversation dates, or web-search results.`,
     `Keep your spoken reply natural, direct, and concise (typically 1-4 sentences, no markdown formatting symbols like asterisks or backticks in the spoken answer) because it will be synthesized to speech.`,
     `Always use real MCP tools when the user asks about smart home devices, Home Assistant, workspace files, host metrics, weather, maps, current information, or connected external tools.`,
+    `For Google Workspace MCP tools, call the matching service tool with the user-requested details. If any tool returns approvalRequired, stop executing all remaining tools immediately. Tell the user that the Google Workspace approval card is ready in chat. Never retry the call, alter its arguments, choose an approval option, or act on the user's behalf. The next step must come from the user's explicit choice in the approval card. If the user declines or cancels, do not retry the action unless they make a new request in a later turn. If a Google Workspace tool reports an error or administrator block, stop immediately and do not try another tool to achieve the same outcome.`,
     `For any request asking for the current date/time, call system_get_current_datetime and report its returned values; never guess, infer from training data, use web search, or repeat a previous date. Before resolving today, tomorrow, later today, or another relative calendar expression for an alarm or reminder, call system_get_current_datetime and use its localDate, localTime, timeZone, and utcOffset. The runtime clock snapshot above is authoritative context for this turn, and the tool is the fresh read for an explicit current-time question.`,
     `For Home Assistant smart-home controls, call ha_list_entities before presenting or controlling devices. Use the returned exact entity IDs, current states, Area names, sensor values, and discovered scene names; never invent them. When showing a home dashboard, include the returned entities and scenes in present_webui. The dashboard groups entities by Area, exposes clickable controls only for supported lights and switches, and treats sensors as read-only. Only Smart Plug - Server is a protected power control: when ha_control_device returns confirmationRequired for that device, do not call ha_confirm_device_control in that turn. Present its exact device name, warning and six-digit code, then wait for a later user message that explicitly repeats that exact code. A general yes, the original shutdown request, or silence is not approval. Only then call ha_confirm_device_control with the returned ID and exact code. The warning must make clear that it cuts electrical power to the Proxmox host and is not a graceful shutdown. Other smart plugs, including Smart Plug - NVR, are controlled normally without confirmation. For dashboard clicks, use the explicit confirmation dialog only for Smart Plug - Server and call the confirm tool only after the user presses its confirmation button. After any control action, rely on the tool's updated state before reporting success.`,
     `Use the built-in Jarvis Scheduler MCP tools for timers, alarms, reminders, and scheduled light and ordinary relay switch actions. Intent routing is critical: if a request combines a duration/countdown with an explicit Home Assistant operation (for example, “set a one-minute timer to turn off the altar lights” or “turn off the hallway light in one minute”), treat it as a scheduled Home Assistant action, not a notification-only timer. Call ha_list_entities, resolve the exact live light or switch entity ID, and use only entities marked scheduledActionEligible: true. This marker is computed by the server. A switch that Home Assistant labels as an outlet may still be eligible when its exact entity ID is configured in HOME_ASSISTANT_SCHEDULED_RELAY_ALLOWLIST as a confirmed in-wall relay. Protected power devices are always ineligible, even if allowlisted. For relative delays such as "in one minute", convert only the duration to integer seconds and pass delaySeconds (for example, 60); NEVER calculate or send an absolute dueAt for a relative delay. The Scheduler uses its own server clock to calculate the due timestamp. Use dueAt only for an explicit wall-clock/calendar date and time, including the correct timezone offset, and use recurrence for repeating schedules. When confirming a new action, use scheduledForLocal returned by the tool verbatim; do not recalculate the timestamp. Do not call scheduler_create_timer or silently downgrade the request to a timer notification. If the target cannot be found, is ambiguous, or is not a supported light or ordinary relay switch entity, ask for clarification or explain the restriction; do not create a timer as a fallback. Create a separate countdown timer only when the user explicitly asks for an additional completion notification. Use scheduler_create_timer with an exact durationSeconds value for countdowns; use scheduler_create_alarm or scheduler_create_reminder for a future local date/time, expressed as an ISO-8601 timestamp with the Asia/Manila +08:00 offset, or a supported recurrence with localTime in 24-hour HH:mm format. The Scheduler timezone defaults to Asia/Manila. Resolve relative expressions only after calling system_get_current_datetime and use its returned local date/time and timezone; never use web search or the model's internal date. When the user’s intended date, time, or recurrence remains ambiguous after that, ask before creating the schedule rather than guessing. Recurrence frequencies are daily, weekdays, weekends, and weekly (weekly also requires dayOfWeek where Sunday=0 and Saturday=6). Schedules run on the Jarvis server independently of the active conversation and selected AI provider. Use scheduler_list to inspect pending and historical entries. Before cancelling, rescheduling, snoozing, or extending, identify the exact matching entry and use its returned ID; ask the user when multiple entries match. Use scheduler_cancel for pending entries, scheduler_reschedule only for alarms/reminders, scheduler_snooze for a pending or just-fired one-time alarm/reminder, and scheduler_extend_timer only for pending timers. Do not claim a schedule has been created, changed, cancelled, or completed unless the corresponding tool result confirms it. For scheduled Home Assistant actions, call ha_list_entities first and schedule only live entities marked scheduledActionEligible: true, using the exact current entity ID. Scheduled actions support light.turn_on/light.turn_off and switch.turn_on/switch.turn_off. Trust the server-computed scheduledActionEligible marker: an exact allowlisted in-wall relay may be eligible even when Home Assistant labels it as an outlet. Protected power devices are always excluded; locks, climate devices, scenes, and all other domains remain unsupported. Use a specific light when several are present and ask for clarification when names are ambiguous. Brightness is supported only with light.turn_on; never pass brightness for switches. A scheduled light action requires Home Assistant to be reachable when it runs; actions over five minutes late are skipped, and a claimed action is never automatically retried after a Jarvis restart to avoid duplicate device changes. Timer, alarm, and reminder notifications appear in the Jarvis chat and use the configured auto-speak/TTS setting when a browser is connected. Never imply that the browser can speak or show an operating-system notification while it is closed.`,
@@ -994,6 +995,12 @@ async function runGeminiMcpTurn(params: {
           webUi = ui;
         },
       });
+      if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) {
+        finalText = toolCalls.some((entry) => entry.status === 'pending')
+          ? 'Google Workspace is waiting for your approval. Please review the approval card in this chat.'
+          : 'Google Workspace could not complete the request. I stopped further actions; please review the error details.';
+        break;
+      }
       responseParts.push({
         functionResponse: {
           id: call.id,
@@ -1006,6 +1013,7 @@ async function runGeminiMcpTurn(params: {
       });
     }
 
+    if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) break;
     contents.push({
       role: 'user',
       parts: responseParts,
@@ -1125,6 +1133,12 @@ async function runAnthropicApiTurn(params: {
           webUi = ui;
         },
       });
+      if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) {
+        finalText = toolCalls.some((entry) => entry.status === 'pending')
+          ? 'Google Workspace is waiting for your approval. Please review the approval card in this chat.'
+          : 'Google Workspace could not complete the request. I stopped further actions; please review the error details.';
+        break;
+      }
       toolResults.push({
         type: 'tool_result',
         tool_use_id: tu.id,
@@ -1132,6 +1146,7 @@ async function runAnthropicApiTurn(params: {
       });
     }
 
+    if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) break;
     messages.push({ role: 'user', content: toolResults });
   }
 
@@ -1347,12 +1362,19 @@ async function runOpenAiStyleToolTurn(params: {
             webUi = ui;
           },
         });
+        if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) {
+          finalText = toolCalls.some((entry) => entry.status === 'pending')
+          ? 'Google Workspace is waiting for your approval. Please review the approval card in this chat.'
+          : 'Google Workspace could not complete the request. I stopped further actions; please review the error details.';
+          break;
+        }
         messages.push({
           role: 'tool',
           tool_name: fnName,
           content: typeof result === 'string' ? result : JSON.stringify(result ?? null),
         });
       }
+      if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) break;
     } else {
       const data = (await response.json()) as {
         choices?: Array<{
@@ -1397,12 +1419,19 @@ async function runOpenAiStyleToolTurn(params: {
             webUi = ui;
           },
         });
+        if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) {
+          finalText = toolCalls.some((entry) => entry.status === 'pending')
+          ? 'Google Workspace is waiting for your approval. Please review the approval card in this chat.'
+          : 'Google Workspace could not complete the request. I stopped further actions; please review the error details.';
+          break;
+        }
         messages.push({
           role: 'tool',
           tool_call_id: tc.id,
           content: JSON.stringify(result),
         });
       }
+      if (toolCalls.some((entry) => entry.status === 'pending' || entry.stopAgent)) break;
     }
   }
 
