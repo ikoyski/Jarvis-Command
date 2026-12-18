@@ -1,0 +1,219 @@
+import type { WebUiPayload } from '../types/assistant.ts';
+
+type RecordValue = Record<string, unknown>;
+
+function asRecord(value: unknown): RecordValue | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? value as RecordValue
+    : undefined;
+}
+
+function text(value: unknown, maxLength = 2000): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.trim();
+  return normalized ? normalized.slice(0, maxLength) : undefined;
+}
+
+function stringArray(value: unknown, maxItems = 40): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim()))
+    .slice(0, maxItems)
+    .map((entry) => entry.trim().slice(0, 300));
+}
+
+function safeGoogleLink(value: unknown, hostname: 'calendar.google.com' | 'mail.google.com'): string | undefined {
+  const candidate = text(value, 2048);
+  if (!candidate) return undefined;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== 'https:' || url.hostname !== hostname || url.username || url.password) {
+      return undefined;
+    }
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function dateString(value: unknown): string | undefined {
+  const candidate = text(value, 100);
+  if (!candidate) return undefined;
+  // Preserve Google all-day values as YYYY-MM-DD. Timed events must be valid ISO dates.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return candidate;
+  const parsed = new Date(candidate);
+  return Number.isNaN(parsed.getTime()) ? undefined : candidate;
+}
+
+function parseCalendarDashboard(
+  title: string,
+  subtitle: string,
+  extra: RecordValue
+): WebUiPayload {
+  const calendars = (Array.isArray(extra.calendars) ? extra.calendars : [])
+    .slice(0, 30)
+    .map((raw) => {
+      const calendar = asRecord(raw);
+      if (!calendar) return undefined;
+      const id = text(calendar.id ?? calendar.calendarId, 512);
+      const name = text(calendar.name ?? calendar.summary, 300);
+      if (!id || !name) return undefined;
+      return {
+        id,
+        name,
+        ...(calendar.primary === true ? { primary: true } : {}),
+        ...(typeof calendar.accessRole === 'string' ? { accessRole: calendar.accessRole.slice(0, 40) } : {}),
+      };
+    })
+    .filter((value): value is NonNullable<typeof value> => Boolean(value));
+
+  const selectedCalendarId = text(extra.selectedCalendarId, 512);
+  const events = (Array.isArray(extra.events) ? extra.events : [])
+    .slice(0, 200)
+    .map((raw) => {
+      const event = asRecord(raw);
+      if (!event) return undefined;
+      const id = text(event.id ?? event.eventId, 512);
+      const summary = text(event.summary ?? event.title, 500);
+      const start = dateString(event.start ?? asRecord(event.start)?.dateTime ?? asRecord(event.start)?.date);
+      const end = dateString(event.end ?? asRecord(event.end)?.dateTime ?? asRecord(event.end)?.date);
+      if (!id || !summary || !start) return undefined;
+      return {
+        id,
+        calendarId: text(event.calendarId, 512) || selectedCalendarId || '',
+        summary,
+        start,
+        ...(end ? { end } : {}),
+        allDay: event.allDay === true || /^\d{4}-\d{2}-\d{2}$/.test(start),
+        ...(text(event.location, 1000) ? { location: text(event.location, 1000) } : {}),
+        ...(text(event.description, 4000) ? { description: text(event.description, 4000) } : {}),
+        ...(text(event.status, 40) ? { status: text(event.status, 40) } : {}),
+        ...(safeGoogleLink(event.htmlLink ?? event.url, 'calendar.google.com')
+          ? { htmlLink: safeGoogleLink(event.htmlLink ?? event.url, 'calendar.google.com') }
+          : {}),
+        ...(typeof event.attendeesCount === 'number' && Number.isFinite(event.attendeesCount)
+          ? { attendeesCount: Math.max(0, Math.min(500, Math.floor(event.attendeesCount))) }
+          : {}),
+      };
+    })
+    .filter((value): value is NonNullable<typeof value> => Boolean(value));
+
+  const view = extra.view === 'day' || extra.view === 'month' ? extra.view : 'week';
+  return {
+    kind: 'calendar_dashboard',
+    title,
+    subtitle,
+    timeZone: text(extra.timeZone, 100) || 'Asia/Manila',
+    calendars,
+    events,
+    view,
+    ...(selectedCalendarId ? { selectedCalendarId } : {}),
+    ...(text(extra.rangeStart, 20) ? { rangeStart: text(extra.rangeStart, 20) } : {}),
+    ...(text(extra.rangeEnd, 20) ? { rangeEnd: text(extra.rangeEnd, 20) } : {}),
+  };
+}
+
+function parseGmailDashboard(
+  title: string,
+  subtitle: string,
+  extra: RecordValue
+): WebUiPayload {
+  const folder = extra.folder === 'sent' || extra.folder === 'drafts' || extra.folder === 'search'
+    ? extra.folder
+    : 'inbox';
+  const messages = (Array.isArray(extra.messages) ? extra.messages : [])
+    .slice(0, 50)
+    .map((raw) => {
+      const thread = asRecord(raw);
+      if (!thread) return undefined;
+      const id = text(thread.id ?? thread.threadId, 512);
+      if (!id) return undefined;
+      const labels = stringArray(thread.labels ?? thread.labelIds, 40);
+      return {
+        id,
+        threadId: text(thread.threadId, 512) || id,
+        sender: text(thread.sender ?? thread.from, 500) || (folder === 'drafts' ? 'Draft' : 'Unknown sender'),
+        subject: text(thread.subject, 500) || '(No subject)',
+        date: text(thread.date ?? thread.internalDate, 100) || '',
+        snippet: text(thread.snippet, 2000) || '',
+        messageCount: typeof thread.messageCount === 'number' && Number.isFinite(thread.messageCount)
+          ? Math.max(1, Math.min(500, Math.floor(thread.messageCount)))
+          : 1,
+        unread: thread.unread === true || labels.includes('UNREAD'),
+        labels,
+        ...(safeGoogleLink(thread.viewUrl, 'mail.google.com') ? { viewUrl: safeGoogleLink(thread.viewUrl, 'mail.google.com') } : {}),
+      };
+    })
+    .filter((value): value is NonNullable<typeof value> => Boolean(value));
+
+  const selectedRaw = asRecord(extra.selectedThread);
+  let selectedThread: Extract<WebUiPayload, { kind: 'gmail_dashboard' }>['selectedThread'];
+  if (selectedRaw) {
+    const id = text(selectedRaw.id ?? selectedRaw.threadId, 512);
+    const detailMessages = (Array.isArray(selectedRaw.messages) ? selectedRaw.messages : [])
+      .slice(0, 20)
+      .map((raw) => {
+        const message = asRecord(raw);
+        if (!message) return undefined;
+        const messageId = text(message.id ?? message.messageId, 512);
+        if (!messageId) return undefined;
+        const attachments = (Array.isArray(message.attachments) ? message.attachments : [])
+          .slice(0, 25)
+          .map((rawAttachment) => {
+            const attachment = asRecord(rawAttachment);
+            if (!attachment) return undefined;
+            const fileName = text(attachment.fileName ?? attachment.filename ?? attachment.name, 500);
+            if (!fileName) return undefined;
+            return {
+              fileName,
+              ...(text(attachment.mimeType, 200) ? { mimeType: text(attachment.mimeType, 200) } : {}),
+              ...(typeof attachment.sizeBytes === 'number' && Number.isFinite(attachment.sizeBytes)
+                ? { sizeBytes: Math.max(0, Math.min(100_000_000, Math.floor(attachment.sizeBytes))) }
+                : {}),
+            };
+          })
+          .filter((value): value is NonNullable<typeof value> => Boolean(value));
+        return {
+          id: messageId,
+          sender: text(message.sender ?? message.from, 500) || 'Unknown sender',
+          ...(text(message.to, 1000) ? { to: text(message.to, 1000) } : {}),
+          ...(text(message.cc, 1000) ? { cc: text(message.cc, 1000) } : {}),
+          subject: text(message.subject, 500) || '(No subject)',
+          date: text(message.date ?? message.internalDate, 100) || '',
+          bodyText: text(message.bodyText ?? message.plainText ?? message.snippet, 16000) || '',
+          attachments,
+        };
+      })
+      .filter((value): value is NonNullable<typeof value> => Boolean(value));
+    if (id && detailMessages.length > 0) {
+      selectedThread = {
+        id,
+        subject: text(selectedRaw.subject, 500) || detailMessages[0].subject,
+        messages: detailMessages,
+      };
+    }
+  }
+
+  return {
+    kind: 'gmail_dashboard',
+    title,
+    subtitle,
+    folder,
+    messages,
+    ...(text(extra.searchQuery, 500) ? { searchQuery: text(extra.searchQuery, 500) } : {}),
+    ...(text(extra.nextPageToken, 2048) ? { nextPageToken: text(extra.nextPageToken, 2048) } : {}),
+    ...(text(extra.resultCountEstimate, 40) ? { resultCountEstimate: text(extra.resultCountEstimate, 40) } : {}),
+    ...(selectedThread ? { selectedThread } : {}),
+  };
+}
+
+export function parseGoogleWorkspaceDashboard(
+  kind: unknown,
+  title: string,
+  subtitle: string,
+  extra: RecordValue
+): WebUiPayload | undefined {
+  if (kind === 'calendar_dashboard') return parseCalendarDashboard(title, subtitle, extra);
+  if (kind === 'gmail_dashboard') return parseGmailDashboard(title, subtitle, extra);
+  return undefined;
+}
