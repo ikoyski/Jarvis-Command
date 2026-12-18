@@ -160,6 +160,51 @@ test('Google Workspace tool calls preserve exact approval choices while keeping 
   }
 });
 
+test('Google Workspace approval parser supports oneOf decision schemas', async () => {
+  const restore = withFetch((_url, init) => {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    return jsonResponse({
+      jsonrpc: '2.0',
+      id: body.id,
+      result: {
+        resultType: 'input_required',
+        inputRequests: {
+          approval_choice: {
+            method: 'elicitation/create',
+            params: {
+              mode: 'form',
+              message: 'Review this action.',
+              requestedSchema: {
+                type: 'object',
+                properties: {
+                  approval_choice: {
+                    title: 'Allow this action?',
+                    oneOf: [
+                      { const: 'ALLOW_ONCE', title: 'Allow once' },
+                      { const: 'DENY_ONCE', title: 'Do not allow' },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        requestState: '{"opaque":"one-of"}',
+      },
+    });
+  });
+
+  try {
+    const result = await callGoogleWorkspaceMcpTool(calendarUrl, accessToken, 'create_event', {});
+    assert.deepEqual(result.approval?.choices, [
+      { value: 'ALLOW_ONCE', label: 'Allow once' },
+      { value: 'DENY_ONCE', label: 'Do not allow' },
+    ]);
+  } finally {
+    restore();
+  }
+});
+
 test('Google Workspace approval retry binds the exact arguments and sends response fields at the expected level', async () => {
   const originalArgs = { calendarId: 'primary', summary: 'Design review' };
   const requestState = '{"opaque":"state"}';
