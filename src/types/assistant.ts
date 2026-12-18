@@ -41,6 +41,26 @@ export interface McpServerSummary {
   oauthManaged?: boolean;
 }
 
+export interface McpApprovalChoice {
+  value: string;
+  label: string;
+}
+
+export interface McpPendingApproval {
+  id: string;
+  serviceTitle: string;
+  serverName: string;
+  serverHost: string;
+  toolName: string;
+  message: string;
+  question: string;
+  choices: McpApprovalChoice[];
+  createdAt: string;
+  expiresAt: string;
+  status: 'pending' | 'completed' | 'denied' | 'cancelled' | 'error';
+  resultText?: string;
+}
+
 export interface ToolExecutionLog {
   id: string;
   serverId: string;
@@ -48,8 +68,9 @@ export interface ToolExecutionLog {
   args: Record<string, unknown>;
   result: unknown;
   durationMs: number;
-  status: 'ok' | 'error';
+  status: 'ok' | 'error' | 'pending';
   timestamp: string;
+  pendingApproval?: McpPendingApproval;
 }
 
 export interface HomeEntity {
