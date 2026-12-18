@@ -62,6 +62,7 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
   const [review, setReview] = useState(false);
   const [draft, setDraft] = useState<EmailDraft>(EMPTY_DRAFT);
   const [isBusy, setIsBusy] = useState(false);
+  const [approvalPending, setApprovalPending] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,6 +93,7 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
     setReview(false);
     setStatus(null);
     setError(null);
+    setApprovalPending(false);
     setShowCompose(true);
   };
 
@@ -133,7 +135,8 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
       };
       const raw = await onCallWorkspaceTool('gmail', action === 'draft' ? 'create_draft' : 'send_message', args);
       if (approvalRequired(raw)) {
-        setStatus('Google requested approval. Review the approval card in the Jarvis chat; do not submit this message again.');
+        setApprovalPending(true);
+        setStatus('Google requested approval. Review the approval card in the Jarvis chat. Sending is paused to prevent a duplicate.');
         return;
       }
       setStatus(action === 'draft' ? 'Draft saved in Gmail.' : 'Email sent.');
@@ -141,18 +144,22 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
       setReview(false);
       setDraft(EMPTY_DRAFT);
       if (action === 'send') {
-        const refreshed = await onCallWorkspaceTool('gmail', 'search_threads', {
-          query: 'in:inbox',
-          pageSize: 12,
-          view: 'THREAD_VIEW_SUMMARY',
-        });
-        const record = asRecord(refreshed);
-        const payload = parseGoogleWorkspaceDashboard('gmail_dashboard', data.title || 'Gmail', 'Recent inbox messages', {
-          ...record,
-          folder: 'inbox',
-          messages: Array.isArray(record.threads) ? record.threads : Array.isArray(record.messages) ? record.messages : [],
-        });
-        if (payload && payload.kind === 'gmail_dashboard') onUpdateWebUi(payload);
+        try {
+          const refreshed = await onCallWorkspaceTool('gmail', 'search_threads', {
+            query: 'in:inbox',
+            pageSize: 12,
+            view: 'THREAD_VIEW_SUMMARY',
+          });
+          const record = asRecord(refreshed);
+          const payload = parseGoogleWorkspaceDashboard('gmail_dashboard', data.title || 'Gmail', 'Recent inbox messages', {
+            ...record,
+            folder: 'inbox',
+            messages: Array.isArray(record.threads) ? record.threads : Array.isArray(record.messages) ? record.messages : [],
+          });
+          if (payload && payload.kind === 'gmail_dashboard') onUpdateWebUi(payload);
+        } catch {
+          setStatus('Email sent. Inbox refresh failed; do not resend the message.');
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The Gmail action failed.');
@@ -204,10 +211,10 @@ export function GmailDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: Gma
               <pre className="text-xs ui-text-secondary font-sans whitespace-pre-wrap break-words rounded-lg border ui-border p-3 max-h-52 overflow-y-auto">{draft.body}</pre>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => setReview(false)} disabled={isBusy} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Back to edit</button>
-                <button type="button" onClick={() => void finishAction('draft')} disabled={isBusy} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary disabled:opacity-50">
+                <button type="button" onClick={() => void finishAction('draft')} disabled={isBusy || approvalPending} className="rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary disabled:opacity-50">
                   Save draft
                 </button>
-                <button type="button" onClick={() => void finishAction('send')} disabled={isBusy || !draft.to.trim()} className="inline-flex items-center gap-1.5 rounded-lg border ui-accent-soft px-3 py-2 text-xs font-semibold disabled:opacity-50">
+                <button type="button" onClick={() => void finishAction('send')} disabled={isBusy || approvalPending || !draft.to.trim()} className="inline-flex items-center gap-1.5 rounded-lg border ui-accent-soft px-3 py-2 text-xs font-semibold disabled:opacity-50">
                   <Send className="w-3.5 h-3.5" /> {isBusy ? 'Working…' : 'Send now'}
                 </button>
               </div>
