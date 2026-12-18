@@ -3,8 +3,8 @@
 The Jarvis Command public project website is a static site. Its source is maintained in this repository under `docs/`.
 
 - Public URL: https://pages.ikoyski.top/Jarvis-Command/
-- Privacy Policy: https://pages.ikoyski.top/Jarvis-Command/privacy/ (`docs/privacy/index.html`)
-- Terms of Service: https://pages.ikoyski.top/Jarvis-Command/terms/ (`docs/terms/index.html`)
+- Privacy Policy: https://pages.ikoyski.top/Jarvis-Command/privacy.html (`docs/privacy.html`)
+- Terms of Service: https://pages.ikoyski.top/Jarvis-Command/terms.html (`docs/terms.html`)
 - Source: `docs/index.html` and supporting assets in `docs/`
 - Production serving path: the shared Pages document root on the homelab's prod-pve Caddy host
 - Production directory: private host-local `pve/prod-pve/pages/Jarvis-Command/`
