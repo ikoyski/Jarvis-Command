@@ -2202,6 +2202,9 @@ export class McpHubManager {
   buildClaudeCodeMcpConfig(includeAuthHeaders = false): Record<string, unknown> {
     const mcpServers: Record<string, unknown> = {};
     for (const srv of this.servers.values()) {
+      // Google Workspace approval callbacks must stay inside Jarvis's trusted host UI.
+      // Do not pass its OAuth bearer token to the external Claude Code CLI process.
+      if (srv.googleWorkspace) continue;
       const headers =
         includeAuthHeaders && srv.customHeaders && Object.keys(srv.customHeaders).length > 0
           ? { headers: { ...srv.customHeaders } }
