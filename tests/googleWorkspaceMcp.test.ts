@@ -106,7 +106,7 @@ test('Google Workspace discovery uses server/discover then paginated tools/list 
   }
 });
 
-test('Google Workspace tool calls expose one-time approval choices without exposing requestState to the UI', async () => {
+test('Google Workspace tool calls preserve exact approval choices while keeping continuation state server-side', async () => {
   const requestState = JSON.stringify({ elicitationId: 'private-id', requestBinding: 'private-binding' });
   const restore = withFetch((_url, init) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
