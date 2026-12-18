@@ -166,7 +166,7 @@ Google's current guide documents the `2026-07-28` MCP protocol version for the e
 
 **Implemented compatibility foundation:**
 
-- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and required request headers, calls `server/discover`, paginates `tools/list`, and sends elicitation capability metadata with every `tools/list` and `tools/call` request.
+- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and required request headers, calls `server/discover`, paginates `tools/list`, and sends protocol version, client identity, and elicitation capability metadata in every request, including `server/discover`, `tools/list`, and `tools/call`.
 - The stateless transport accepts JSON and SSE responses and correlates each JSON-RPC response with its request ID.
 - The client detects and validates form-mode `InputRequiredResult` challenges, keeps opaque `requestState` server-side, and retries with the same tool name and exact arguments plus the user's exact selected `inputResponses`.
 - Jarvis renders approval cards through its trusted chat UI; approval IDs are short-lived and one-use. The model cannot approve or change a pending request. Denial, cancellation, expiry, tool errors, and repeated approval rounds stop the model's action loop.

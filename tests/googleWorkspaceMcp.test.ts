@@ -103,7 +103,14 @@ test('Google Workspace discovery uses server/discover then paginated tools/list 
     assert.deepEqual(result.tools.map((tool) => tool.name), ['list_events', 'create_event']);
     assert.equal(requests.length, 3);
     assert.equal(requests[0].body.method, 'server/discover');
-    assert.deepEqual(requests[0].body.params, {});
+    const discoveryParams = requests[0].body.params as Record<string, unknown>;
+    const discoveryMeta = discoveryParams._meta as Record<string, unknown>;
+    assert.equal(discoveryMeta['io.modelcontextprotocol/protocolVersion'], '2026-07-28');
+    assert.deepEqual(discoveryMeta['io.modelcontextprotocol/clientCapabilities'], { elicitation: { form: {} } });
+    assert.deepEqual(discoveryMeta['io.modelcontextprotocol/clientInfo'], {
+      name: 'Jarvis Command',
+      version: '1.0.0',
+    });
     assert.equal(requests[1].body.method, 'tools/list');
     assert.equal(requests[2].body.method, 'tools/list');
 
