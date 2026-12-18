@@ -39,10 +39,9 @@ function listingPrompt(
     const folderName = options.folderName || 'My Drive';
     return 'Refresh the Google Drive dashboard for folder "' + escapePromptValue(folderName) +
       '" with exact folder ID "' + escapePromptValue(folderId) +
-      '". Use the connected Google Drive MCP folder-listing or file-search tool whose discovered schema supports listing children of a folder. Apply the exact parent-folder filter supported by that tool; when it accepts Drive API query syntax, use the expression \'"' +
-      folderId + '" in parents\'. Retrieve up to 50 children. If pageToken is supported and supplied, use "' +
-      escapePromptValue(options.pageToken || '') +
-      '". Present a drive_dashboard payload with view="folder", folderId="' + escapePromptValue(folderId) +
+      '". Use the connected Google Drive MCP folder-listing or file-search tool whose discovered schema supports listing children of a folder. Apply a parent-folder filter for this exact folder ID (use the Drive API parent query syntax when the tool supports it). Retrieve up to 50 children.' +
+      (options.pageToken ? ' Continue with page token "' + escapePromptValue(options.pageToken) + '".' : '') +
+      ' Present a drive_dashboard payload with view="folder", folderId="' + escapePromptValue(folderId) +
       '", folderName="' + escapePromptValue(folderName) + '"' +
       (options.parentFolderId ? ', parentFolderId="' + escapePromptValue(options.parentFolderId) + '"' : '') +
       ', files containing exact returned id, name, mimeType, modifiedTime, sizeBytes, owner, description, webViewLink, and parents when available, plus nextPageToken when returned. Keep this read-only; do not alter, move, share, or delete Drive items.';
@@ -55,9 +54,9 @@ function listingPrompt(
       '", files containing exact returned id, name, mimeType, modifiedTime, sizeBytes, owner, description, webViewLink, and parents when available, plus nextPageToken and resultCountEstimate when returned. Keep this read-only; do not modify, move, share, or delete Drive items.';
   }
 
-  return 'Refresh the Google Drive dashboard Recent view. Use the connected Google Drive MCP recent-file listing tool (upstream name list_recent_files) and its discovered input schema to retrieve up to 20 recent files. If pageToken is supported and supplied, use "' +
-    escapePromptValue(options.pageToken || '') +
-    '". Present a drive_dashboard payload with view="recent", files containing exact returned id, name, mimeType, modifiedTime, sizeBytes, owner, description, webViewLink, and parents when available, plus nextPageToken and resultCountEstimate when returned. Keep this read-only; do not modify, move, share, or delete Drive items.';
+  return 'Refresh the Google Drive dashboard Recent view. Use the connected Google Drive MCP recent-file listing tool (upstream name list_recent_files) and its discovered input schema to retrieve up to 20 recent files.' +
+    (options.pageToken ? ' Continue with page token "' + escapePromptValue(options.pageToken) + '".' : '') +
+    ' Present a drive_dashboard payload with view="recent", files containing exact returned id, name, mimeType, modifiedTime, sizeBytes, owner, description, webViewLink, and parents when available, plus nextPageToken and resultCountEstimate when returned. Keep this read-only; do not modify, move, share, or delete Drive items.';
 }
 
 function openFilePrompt(file: WorkspaceDriveFileSummary): string {
