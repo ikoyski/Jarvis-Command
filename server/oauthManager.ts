@@ -145,6 +145,36 @@ function safePublicUrl(raw: string): URL {
   return parsed;
 }
 
+function issuerIdentifiersMatch(left: string, right: string): boolean {
+  if (left === right) return true;
+
+  try {
+    const leftUrl = new URL(left);
+    const rightUrl = new URL(right);
+    // Google Workspace MCP Protected Resource Metadata currently advertises
+    // https://accounts.google.com/ while Google's authorization-server
+    // metadata identifies the same root issuer as https://accounts.google.com.
+    // Treat only equivalent origin-root identifiers as equal; preserve strict
+    // matching for issuer URLs that contain a path.
+    return leftUrl.pathname === '/' &&
+      rightUrl.pathname === '/' &&
+      !leftUrl.search &&
+      !leftUrl.hash &&
+      !rightUrl.search &&
+      !rightUrl.hash &&
+      leftUrl.origin === rightUrl.origin;
+  } catch {
+    return false;
+  }
+}
+
+function canonicalizeRootIssuer(issuer: string): string {
+  const parsed = new URL(issuer);
+  return parsed.pathname === '/' && !parsed.search && !parsed.hash
+    ? parsed.origin
+    : issuer;
+}
+
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
@@ -566,7 +596,7 @@ export class JarvisOAuthManager {
       if (!servers.length) {
         throw new Error('Protected Resource Metadata does not advertise an Authorization Server.');
       }
-      if (issuer && !servers.includes(issuer)) {
+      if (issuer && !servers.some((advertisedIssuer) => issuerIdentifiersMatch(advertisedIssuer, issuer!))) {
         throw new Error('The configured issuer is not listed by this MCP server in Protected Resource Metadata.');
       }
       if (!issuer) {
@@ -575,6 +605,9 @@ export class JarvisOAuthManager {
         }
         issuer = servers[0];
       }
+      // Use the canonical root form expected by Google's authorization-server
+      // metadata, even when the resource metadata includes a trailing slash.
+      issuer = canonicalizeRootIssuer(issuer);
 
       const resource = stringValue(resourceMetadata.resource) || connection.url;
       connection.resourceUri = safeUrl(resource, 'Protected Resource identifier').toString();
