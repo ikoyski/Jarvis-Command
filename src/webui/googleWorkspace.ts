@@ -39,6 +39,16 @@ function safeGoogleLink(value: unknown, hostname: 'calendar.google.com' | 'mail.
   }
 }
 
+function recipientsText(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return text(value, 1000);
+  const entries = value.slice(0, 20).map((entry) => {
+    if (typeof entry === 'string') return entry;
+    const record = asRecord(entry);
+    return record ? text(record.email ?? record.emailAddress ?? record.address, 250) : undefined;
+  }).filter((entry): entry is string => Boolean(entry));
+  return entries.length ? entries.join(', ').slice(0, 1000) : undefined;
+}
+
 function dateString(value: unknown): string | undefined {
   const candidate = text(value, 100);
   if (!candidate) return undefined;
@@ -128,27 +138,49 @@ function parseGmailDashboard(
   const folder = extra.folder === 'sent' || extra.folder === 'drafts' || extra.folder === 'search'
     ? extra.folder
     : 'inbox';
-  const messages = (Array.isArray(extra.messages) ? extra.messages : [])
+  const rawMessageItems = Array.isArray(extra.messages)
+    ? extra.messages
+    : Array.isArray(extra.drafts)
+      ? extra.drafts
+      : [];
+  const messages = rawMessageItems
     .slice(0, 50)
     .map((raw) => {
-      const thread = asRecord(raw);
-      if (!thread) return undefined;
-      const id = text(thread.id ?? thread.threadId, 512);
+      const wrapper = asRecord(raw);
+      if (!wrapper) return undefined;
+      // Gmail list_drafts wraps the message resource in a Draft object.
+      const nestedMessage = asRecord(wrapper.message);
+      const thread = nestedMessage || wrapper;
+      const id = text(wrapper.id ?? thread.id ?? thread.threadId, 512);
       if (!id) return undefined;
-      const labels = stringArray(thread.labels ?? thread.labelIds, 40);
+      const latestMessages = Array.isArray(thread.messages) ? thread.messages : [];
+      const latest = asRecord(latestMessages[latestMessages.length - 1]);
+      const labels = stringArray(thread.labels ?? thread.labelIds ?? latest?.labelIds, 40);
+      const sender = text(thread.sender ?? thread.from ?? latest?.sender ?? latest?.from, 500);
+      const displayNames = Array.isArray(latest?.addressDisplayNames) ? latest.addressDisplayNames : [];
+      const displayName = displayNames
+        .map((entry) => asRecord(entry))
+        .find((entry) => entry && entry.emailAddress === sender);
+      const senderLabel = text(displayName?.displayName, 300) || sender;
+      const recipientLabel = recipientsText(thread.toRecipients ?? latest?.toRecipients);
+      const snippet = text(thread.snippet ?? latest?.snippet, 2000) || '';
       return {
         id,
-        threadId: text(thread.threadId, 512) || id,
-        sender: text(thread.sender ?? thread.from, 500) || (folder === 'drafts' ? 'Draft' : 'Unknown sender'),
-        subject: text(thread.subject, 500) || '(No subject)',
-        date: text(thread.date ?? thread.internalDate, 100) || '',
-        snippet: text(thread.snippet, 2000) || '',
-        messageCount: typeof thread.messageCount === 'number' && Number.isFinite(thread.messageCount)
-          ? Math.max(1, Math.min(500, Math.floor(thread.messageCount)))
-          : 1,
+        threadId: text(thread.threadId ?? wrapper.threadId, 512) || id,
+        sender: senderLabel || (folder === 'drafts' ? (recipientLabel ? 'Draft to ' + recipientLabel : 'Draft') : 'Unknown sender'),
+        subject: text(thread.subject ?? latest?.subject, 500) || '(No subject)',
+        date: text(thread.date ?? thread.internalDate ?? latest?.date ?? latest?.internalDate, 100) || '',
+        snippet,
+        messageCount: typeof wrapper.messageCount === 'number' && Number.isFinite(wrapper.messageCount)
+          ? Math.max(1, Math.min(500, Math.floor(wrapper.messageCount)))
+          : typeof thread.messageCount === 'number' && Number.isFinite(thread.messageCount)
+            ? Math.max(1, Math.min(500, Math.floor(thread.messageCount)))
+            : 1,
         unread: thread.unread === true || labels.includes('UNREAD'),
         labels,
-        ...(safeGoogleLink(thread.viewUrl, 'mail.google.com') ? { viewUrl: safeGoogleLink(thread.viewUrl, 'mail.google.com') } : {}),
+        ...(safeGoogleLink(wrapper.viewUrl ?? thread.viewUrl ?? latest?.viewUrl, 'mail.google.com')
+          ? { viewUrl: safeGoogleLink(wrapper.viewUrl ?? thread.viewUrl ?? latest?.viewUrl, 'mail.google.com') }
+          : {}),
       };
     })
     .filter((value): value is NonNullable<typeof value> => Boolean(value));
@@ -174,8 +206,8 @@ function parseGmailDashboard(
             return {
               fileName,
               ...(text(attachment.mimeType, 200) ? { mimeType: text(attachment.mimeType, 200) } : {}),
-              ...(typeof attachment.sizeBytes === 'number' && Number.isFinite(attachment.sizeBytes)
-                ? { sizeBytes: Math.max(0, Math.min(100_000_000, Math.floor(attachment.sizeBytes))) }
+              ...(typeof (attachment.sizeBytes ?? attachment.sizeEstimatedBytes) === 'number' && Number.isFinite(attachment.sizeBytes ?? attachment.sizeEstimatedBytes)
+                ? { sizeBytes: Math.max(0, Math.min(100_000_000, Math.floor(Number(attachment.sizeBytes ?? attachment.sizeEstimatedBytes)))) }
                 : {}),
             };
           })
@@ -183,11 +215,11 @@ function parseGmailDashboard(
         return {
           id: messageId,
           sender: text(message.sender ?? message.from, 500) || 'Unknown sender',
-          ...(text(message.to, 1000) ? { to: text(message.to, 1000) } : {}),
-          ...(text(message.cc, 1000) ? { cc: text(message.cc, 1000) } : {}),
+          ...(recipientsText(message.to ?? message.toRecipients) ? { to: recipientsText(message.to ?? message.toRecipients) } : {}),
+          ...(recipientsText(message.cc ?? message.ccRecipients) ? { cc: recipientsText(message.cc ?? message.ccRecipients) } : {}),
           subject: text(message.subject, 500) || '(No subject)',
           date: text(message.date ?? message.internalDate, 100) || '',
-          bodyText: text(message.bodyText ?? message.plainText ?? message.snippet, 16000) || '',
+          bodyText: text(message.bodyText ?? message.plaintextBody ?? message.plainText ?? message.snippet, 16000) || '',
           attachments,
         };
       })
