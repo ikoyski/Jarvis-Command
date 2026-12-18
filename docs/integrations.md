@@ -110,3 +110,7 @@ Remote MCP registrations, connection metadata, and OAuth tokens are stored encry
 **Playwright is disconnected.** Confirm the worker is running and use MCP Hub Retry after reviewing `jarvis-playwright` logs.
 
 **A remote MCP connection fails OAuth.** Verify the exact public HTTPS resource URL, issuer, callback address, allowed scopes, client registration policy, and server availability. Reauthorize a saved connection if its tokens have expired or been revoked.
+
+## Google Workspace (planned)
+
+Jarvis is designed to add one linked Google account with incremental, service-specific permissions for Gmail, Calendar, Drive, Tasks, Contacts, Docs, and Sheets. Gmail is the first planned service, with read/search, draft, and send-after-confirmation workflows. Google Workspace is not yet an active built-in integration; credentials, APIs, and dashboards must be implemented before it can be connected. See [Google Workspace Integration Architecture](google-workspace-architecture.md) for the implementation plan and Google OAuth scope considerations.
