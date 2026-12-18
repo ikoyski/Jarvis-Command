@@ -325,6 +325,7 @@ export async function callGoogleWorkspaceMcpTool(
   continuation?: {
     requestState: string;
     requestKey: string;
+    responseFieldName: string;
     response: GoogleWorkspaceApprovalResponse;
   }
 ): Promise<GoogleWorkspaceMcpCallResult> {
@@ -340,7 +341,7 @@ export async function callGoogleWorkspaceMcpTool(
         ? {
             action: 'accept',
             content: {
-              [continuation.requestKey]: continuation.response.value,
+              [continuation.responseFieldName]: continuation.response.value,
             },
           }
         : {
