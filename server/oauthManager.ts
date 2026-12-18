@@ -524,7 +524,7 @@ export class JarvisOAuthManager {
   async createReauthorizationUrl(
     sessionId: string,
     connectionId: string
-  ): Promise<{ authorizationUrl: string; connection: OAuthMcpConnection }> {
+  ): Promise<{ authorizationUrl: string; connection: Omit<OAuthMcpConnection, 'clientSecret'> }> {
     this.requireSession(sessionId);
     const existing = this.connections.get(connectionId);
     if (!existing) {
