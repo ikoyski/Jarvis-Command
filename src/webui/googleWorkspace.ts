@@ -27,7 +27,10 @@ function safeGoogleLink(value: unknown, hostname: 'calendar.google.com' | 'mail.
   if (!candidate) return undefined;
   try {
     const url = new URL(candidate);
-    if (url.protocol !== 'https:' || url.hostname !== hostname || url.username || url.password) {
+    const allowedHost = hostname === 'calendar.google.com'
+      ? url.hostname === 'calendar.google.com' || (url.hostname === 'www.google.com' && url.pathname === '/calendar/event')
+      : url.hostname === 'mail.google.com';
+    if (url.protocol !== 'https:' || !allowedHost || url.username || url.password) {
       return undefined;
     }
     return url.toString();
@@ -194,6 +197,7 @@ function parseGmailDashboard(
         id,
         subject: text(selectedRaw.subject, 500) || detailMessages[0].subject,
         messages: detailMessages,
+        ...(safeGoogleLink(selectedRaw.viewUrl, 'mail.google.com') ? { viewUrl: safeGoogleLink(selectedRaw.viewUrl, 'mail.google.com') } : {}),
       };
     }
   }
