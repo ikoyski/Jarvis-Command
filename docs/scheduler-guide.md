@@ -67,6 +67,16 @@ The allowlist is a comma-separated list of exact Home Assistant switch entity ID
 
 An action more than five minutes late is skipped. For a recurring action, that occurrence is skipped and the next occurrence remains scheduled. If Home Assistant is unavailable at execution, the attempted occurrence is recorded as failed; the recurring schedule remains for its next occurrence.
 
+## Runtime clock and relative dates
+
+Jarvis exposes `system_get_current_datetime`, which reads the current timestamp directly from the server process clock and returns both UTC and the configured Scheduler timezone, including the local date, time, and UTC offset. The same snapshot is included in the Agent Engine system context for every normal provider turn. `system_runtime_metrics` also includes this clock snapshot under `dateTime`.
+
+For requests such as “what time is it?”, “today at 10 AM”, or “tomorrow morning”, the agent must use `system_get_current_datetime` rather than model knowledge or web search. The current-time tool reports the server/container timezone separately from the Scheduler timezone so a timezone configuration difference is visible.
+
+If a requested one-time alarm or reminder is already in the past, the Scheduler rejects it and includes its actual local current timestamp, timezone, and UTC timestamp in the error. The agent must report that returned time accurately; it must not silently move the schedule to another day or invent a clock reading.
+
+The clock is only as accurate as the host's system clock. If the reported UTC time is wrong, verify time synchronization on the Docker host and container before changing Jarvis scheduling logic.
+
 ## Timezones and recurrence
 
 - The default zone is `Asia/Manila`.
