@@ -644,6 +644,76 @@ export default function App() {
     return data.parsedJson;
   };
 
+  const handleRespondMcpApproval = async (
+    messageId: string,
+    approvalId: string,
+    choiceValue: string | null
+  ) => {
+    const res = await fetch('/api/mcp/elicitation/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        approvalId,
+        ...(choiceValue === null ? { cancel: true } : { choiceValue }),
+      }),
+    });
+    const data = (await res.json()) as {
+      status?: 'completed' | 'denied' | 'cancelled' | 'pending';
+      result?: unknown;
+      pendingApproval?: ToolExecutionLog['pendingApproval'];
+      recentLogs?: ToolExecutionLog[];
+      error?: string;
+    };
+    if (!res.ok) throw new Error(data.error || 'Google Workspace approval failed.');
+    if (data.recentLogs) setRecentLogs(data.recentLogs);
+
+    const resultText = data.result === undefined
+      ? undefined
+      : typeof data.result === 'string'
+        ? data.result
+        : JSON.stringify(data.result, null, 2);
+    setMessages((previous) => previous.map((message) => {
+      if (message.id !== messageId) return message;
+      let sourceTool: ToolExecutionLog | undefined;
+      const updatedTools = message.toolCalls.map((tool) => {
+        if (tool.pendingApproval?.id !== approvalId) return tool;
+        sourceTool = tool;
+        const nextStatus = data.status === 'completed'
+          ? 'completed'
+          : data.status === 'denied'
+            ? 'denied'
+            : data.status === 'cancelled'
+              ? 'cancelled'
+              : 'continued';
+        return {
+          ...tool,
+          status: data.status === 'completed' ? 'ok' : 'error',
+          result: data.result ?? tool.result,
+          pendingApproval: {
+            ...tool.pendingApproval,
+            status: nextStatus,
+            ...(resultText ? { resultText } : {}),
+          },
+        };
+      });
+
+      if (data.status === 'pending' && data.pendingApproval && sourceTool) {
+        updatedTools.push({
+          id: `approval-${data.pendingApproval.id}`,
+          serverId: sourceTool.serverId,
+          toolName: sourceTool.toolName,
+          args: sourceTool.args,
+          result: { approvalRequired: true, message: 'Waiting for another user approval.' },
+          durationMs: 0,
+          status: 'pending',
+          timestamp: new Date().toISOString(),
+          pendingApproval: data.pendingApproval,
+        });
+      }
+      return { ...message, toolCalls: updatedTools };
+    }));
+  };
+
   const handleControlHomeEntity = async (
     entityId: string,
     action: 'turn_on' | 'turn_off' | 'toggle' | 'set_temperature' | 'lock' | 'unlock',
@@ -903,6 +973,7 @@ export default function App() {
           onSendPrompt={(text) => void sendPrompt(text)}
           onUnlockAudio={() => void voice.ensureRunningAudioContext()}
           onSpeakMessage={(text) => void voice.playTtsAudio({ text })}
+          onRespondMcpApproval={handleRespondMcpApproval}
           activeWebUi={activeWebUi}
           webUiTabs={webUiTabs}
           activeWebUiTabId={activeWebUiTabId}
