@@ -61,6 +61,26 @@ A `stdio-config` record is export configuration for Claude Code, not a command t
 
 Saved MCP connection metadata is not proof of current connectivity. MCP sessions/connections can be scoped to browser sessions; a reconnect or reauthorization may be needed when a saved remote endpoint is unavailable or tokens are revoked.
 
+### Google Workspace MCP (planned; additional controls required)
+
+Google Workspace is planned as a set of Google-hosted remote MCP service connections grouped in the Jarvis interface. It is not currently connected. Google's requirements expose gaps that must be resolved before enabling its full endpoints:
+
+- **Confidential OAuth client:** Google's AI-agent OAuth setup provides a client ID and client secret. The current generic `OAuthMcpConnection` model and token exchange do not yet support confidential client-secret authentication. Implement server-side secret storage and token exchange/refresh without exposing the secret to the browser, model, logs, or Git.
+- **Form elicitation:** Google's primary `/mcp/v1` endpoint can return approval challenges using MCP form elicitation. The current Jarvis MCP manager advertises empty client capabilities and the tool-call path does not handle the challenge/retry protocol. Add a trusted Jarvis approval UI and server-controlled pending state before enabling the full endpoint.
+- **Protocol and transport:** Google currently documents MCP protocol version `2026-07-28` for the stateless elicitation flow. The current custom stateless MCP helper sends `2025-11-25`. Implement and test the required headers, JSON/SSE response parsing, and stateless retry semantics against Google's current documentation.
+- **Least privilege:** `tools/list` can return tool definitions even when the OAuth token lacks the scopes required to execute them. Treat tool discovery and successful authorization as separate checks. Request only scopes needed by enabled services and capabilities.
+- **Multiple resource servers:** Google exposes one endpoint per product. Do not assume an access token for one Google MCP resource is valid for another. Group connected services under one visible account only after verifying the authenticated Google identity for each service.
+- **Approval layering:** Google evaluates user and administrator policies server-side. Jarvis must keep its own host-side allowlists and restrictions. A Google approval choice cannot override a Jarvis policy denial or a Google administrator block.
+- **No model-controlled approvals:** The model must not receive or edit the opaque approval `requestState`, supply its own approval response, or modify the original arguments between challenge and retry. The retry must use the exact tool name and arguments from the original call and the user's response from a trusted UI interaction.
+- **Fallback limitations:** Prefer `/mcp/v1` only when full form elicitation is implemented. `/mcp/v1self` is a reduced fallback for supported products; People API has no self-mode endpoint. Do not silently downgrade the service or imply full functionality on the fallback endpoint.
+
+Google's server-side approval prompts are one layer, not a replacement for Jarvis governance. Google documents one-time and, when policy permits, persistent approval choices. Jarvis must render only the choices supplied for that request and retain its own restrictions on sensitive actions. For background tasks that cannot reach a trusted user, do not attempt operations that require interactive approval.
+
+References:
+- [Configure Google Workspace MCP servers](https://developers.google.com/workspace/guides/configure-mcp-servers)
+- [Google Workspace MCP tools and endpoints](https://developers.google.com/workspace/guides/mcp-server-tools)
+- [Google Workspace MCP form elicitation](https://developers.google.com/workspace/guides/mcp-elicitation)
+
 ## Home Assistant action boundaries
 
 Home Assistant is an explicit privileged integration. Jarvis discovers current live entities and validates exact entity IDs before controlling them.
