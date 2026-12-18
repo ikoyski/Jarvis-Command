@@ -39,6 +39,26 @@ function safeGoogleLink(value: unknown, hostname: 'calendar.google.com' | 'mail.
   }
 }
 
+function safeDriveLink(value: unknown): string | undefined {
+  const candidate = text(value, 2048);
+  if (!candidate) return undefined;
+  try {
+    const url = new URL(candidate);
+    const allowedHosts = new Set([
+      'drive.google.com',
+      'docs.google.com',
+      'sheets.google.com',
+      'slides.google.com',
+    ]);
+    if (url.protocol !== 'https:' || !allowedHosts.has(url.hostname) || url.username || url.password) {
+      return undefined;
+    }
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
 function recipientsText(value: unknown): string | undefined {
   if (!Array.isArray(value)) return text(value, 1000);
   const entries = value.slice(0, 20).map((entry) => {
@@ -249,6 +269,129 @@ function parseGmailDashboard(
   };
 }
 
+function parseDriveDashboard(
+  title: string,
+  subtitle: string,
+  extra: RecordValue
+): WebUiPayload {
+  const view = extra.view === 'search' || extra.view === 'folder' ? extra.view : 'recent';
+  const folderId = text(extra.folderId, 512);
+  const rawFiles = Array.isArray(extra.files)
+    ? extra.files
+    : Array.isArray(extra.items)
+      ? extra.items
+      : Array.isArray(extra.results)
+        ? extra.results
+        : [];
+  const files = rawFiles
+    .slice(0, 100)
+    .map((raw) => {
+      const wrapper = asRecord(raw);
+      if (!wrapper) return undefined;
+      const file = asRecord(wrapper.file) || wrapper;
+      const id = text(file.id ?? file.fileId ?? wrapper.id, 512);
+      const name = text(file.name ?? file.title ?? wrapper.name, 500);
+      if (!id || !name) return undefined;
+      const mimeType = text(file.mimeType ?? file.mime_type ?? wrapper.mimeType, 200) || 'application/octet-stream';
+      const ownerRaw = file.owner ?? file.owners ?? file.lastModifyingUser;
+      const ownerEntry = Array.isArray(ownerRaw) ? ownerRaw[0] : ownerRaw;
+      const ownerRecord = asRecord(ownerEntry);
+      const owner = typeof ownerEntry === 'string'
+        ? text(ownerEntry, 300)
+        : text(ownerRecord?.displayName ?? ownerRecord?.emailAddress ?? ownerRecord?.email, 300);
+      const rawSize = file.sizeBytes ?? file.fileSize ?? file.size ?? wrapper.sizeBytes;
+      const parsedSize = typeof rawSize === 'number'
+        ? rawSize
+        : typeof rawSize === 'string' && /^\d+$/.test(rawSize)
+          ? Number(rawSize)
+          : undefined;
+      const parentsRaw = Array.isArray(file.parents) ? file.parents : file.parentId ? [file.parentId] : [];
+      const parents = parentsRaw
+        .map((entry) => typeof entry === 'string' ? entry : text(asRecord(entry)?.id, 512))
+        .filter((entry): entry is string => Boolean(entry))
+        .slice(0, 10);
+      const webViewLink = safeDriveLink(file.webViewLink ?? file.webViewUrl ?? file.viewUrl ?? file.url ?? wrapper.webViewLink);
+      return {
+        id,
+        name,
+        mimeType,
+        ...(text(file.modifiedTime ?? file.modified_time ?? file.modifiedAt, 100)
+          ? { modifiedTime: text(file.modifiedTime ?? file.modified_time ?? file.modifiedAt, 100) }
+          : {}),
+        ...(typeof parsedSize === 'number' && Number.isFinite(parsedSize) && parsedSize >= 0
+          ? { sizeBytes: Math.min(Math.floor(parsedSize), 1_000_000_000_000) }
+          : {}),
+        ...(owner ? { owner } : {}),
+        ...(text(file.description, 1000) ? { description: text(file.description, 1000) } : {}),
+        ...(webViewLink ? { webViewLink } : {}),
+        ...(parents.length > 0 ? { parents } : {}),
+      };
+    })
+    .filter((value): value is NonNullable<typeof value> => Boolean(value));
+
+  const selectedRaw = asRecord(extra.selectedFile);
+  let selectedFile: Extract<WebUiPayload, { kind: 'drive_dashboard' }>['selectedFile'];
+  if (selectedRaw) {
+    const selectedId = text(selectedRaw.id ?? selectedRaw.fileId, 512);
+    const selectedName = text(selectedRaw.name ?? selectedRaw.title, 500);
+    if (selectedId && selectedName) {
+      const matchingFile = files.find((file) => file.id === selectedId);
+      const rawContent = selectedRaw.fileContent
+        ?? selectedRaw.plainText
+        ?? selectedRaw.textContent
+        ?? selectedRaw.extractedText
+        ?? selectedRaw.bodyText
+        ?? selectedRaw.contentText
+        ?? selectedRaw.content;
+      const content = typeof rawContent === 'string' ? rawContent.slice(0, 32_000) : '';
+      const mimeType = text(selectedRaw.mimeType ?? selectedRaw.mime_type, 200)
+        || matchingFile?.mimeType
+        || 'application/octet-stream';
+      const selectedLink = safeDriveLink(selectedRaw.webViewLink ?? selectedRaw.webViewUrl ?? selectedRaw.viewUrl ?? selectedRaw.url);
+      const webViewLink = selectedLink || matchingFile?.webViewLink;
+      const rawSize = selectedRaw.sizeBytes ?? selectedRaw.fileSize ?? selectedRaw.size;
+      const parsedSize = typeof rawSize === 'number'
+        ? rawSize
+        : typeof rawSize === 'string' && /^\d+$/.test(rawSize)
+          ? Number(rawSize)
+          : matchingFile?.sizeBytes;
+      const selectedOwner = text(selectedRaw.owner, 300) || matchingFile?.owner;
+      const modifiedTime = text(selectedRaw.modifiedTime ?? selectedRaw.modified_time, 100)
+        || matchingFile?.modifiedTime;
+      selectedFile = {
+        id: selectedId,
+        name: selectedName,
+        mimeType,
+        content,
+        ...(modifiedTime ? { modifiedTime } : {}),
+        ...(typeof parsedSize === 'number' && Number.isFinite(parsedSize) && parsedSize >= 0
+          ? { sizeBytes: Math.min(Math.floor(parsedSize), 1_000_000_000_000) }
+          : {}),
+        ...(selectedOwner ? { owner: selectedOwner } : {}),
+        ...(webViewLink ? { webViewLink } : {}),
+        ...(matchingFile?.parents ? { parents: matchingFile.parents } : {}),
+      };
+    }
+  }
+
+  return {
+    kind: 'drive_dashboard',
+    title,
+    subtitle,
+    view,
+    files,
+    ...(text(extra.searchQuery, 500) ? { searchQuery: text(extra.searchQuery, 500) } : {}),
+    ...(folderId ? { folderId } : {}),
+    ...(text(extra.folderName, 500) ? { folderName: text(extra.folderName, 500) } : {}),
+    ...(text(extra.parentFolderId, 512) ? { parentFolderId: text(extra.parentFolderId, 512) } : {}),
+    ...(text(extra.nextPageToken, 2048) ? { nextPageToken: text(extra.nextPageToken, 2048) } : {}),
+    ...(extra.resultCountEstimate !== undefined && extra.resultCountEstimate !== null
+      ? { resultCountEstimate: String(extra.resultCountEstimate).slice(0, 40) }
+      : {}),
+    ...(selectedFile ? { selectedFile } : {}),
+  };
+}
+
 export function parseGoogleWorkspaceDashboard(
   kind: unknown,
   title: string,
@@ -257,5 +400,6 @@ export function parseGoogleWorkspaceDashboard(
 ): WebUiPayload | undefined {
   if (kind === 'calendar_dashboard') return parseCalendarDashboard(title, subtitle, extra);
   if (kind === 'gmail_dashboard') return parseGmailDashboard(title, subtitle, extra);
+  if (kind === 'drive_dashboard') return parseDriveDashboard(title, subtitle, extra);
   return undefined;
 }

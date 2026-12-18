@@ -20,6 +20,11 @@ export const WEBUI_VIEW_REGISTRY = {
     description: 'Theme-aware inbox, search, drafts, and plain-text email thread reader.',
     group: 'workspace',
   },
+  drive_dashboard: {
+    label: 'Google Drive',
+    description: 'Theme-aware recent files, search, folder browsing, and plain-text document previews.',
+    group: 'workspace',
+  },
   home_dashboard: {
     label: 'Smart Home',
     description: 'Live Home Assistant devices, Area filters, sensors, and safe controls.',
@@ -105,6 +110,15 @@ export const DASHBOARD_SHORTCUT_REGISTRY = [
     mode: 'agent',
     icon: 'mail',
     prompt: 'Open my Gmail dashboard. Use the connected Gmail MCP search_threads tool to retrieve the 15 most recent inbox conversations using THREAD_VIEW_SUMMARY. Keep this read-only: do not mark messages as read, archive, label, delete, or modify anything. Present a gmail_dashboard payload with folder="inbox", messages containing threadId, sender, subject, date, snippet, messageCount, unread, labels, and viewUrl when returned, plus nextPageToken and resultCountEstimate when available.',
+  },
+  {
+    id: 'drive',
+    label: 'Google Drive',
+    description: 'Browse recent files, search Drive, navigate folders, and preview documents.',
+    viewKind: 'drive_dashboard',
+    mode: 'agent',
+    icon: 'hard-drive',
+    prompt: 'Open my Google Drive dashboard. Call the connected Google Drive MCP list_recent_files tool with pageSize=20 and orderBy="recency". Present a drive_dashboard payload with view="recent", files mapped from returned Drive File fields id, title as name, mimeType, modifiedTime, fileSize as sizeBytes, owner, description, viewUrl as webViewLink, and parentId as parents. Include nextPageToken when returned. This is strictly read-only; do not create, edit, move, share, or delete Drive items.',
   },
   {
     id: 'proxmox',

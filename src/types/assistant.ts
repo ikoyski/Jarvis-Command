@@ -231,6 +231,23 @@ export interface GmailThreadDetail {
   viewUrl?: string;
 }
 
+export interface WorkspaceDriveFileSummary {
+  id: string;
+  name: string;
+  mimeType: string;
+  modifiedTime?: string;
+  sizeBytes?: number;
+  owner?: string;
+  description?: string;
+  webViewLink?: string;
+  parents?: string[];
+}
+
+export interface WorkspaceDriveFilePreview extends WorkspaceDriveFileSummary {
+  /** Plain-text extraction only; binary data and HTML are never rendered. */
+  content: string;
+}
+
 export type WebUiPayload =
   | {
       kind: 'calendar_dashboard';
@@ -254,6 +271,20 @@ export type WebUiPayload =
       nextPageToken?: string;
       resultCountEstimate?: string;
       selectedThread?: GmailThreadDetail;
+    }
+  | {
+      kind: 'drive_dashboard';
+      title: string;
+      subtitle: string;
+      view: 'recent' | 'search' | 'folder';
+      files: WorkspaceDriveFileSummary[];
+      searchQuery?: string;
+      folderId?: string;
+      folderName?: string;
+      parentFolderId?: string;
+      nextPageToken?: string;
+      resultCountEstimate?: string;
+      selectedFile?: WorkspaceDriveFilePreview;
     }
   | {
       kind: 'home_dashboard';

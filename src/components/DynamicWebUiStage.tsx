@@ -25,6 +25,7 @@ import { WebUiHomepage } from './WebUiHomepage.tsx';
 import { SentinelIncidentReportView } from './SentinelIncidentReportView.tsx';
 import { GoogleCalendarDashboard } from './GoogleCalendarDashboard.tsx';
 import { GmailDashboard } from './GmailDashboard.tsx';
+import { GoogleDriveDashboard } from './GoogleDriveDashboard.tsx';
 
 interface SmartPlugPowerOffConfirmation {
   confirmationId: string;
@@ -151,6 +152,10 @@ export function DynamicWebUiStage({
 
   if (webUi.kind === 'gmail_dashboard') {
     return <GmailDashboard data={webUi} onSendPrompt={onSendPrompt} />;
+  }
+
+  if (webUi.kind === 'drive_dashboard') {
+    return <GoogleDriveDashboard data={webUi} onSendPrompt={onSendPrompt} />;
   }
 
   if (webUi.kind === 'incident_report') {
