@@ -34,6 +34,7 @@ import type {
 } from '../src/types/assistant.ts';
 
 const WORKSPACE_ROOT = path.resolve(process.cwd());
+const MAX_GOOGLE_WORKSPACE_ELICITATION_ROUNDS = 3;
 
 interface PendingHomeAssistantControl {
   entityId: string;
@@ -2319,7 +2320,7 @@ export class McpHubManager {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Google Workspace approval could not be completed.';
       const details = error instanceof Error && 'data' in error ? JSON.stringify((error as { data?: unknown }).data) : '';
-      const deniedByGoogle = /UserDeniedAction/i.test(`${message} ${details}`);
+      const deniedByGoogle = /User(?:Denied|Cancelled)Action/i.test(`${message} ${details}`);
       if (!deniedByGoogle) throw error;
 
       const status = response.action === 'cancel' ? 'cancelled' : 'denied';
