@@ -140,3 +140,43 @@ test('Gmail dashboard accepts native Gmail MCP thread and draft resource shapes'
   assert.equal(result.selectedThread?.messages[0].to, 'ikoyski@gmail.com');
   assert.equal(result.selectedThread?.messages[0].attachments[0].sizeBytes, 2048);
 });
+
+test('Gmail dashboard accepts a plain-text draft detail response without exposing HTML', () => {
+  const result = parseGoogleWorkspaceDashboard('gmail_dashboard', 'Gmail', 'Drafts', {
+    folder: 'drafts',
+    messages: [{
+      id: 'draft-123',
+      threadId: 'thread-456',
+      sender: 'ikoyski@gmail.com',
+      toRecipients: ['recipient@example.com'],
+      subject: 'Draft subject',
+      date: '2026-12-18T08:00:00Z',
+      snippet: 'Draft preview',
+      viewUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-123',
+      labelIds: ['DRAFT'],
+    }],
+    selectedThread: {
+      id: 'draft-123',
+      subject: 'Draft subject',
+      viewUrl: 'https://mail.google.com/mail/u/0/#drafts/draft-123',
+      messages: [{
+        messageId: 'message-456',
+        sender: 'ikoyski@gmail.com',
+        toRecipients: ['recipient@example.com'],
+        subject: 'Draft subject',
+        date: '2026-12-18T08:00:00Z',
+        plaintextBody: 'This is a saved draft.',
+        htmlBody: '<p>This must not be displayed.</p>',
+      }],
+    },
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, 'gmail_dashboard');
+  if (result.kind !== 'gmail_dashboard') return;
+  assert.equal(result.folder, 'drafts');
+  assert.equal(result.messages[0].id, 'draft-123');
+  assert.equal(result.selectedThread?.messages[0].id, 'message-456');
+  assert.equal(result.selectedThread?.messages[0].bodyText, 'This is a saved draft.');
+  assert.equal(result.selectedThread?.viewUrl, 'https://mail.google.com/mail/u/0/#drafts/draft-123');
+});
