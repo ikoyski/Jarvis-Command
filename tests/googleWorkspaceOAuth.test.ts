@@ -67,13 +67,17 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
         ? new URLSearchParams(body)
         : new URLSearchParams(String(body || ''));
       tokenRequests.push(params);
-      return jsonResponse({
+      const tokenPayload: Record<string, unknown> = {
         access_token: 'google-workspace-access-token',
-        refresh_token: 'google-workspace-refresh-token',
         expires_in: 3600,
         token_type: 'Bearer',
         scope: 'https://www.googleapis.com/auth/calendar.events',
-      });
+      };
+      // Google commonly omits refresh_token after the initial authorization.
+      if (tokenRequests.length === 1) {
+        tokenPayload.refresh_token = 'google-workspace-refresh-token';
+      }
+      return jsonResponse(tokenPayload);
     }
 
     throw new Error(`Unexpected test fetch: ${method} ${url}`);
@@ -97,6 +101,7 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     const authorizationUrl = new URL(started.authorizationUrl);
     assert.equal(authorizationUrl.searchParams.get('client_id'), clientId);
     assert.equal(authorizationUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(authorizationUrl.searchParams.get('prompt'), 'consent');
     assert.equal(authorizationUrl.searchParams.get('scope'), 'https://www.googleapis.com/auth/calendar.events');
     assert.equal(authorizationUrl.searchParams.get('client_secret'), null);
     const state = authorizationUrl.searchParams.get('state');
@@ -123,6 +128,7 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     const reauthorization = await reloaded.createReauthorizationUrl(reloadedSession, completed.id);
     const reauthorizationUrl = new URL(reauthorization.authorizationUrl);
     assert.equal(reauthorizationUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(reauthorizationUrl.searchParams.get('prompt'), 'consent');
     assert.equal('clientSecret' in reauthorization.connection, false);
     const nextState = reauthorizationUrl.searchParams.get('state');
     assert.ok(nextState);
@@ -131,15 +137,21 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     assert.equal(tokenRequests[1].get('client_secret'), clientSecret);
 
     const internalTokens = (reloaded as unknown as {
-      tokens: Map<string, { expiresAt: number }>;
+      tokens: Map<string, { expiresAt: number; refreshToken?: string }>;
     }).tokens;
     const storedToken = internalTokens.get(completed.id);
     assert.ok(storedToken);
+    assert.equal(
+      storedToken.refreshToken,
+      'google-workspace-refresh-token',
+      'reauthorization must preserve the prior refresh token when Google omits a replacement'
+    );
     storedToken.expiresAt = Date.now() - 1;
 
     const systemToken = await reloaded.getSystemAccessToken('Google Calendar');
     assert.equal('clientSecret' in systemToken.connection, false);
     assert.equal(systemToken.accessToken, 'google-workspace-access-token');
+    assert.equal(internalTokens.get(completed.id)?.refreshToken, 'google-workspace-refresh-token');
     assert.equal(tokenRequests[2].get('grant_type'), 'refresh_token');
     assert.equal(tokenRequests[2].get('client_secret'), clientSecret);
   } finally {
