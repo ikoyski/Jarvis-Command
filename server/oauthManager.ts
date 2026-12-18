@@ -472,11 +472,12 @@ export class JarvisOAuthManager {
 
       const resource = stringValue(resourceMetadata.resource) || connection.url;
       connection.resourceUri = safeUrl(resource, 'Protected Resource identifier').toString();
-      const scopes = resourceMetadata.selectedScope ||
+      const explicitlyRequestedScope = normalizeScope(connection.scope);
+      const discoveredScope = resourceMetadata.selectedScope ||
         (resourceMetadata.scopes_supported?.length
           ? resourceMetadata.scopes_supported.join(' ')
           : '');
-      connection.scope = normalizeScope(scopes || connection.scope) || undefined;
+      connection.scope = normalizeScope(explicitlyRequestedScope || discoveredScope) || undefined;
     } else {
       connection.resourceUri = connection.url;
       connection.scope = normalizeScope(connection.scope) || undefined;
