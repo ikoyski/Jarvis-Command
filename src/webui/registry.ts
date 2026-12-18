@@ -118,7 +118,7 @@ export const DASHBOARD_SHORTCUT_REGISTRY = [
     viewKind: 'drive_dashboard',
     mode: 'agent',
     icon: 'hard-drive',
-    prompt: 'Open my Google Drive dashboard. Use the connected Google Drive MCP recent-file listing tool (upstream name list_recent_files, matching its discovered input schema) to retrieve up to 20 recent files. Present a drive_dashboard payload with view="recent", files containing exact returned id, name, mimeType, modifiedTime, sizeBytes, owner, description, webViewLink, and parents where available, plus nextPageToken and resultCountEstimate when returned. Keep this strictly read-only; do not modify, move, share, or delete Drive items.',
+    prompt: 'Open my Google Drive dashboard. Call the connected Google Drive MCP list_recent_files tool with pageSize=20 and orderBy="recency". Present a drive_dashboard payload with view="recent", files mapped from returned Drive File fields id, title as name, mimeType, modifiedTime, fileSize as sizeBytes, owner, description, viewUrl as webViewLink, and parentId as parents. Include nextPageToken when returned. This is strictly read-only; do not create, edit, move, share, or delete Drive items.',
   },
   {
     id: 'proxmox',
