@@ -2268,7 +2268,7 @@ export class McpHubManager {
     approvalId: string,
     response: GoogleWorkspaceApprovalResponse
   ): Promise<{
-    status: 'completed' | 'denied' | 'cancelled' | 'pending';
+    status: 'completed' | 'denied' | 'cancelled' | 'pending' | 'error';
     result?: unknown;
     pendingApproval?: McpPendingApproval;
   }> {
