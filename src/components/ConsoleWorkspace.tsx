@@ -18,6 +18,7 @@ import { VOICE_PERSONAS } from '../config/voices.ts';
 import type { ChatMessage, HomeEntity, WebUiPayload } from '../types/assistant.ts';
 import type { WebUiTab } from '../webui/tabs.ts';
 import type { DirectDashboardId } from '../webui/registry.ts';
+import type { GoogleWorkspaceDashboardService } from '../webui/googleWorkspace.ts';
 import { WebUiTabBar } from './WebUiTabBar.tsx';
 import { AcousticCore, type AssistantActivityState } from './AcousticCore.tsx';
 import { DynamicWebUiStage } from './DynamicWebUiStage.tsx';
@@ -144,6 +145,7 @@ interface ConsoleWorkspaceProps {
   onCloseWebUiTab: (tabId: string) => void;
   onSelectWebUi: (payload: WebUiPayload, openStage?: boolean) => void;
   onOpenDashboard: (dashboardId: DirectDashboardId) => void;
+  onCallWorkspaceTool: (service: GoogleWorkspaceDashboardService, toolName: string, args: Record<string, unknown>) => Promise<unknown>;
   onCloseActiveWebUi: () => void;
   homeEntities: HomeEntity[];
   onControlHomeEntity: (
@@ -198,6 +200,7 @@ export function ConsoleWorkspace({
   onCloseWebUiTab,
   onSelectWebUi,
   onOpenDashboard,
+  onCallWorkspaceTool,
   onCloseActiveWebUi,
   homeEntities,
   onControlHomeEntity,
@@ -675,6 +678,8 @@ export function ConsoleWorkspace({
               onActivateScene={onActivateScene}
               onSendPrompt={onSendPrompt}
               onOpenDashboard={onOpenDashboard}
+              onCallWorkspaceTool={onCallWorkspaceTool}
+              onUpdateWebUi={onSelectWebUi}
               isVisible={isWebUiOpen}
               onCloseCctvViewer={onCloseActiveWebUi}
             />
