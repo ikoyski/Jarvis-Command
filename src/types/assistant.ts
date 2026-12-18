@@ -71,6 +71,8 @@ export interface ToolExecutionLog {
   status: 'ok' | 'error' | 'pending';
   timestamp: string;
   pendingApproval?: McpPendingApproval;
+  /** Stop the current agent turn after a host-enforced Google Workspace failure. */
+  stopAgent?: boolean;
 }
 
 export interface HomeEntity {
