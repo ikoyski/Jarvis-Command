@@ -90,6 +90,21 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
     }
   };
 
+  const applyGoogleCalendarPreset = () => {
+    setName('Google Calendar');
+    setUrl('https://calendarmcp.googleapis.com/mcp/v1');
+    setTransport('stateless-http');
+    setAuthMode('oauth');
+    setOauthIssuer('https://accounts.google.com');
+    setOauthScope([
+      'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+      'https://www.googleapis.com/auth/calendar.events.freebusy',
+      'https://www.googleapis.com/auth/calendar.events.readonly',
+      'https://www.googleapis.com/auth/calendar.events',
+    ].join(' '));
+    setFormError(null);
+  };
+
   const handleAddServer = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -419,6 +434,20 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
         </div>
 
         <div className="space-y-6">
+          <div className="p-4 rounded-xl border ui-surface space-y-2">
+            <div className="text-sm font-semibold ui-text-primary">Google Workspace</div>
+            <p className="text-xs ui-text-muted">
+              Start with Calendar. The preset fills Google's official endpoint, OAuth issuer, and Calendar MCP scopes; you still provide your own AI-agent OAuth client credentials.
+            </p>
+            <button
+              type="button"
+              onClick={applyGoogleCalendarPreset}
+              className="w-full px-3 py-2 text-xs font-medium rounded-lg border ui-control ui-text-secondary hover:ui-accent-border transition-colors"
+            >
+              Configure Google Calendar
+            </button>
+          </div>
+
           <form onSubmit={handleAddServer} className="p-5 rounded-xl border ui-surface space-y-4">
             <div className="flex items-center gap-2">
               <Plus className="w-4 h-4 ui-accent-text" />
