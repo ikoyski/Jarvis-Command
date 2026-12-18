@@ -10,6 +10,7 @@ import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
 import { createMcpManager, isTrustedInternalMcpUrl, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
+import { isGoogleWorkspaceMcpUrl } from './server/googleWorkspaceMcp.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import { registerCctvRoutes } from './server/cctv.ts';
@@ -629,25 +630,33 @@ async function startServer() {
 
   app.post('/api/mcp/oauth/start', async (req, res) => {
     try {
-      const { name, url, transport, issuer, scope, clientId } = req.body as {
+      const { name, url, transport, issuer, scope, clientId, clientSecret } = req.body as {
         name?: string;
         url?: string;
         transport?: OAuthMcpTransport;
         issuer?: string;
         scope?: string;
         clientId?: string;
+        clientSecret?: string;
       };
       if (!name || !url || !transport) {
         return res.status(400).json({ error: 'Name, MCP URL, and transport are required.' });
+      }
+      const googleWorkspace = isGoogleWorkspaceMcpUrl(url);
+      if (googleWorkspace && (!clientId?.trim() || !clientSecret?.trim())) {
+        return res.status(400).json({
+          error: 'Google Workspace requires a pre-registered Web application OAuth Client ID and Client Secret created for an AI-powered agent.',
+        });
       }
       const sessionId = ensureSessionId(req, res);
       const result = await oauthManager.createAuthorizationUrl(sessionId, {
         name,
         url,
-        transport,
-        issuer,
+        transport: googleWorkspace ? 'stateless-http' : transport,
+        issuer: googleWorkspace ? (issuer?.trim() || 'https://accounts.google.com') : issuer,
         scope,
         clientId,
+        clientSecret,
       });
       res.json({ authorizationUrl: result.authorizationUrl, connection: result.connection });
     } catch (err) {
