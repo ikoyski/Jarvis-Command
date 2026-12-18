@@ -292,14 +292,10 @@ function extractApprovalRequest(result: Record<string, unknown>): GoogleWorkspac
   const enumNames = Array.isArray(field?.enumNames)
     ? field.enumNames.filter((value): value is string => typeof value === 'string')
     : [];
-  const choices = enumValues
-    .map((value, index) => ({
-      value,
-      label: enumNames[index] || value,
-    }))
-    // Jarvis deliberately exposes only one-time decisions; persistent
-    // allow-list choices remain unavailable from this approval surface.
-    .filter((choice) => choice.value === 'ALLOW_ONCE' || choice.value === 'DENY_ONCE');
+  const choices = enumValues.map((value, index) => ({
+    value,
+    label: enumNames[index] || value,
+  }));
 
   if (fieldName !== 'approval_choice' || field?.type !== 'string' ||
       !choices.some((choice) => choice.value === 'ALLOW_ONCE') ||
