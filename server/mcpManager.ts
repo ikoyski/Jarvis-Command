@@ -13,6 +13,15 @@ import path from 'path';
 import { z } from 'zod';
 import { mediaStackConfigStore, registerMediaStackTools } from './mediaStack.ts';
 import { registerSchedulerTools, schedulerService, type ScheduledHomeAssistantAction } from './scheduler.ts';
+import {
+  callGoogleWorkspaceMcpTool,
+  createGoogleWorkspaceApprovalId,
+  discoverGoogleWorkspaceMcp,
+  getGoogleWorkspaceServiceTitle,
+  isGoogleWorkspaceMcpUrl,
+  type GoogleWorkspaceApprovalRequest,
+  type GoogleWorkspaceApprovalResponse,
+} from './googleWorkspaceMcp.ts';
 import { assertHomeAssistantScheduledTarget, fetchHomeAssistantRegistries, getHomeAssistantPowerOffWarning, normalizeHomeAssistantStates, removeHomeAssistantEntityState, resolveHomeAssistantControl, upsertHomeAssistantEntityState, type HomeAssistantRegistries, type HomeAssistantState } from './homeAssistant.ts';
 import type {
   HomeEntity,
@@ -20,6 +29,7 @@ import type {
   MapRoute,
   McpServerSummary,
   McpToolInfo,
+  McpPendingApproval,
   ToolExecutionLog,
 } from '../src/types/assistant.ts';
 
@@ -48,6 +58,19 @@ interface ManagedMcpServer {
   error?: string;
   customHeaders?: Record<string, string>;
   upstreamToolNames?: Record<string, string>;
+  googleWorkspace?: boolean;
+}
+
+interface PendingGoogleWorkspaceApproval {
+  serverId: string;
+  toolName: string;
+  upstreamToolName: string;
+  args: Record<string, unknown>;
+  requestState: string;
+  requestKey: string;
+  responseFieldName: string;
+  expiresAt: number;
+  presentation: McpPendingApproval;
 }
 
 const initialHomeEntities: HomeEntity[] = [
@@ -364,6 +387,7 @@ export class McpHubManager {
   private homeAssistantSubscriptionStopped = false;
   private homeAssistantListeners = new Set<(entities: HomeEntity[]) => void>();
   private pendingHomeAssistantControls = new Map<string, PendingHomeAssistantControl>();
+  private pendingGoogleWorkspaceApprovals = new Map<string, PendingGoogleWorkspaceApproval>();
   private recentLogs: ToolExecutionLog[] = [];
   private initialized = false;
 
@@ -1796,6 +1820,13 @@ export class McpHubManager {
     headerMode?: 'auto' | 'cloudflare-access' | 'custom';
     customHeaders?: Record<string, string>;
   }): Promise<McpServerSummary> {
+    const googleWorkspace = isGoogleWorkspaceMcpUrl(input.url);
+    if (googleWorkspace && input.transport !== 'stateless-http') {
+      throw new Error('Google Workspace MCP requires the stateless-http transport and the dedicated Google OAuth connection flow.');
+    }
+    if (googleWorkspace && !input.bearerToken?.trim()) {
+      throw new Error('Google Workspace MCP must be connected through Jarvis OAuth; a bearer access token is required.');
+    }
     const validatedUrl = await validateExternalUrlWithDns(input.url);
     return this.connectRemoteMcpServer(input, validatedUrl);
   }
@@ -1853,6 +1884,17 @@ export class McpHubManager {
 
     const clientName = cleanClientId || 'jarvis-command-host';
 
+    const googleWorkspace = isGoogleWorkspaceMcpUrl(validatedUrl.toString());
+    const tryGoogleWorkspaceConnect = async () => {
+      const accessToken = input.bearerToken?.trim() || '';
+      const discovered = await discoverGoogleWorkspaceMcp(validatedUrl.toString(), accessToken);
+      return {
+        client: null as Client | null,
+        listed: { tools: discovered.tools },
+        mode: 'stateless-http' as const,
+      };
+    };
+
     const tryStatelessConnect = async () => {
       await this.sendStatelessJsonRpc(validatedUrl.toString(), headers, 'initialize', {
         protocolVersion: '2025-11-25',
@@ -1903,7 +1945,9 @@ export class McpHubManager {
 
     try {
       let connected;
-      if (input.transport === 'stateless-http') {
+      if (googleWorkspace) {
+        connected = await tryGoogleWorkspaceConnect();
+      } else if (input.transport === 'stateless-http') {
         connected = await tryStatelessConnect();
       } else {
         try {
@@ -1937,10 +1981,13 @@ export class McpHubManager {
         transport: connected.mode,
         status: 'connected',
         url: validatedUrl.toString(),
-        description: `Remote ${connected.mode.toUpperCase()} MCP server`,
+        description: googleWorkspace
+          ? `${getGoogleWorkspaceServiceTitle(validatedUrl.toString())} (Google Workspace MCP)`
+          : `Remote ${connected.mode.toUpperCase()} MCP server`,
         client: connected.client,
         tools,
         customHeaders: headers,
+        ...(googleWorkspace ? { googleWorkspace: true } : {}),
       };
       this.servers.set(id, entry);
       return this.toSummary(entry);
