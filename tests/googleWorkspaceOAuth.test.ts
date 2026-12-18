@@ -44,7 +44,7 @@ test('Google Workspace confidential OAuth keeps the client secret server-side an
     if (url === 'https://calendarmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1') {
       return jsonResponse({
         resource: calendarUrl,
-        authorization_servers: [issuer],
+        authorization_servers: [`${issuer}/`],
         scopes_supported: [
           'https://www.googleapis.com/auth/calendar.readonly',
           'https://www.googleapis.com/auth/calendar.events',
@@ -176,7 +176,7 @@ test('Google Workspace OAuth client is saved once and reused by service-level co
     if (url === 'https://calendarmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1') {
       return jsonResponse({
         resource: calendarUrl,
-        authorization_servers: [issuer],
+        authorization_servers: [`${issuer}/`],
         scopes_supported: ['https://www.googleapis.com/auth/calendar.events'],
       });
     }
@@ -205,7 +205,6 @@ test('Google Workspace OAuth client is saved once and reused by service-level co
       name: 'Google Calendar',
       url: calendarUrl,
       transport: 'stateless-http',
-      issuer,
       scope: 'https://www.googleapis.com/auth/calendar.events',
     });
     const authorizationUrl = new URL(started.authorizationUrl);
