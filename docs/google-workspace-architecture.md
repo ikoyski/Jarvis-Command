@@ -6,7 +6,7 @@
 
 Google documents nine generally available service MCP servers: Gmail, Drive, Docs, Sheets, Slides, Calendar, Chat, Tasks, and People API. Each product has its own remote MCP endpoint. Google's Universal Search MCP server is a separate Developer Preview and is not part of the initial production scope.
 
-This document is an implementation plan, not a claim that Google OAuth credentials, Google Workspace MCP connections, approval handling, or dashboards are already configured in Jarvis.
+The shared Google Workspace MCP, OAuth, and approval foundation is implemented in Jarvis. A shared service catalog and MCP Hub setup flow cover all nine generally available services. No Google account is connected yet, and live tool calls, account identity, and service-specific behavior remain to be validated.
 
 Documentation reviewed: 2026-12-18. Google may change endpoint behavior, tool definitions, OAuth requirements, or protocol versions; verify the official references again during implementation.
 
@@ -24,13 +24,15 @@ MCP does not guarantee lower end-to-end latency than direct REST calls. The expe
 
 Implementation should extend the current architecture rather than create another agent or UI framework:
 
-- `server/mcpManager.ts` manages remote MCP connections, tool discovery, and execution.
-- `server/oauthManager.ts` handles remote MCP OAuth discovery, PKCE, token refresh, and encrypted persistence.
+- `src/config/googleWorkspace.ts` is the shared catalog for canonical Workspace service IDs, endpoint URLs, display names, and service-specific scope presets.
+- `server/googleWorkspaceMcp.ts` implements Google's stateless protocol, discovery, JSON/SSE parsing, elicitation parsing, and service-qualified tool names.
+- `server/mcpManager.ts` manages remote MCP connections, tool discovery, execution, and host-controlled Workspace approval state.
+- `server/oauthManager.ts` handles remote MCP OAuth discovery, PKCE, token refresh, and encrypted persistence, including the shared Google OAuth client profile.
 - `server/agentOrchestrator.ts` remains the provider-neutral tool-routing and execution boundary.
 - `src/webui/registry.ts`, `src/types/assistant.ts`, and `src/components/DynamicWebUiStage.tsx` remain the shared WebUI payload and rendering path.
 - MCP Hub remains the operator surface for connecting services and inspecting connection state, discovered tools, and execution history.
 
-Google Workspace should be represented as a **grouped integration in Jarvis**, composed of multiple Google-hosted remote MCP service connections. Do not assume that all Google Workspace services share one MCP endpoint or one interchangeable access token. A unified Workspace account display can group service-level authorization records that belong to the same Google account.
+Google Workspace is represented as a **grouped integration in Jarvis**, composed of multiple Google-hosted remote MCP service connections. The OAuth Client ID and Client Secret are configured once in the shared Workspace profile and stored in the encrypted MCP registry. Each service still performs its own OAuth authorization, receives its own resource-bound token set, and has its own scopes. Do not reuse an access token across service endpoints. Connected service entries are grouped in MCP Hub, and their tool names are namespaced to avoid cross-service name collisions.
 
 ## Architecture
 
@@ -112,44 +114,45 @@ For a Web application OAuth client, register Jarvis's exact callback URI:
 
 The callback must match the actual public URL users open, including scheme, host, and port. Never put the OAuth client secret in browser code, prompts, Git, ordinary logs, or dashboard payloads.
 
-### OAuth client compatibility work required in Jarvis
+### OAuth client configuration and per-service grants
 
-The existing generic remote MCP OAuth implementation already provides protected-resource/authorization-server discovery, PKCE, refresh-token handling, and encrypted persistence. However, the current `OAuthMcpConnection` model carries a client ID but not a confidential client secret, and its token exchange is currently a public-client request. Google's documented MCP setup requires an OAuth client ID and client secret for the AI-agent client.
+Jarvis uses one shared, server-side Google Workspace OAuth client profile for all Workspace service connections:
 
-Before connecting Google endpoints, extend OAuth handling to:
+- The operator configures the Google AI-agent OAuth Client ID and Client Secret once in MCP Hub.
+- The Client Secret is stored only inside the encrypted `mcp-registry.enc` registry. The browser receives the configured Client ID and a boolean configured state, never the saved secret.
+- Authorization-code exchange receives the shared secret only from server-controlled pending authorization state. The secret is not copied into each service connection record.
+- Token refresh retrieves the secret from the shared profile. Service access tokens and refresh tokens remain stored against their respective service connection and resource.
+- Changing the Client Secret while retaining the same Client ID updates the shared profile. Changing the Client ID is rejected while Workspace service connections exist; disconnect those services before changing the OAuth client.
+- Existing registry entries that stored the secret on individual Google connections are migrated into the shared profile when the encrypted registry is loaded. Conflicting client IDs/secrets are rejected rather than silently choosing one.
 
-- Accept a Google OAuth client ID and client secret through a server-side, authenticated configuration path.
-- Store the client secret only in encrypted server-side persistence, using the existing data-directory and encryption-key conventions.
-- Use the OAuth token endpoint authentication method required by Google's client configuration for authorization-code exchange and refresh.
-- Keep the client secret, access token, and refresh token out of MCP summaries, browser responses, model context, and logs.
-- Preserve PKCE, state validation, issuer validation, redirect URI validation, token refresh, and disconnect/revoke behavior.
-- Support multiple service-level connection records while showing a unified Google Workspace account/group in the UI.
-- Ensure the chosen Google account identity is consistent across connected service endpoints; do not silently combine different Google accounts.
+Each Workspace service still requires its own OAuth authorization and token lifecycle. A grouped Workspace section in MCP Hub is a presentation choice, not a shared MCP session or interchangeable credential. Jarvis must keep account identity consistent across service connections and must not combine tokens from different Google accounts.
 
-A shared Google OAuth client can be configured for the enabled services, but service endpoints are separate protected resources and authorization scopes are service/tool-specific. Do not assume an access token issued for one MCP resource can be reused at another endpoint. Persist and refresh tokens according to the actual OAuth response and resource binding.
+The generic MCP manager stores the Workspace OAuth connection ID, not the Google bearer token. It resolves a current access token through the OAuth manager for each tool call and approval retry. This keeps the OAuth manager as the credential owner and allows refreshed tokens to be used without reconnecting the MCP transport.
+
+The client secret, access token, refresh token, and approval continuation state must remain out of MCP summaries, browser payloads, model context, ordinary logs, and external Claude Code CLI MCP configuration. Preserve PKCE, OAuth state validation, issuer validation, redirect URI validation, token refresh, and disconnect behavior.
+
 
 ### Incremental permissions and tool scopes
 
 Google evaluates required OAuth scopes when a tool is called. A successful `tools/list` response does not prove that the current token has permission to execute every listed tool. Each discovered tool's Google reference specifies its required scopes.
 
-Request only the scopes needed for the enabled services and selected capabilities. Do not request broad Gmail or Drive scopes merely for convenience. Google Calendar's current MCP setup guide lists these four scopes for its full toolset:
+Request only the scopes needed for the enabled services and selected capabilities. The shared service catalog supplies Google's documented initial scope set for each service. Gmail's `gmail.settings.basic` scope is optional and should be added only when the `create_filter` tool is required. Chat write operations also require a separately configured Google Chat app.
 
-- `https://www.googleapis.com/auth/calendar.calendarlist.readonly` — list calendars.
-- `https://www.googleapis.com/auth/calendar.events.freebusy` — check availability.
-- `https://www.googleapis.com/auth/calendar.events.readonly` — read event details.
-- `https://www.googleapis.com/auth/calendar.events` — create, update, and delete events.
+The currently documented service scope presets are:
 
-The first Calendar connection preset uses Google's documented set so the complete Calendar MCP toolset can be exercised. Google still enforces scope requirements per tool, and Jarvis must test read/availability calls before attempting writes. A narrower read-only grant can be used for a separate read-only connection, but it will not authorize the full Calendar workflow.
-
-| Service | Initial rollout |
+| Service | OAuth scopes |
 | --- | --- |
-| Calendar | Use the four scopes above for the complete Calendar toolset; verify calendar/event reads and availability before testing approval-controlled writes. |
-| Gmail | Search/read messages and threads; draft creation; sending only with explicit approval. |
-| Drive | Search and retrieve metadata/content for supported file types; add file mutations later. |
-| Tasks | List and manage task lists/items only after the Tasks service is enabled. |
-| People API | Contact search/read before considering contact mutations. |
-| Docs / Sheets / Slides | Add bounded document or range access as each service is enabled. |
-| Chat | Defer until there is a concrete messaging workflow and its service-specific requirements are reviewed. |
+| Gmail | `gmail.readonly`, `gmail.compose`, `gmail.modify`; optional `gmail.settings.basic` for `create_filter` |
+| Drive | `drive.readonly`, `drive.file` |
+| Docs | Drive scopes above plus `documents.readonly`, `documents` |
+| Sheets | Drive scopes above plus `spreadsheets.readonly`, `spreadsheets` |
+| Slides | Drive scopes above plus `presentations.readonly`, `presentations` |
+| Calendar | `calendar.calendarlist.readonly`, `calendar.events.freebusy`, `calendar.events.readonly`, `calendar.events` |
+| Chat | `chat.spaces.readonly`, `chat.memberships.readonly`, `chat.messages.readonly`, `chat.messages.create`, `chat.users.readstate`, `chat.users.spacesettings`, `chat.memberships`, `chat.messages.reactions.create`, `chat.spaces.create` |
+| Tasks | `tasks.readonly`, `tasks` |
+| People API | `directory.readonly`, `userinfo.profile`, `contacts.readonly` |
+
+The scopes above are the suffixes of the full `https://www.googleapis.com/auth/` scope URLs stored by the service catalog. The MCP Hub pre-fills the selected service's endpoint and scopes. Optional Gmail settings access is opt-in and is not included in the default preset.
 
 Do not hardcode assumed scope sets from memory. At implementation time, select scopes from Google's current per-tool references and the OAuth client's enabled services. Record granted scopes and report missing permissions clearly. OAuth scope consent and Google's server-side approval policy are separate controls.
 
@@ -161,15 +164,18 @@ Google Workspace MCP servers use stateless Streamable HTTP. The primary endpoint
 
 Google's current guide documents the `2026-07-28` MCP protocol version for the elicitation exchange. Its requests require, at minimum, the documented JSON/SSE-compatible Accept header, bearer authorization, JSON content type, the MCP protocol-version header, and an `Accept-Language` preference when localized approval text is desired. The transport must correctly accept both JSON and Server-Sent Events response bodies.
 
-**Current Jarvis compatibility gaps identified during documentation review:**
+**Implemented compatibility foundation:**
 
-- `server/mcpManager.ts` currently sends protocol version `2025-11-25` in its custom stateless JSON-RPC helper.
-- MCP client initialization currently advertises an empty capabilities object.
-- Tool execution currently expects a normal `tools/call` result and does not implement Google's `InputRequiredResult` / `requestState` / `inputResponses` challenge-and-retry flow.
-- The current OAuth connection model and token exchange do not support Google's confidential OAuth client secret requirement.
-- The generic direct-tool execution path has no Google-specific approval surface outside the model loop.
+- `server/googleWorkspaceMcp.ts` uses the documented `2026-07-28` protocol version and required request headers, calls `server/discover`, paginates `tools/list`, and sends elicitation capability metadata with every `tools/list` and `tools/call` request.
+- The stateless transport accepts JSON and SSE responses and correlates each JSON-RPC response with its request ID.
+- The client detects and validates form-mode `InputRequiredResult` challenges, keeps opaque `requestState` server-side, and retries with the same tool name and exact arguments plus the user's exact selected `inputResponses`.
+- Jarvis renders approval cards through its trusted chat UI; approval IDs are short-lived and one-use. The model cannot approve or change a pending request. Denial, cancellation, expiry, tool errors, and repeated approval rounds stop the model's action loop.
+- Google service tools are namespaced by service in the model-facing tool catalog and mapped back to Google's upstream tool names for invocation.
+- The OAuth manager owns the shared encrypted client profile and each service's separate token set. The generic MCP manager stores only the OAuth connection ID and resolves the current access token when a tool is invoked.
+- Workspace credentials are excluded from the external Claude Code CLI MCP configuration.
 
-These gaps must be fixed and tested before treating Google's full `/mcp/v1` endpoints as supported. Do not describe Google Workspace as connectable merely because the endpoint URL can be entered into MCP Hub.
+This is the protocol and OAuth foundation, not a claim that all nine services have been connected to a real Google account or validated end to end. Calendar is the first live service pilot.
+
 
 ### Required form-elicitation behavior
 
@@ -244,18 +250,20 @@ A unified **Google Workspace** area can group its service connections and dashbo
 
 ## Delivery plan
 
-1. **MCP and OAuth compatibility foundation**
-   - Add secure confidential OAuth client-secret support for Google AI-agent OAuth while preserving existing public-client/DCR flows for other MCP servers.
-   - Verify per-resource token acquisition, refresh, encrypted persistence, disconnect/revocation, and account identity grouping.
-   - Upgrade or extend the MCP SDK/custom transport for Google's documented protocol version and stateless Streamable HTTP response handling.
-   - Implement form elicitation, secure pending approval state, authenticated UI decisions, and exact challenge retry.
-   - Add tests before connecting a real Google account.
-2. **Calendar first**
-   - Configure the Google Cloud project, AI-agent OAuth client, Calendar API/MCP service, and exact Jarvis callback URI.
-   - Use the MCP Hub's Google Calendar preset for the official endpoint, issuer, and documented Calendar scopes; supply the AI-agent OAuth Client ID and Client Secret.
+1. **Shared Workspace foundation — implemented**
+   - Shared service catalog for all nine generally available Google-hosted MCP endpoints and their documented scopes.
+   - One encrypted Google OAuth client profile reused across per-service authorization grants.
+   - Per-service token refresh and server-side token resolution; no Google bearer token in generic MCP headers.
+   - Google stateless protocol, JSON/SSE parsing, service-qualified tool names, and trusted host-controlled form elicitation.
+   - Tests cover protocol discovery, pagination, JSON/SSE responses, request-ID correlation, approval parsing/retry, and encrypted OAuth profile/secret persistence.
+2. **Calendar first — next live validation**
+   - Configure the Google Cloud project, AI-agent OAuth client, Calendar MCP service, and exact Jarvis callback URI.
+   - Save the shared Google OAuth client once in MCP Hub, then select Calendar from the Workspace service selector.
    - Connect `https://calendarmcp.googleapis.com/mcp/v1`.
    - Test tool discovery, scoped reads, event search, time-zone behavior, event creation/update, approval challenges, denial, and refresh.
    - Add a basic Calendar view based only on verified MCP results.
+
+
 3. **Gmail**
    - Add Gmail service authorization and search/read/thread workflows.
    - Prepare drafts and test Google approval handling for sending and other governed actions.
@@ -264,9 +272,9 @@ A unified **Google Workspace** area can group its service connections and dashbo
    - Add bounded search, metadata, content retrieval, and supported file preview/export workflows.
    - Apply scope, MIME type, size, and sharing safeguards.
 5. **Other Workspace services**
-   - Add Tasks and People API according to user priority.
-   - Add Docs, Sheets, and Slides with bounded read/write surfaces.
-   - Add Chat only after its product and permission setup is specifically required.
+   - Add Tasks, People API, Docs, Sheets, Slides, and Chat through the same service catalog and OAuth profile.
+   - Configure the Google Chat app before enabling Chat write operations.
+   - Add service-specific views and workflows only after the corresponding tools and permissions are validated.
 6. **Unified Workspace experience and workflows**
    - Group service-level connections under one Workspace section in MCP Hub.
    - Add cross-service workflows only as explicit sequences using discovered tool schemas and the same host/Google approval controls.
@@ -275,7 +283,7 @@ A unified **Google Workspace** area can group its service connections and dashbo
 ## Acceptance criteria
 
 - Google Workspace is connected through Google's hosted MCP endpoints; no redundant native REST adapter set is introduced for the initial rollout.
-- The same Google account is represented consistently across service-level connections, while service-specific scopes and token state remain separate where required.
+- One encrypted Google OAuth client profile is reused across service-level authorization flows; service-specific scopes and token state remain separate.
 - OAuth client secrets, access tokens, refresh tokens, and opaque approval state never enter model context, browser-visible logs, or Git.
 - Existing non-Google remote MCP OAuth behavior remains compatible.
 - The full `/mcp/v1` endpoint is used only after form elicitation is implemented and tested; `/mcp/v1self` fallback limitations are clearly shown.

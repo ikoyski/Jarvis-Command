@@ -39,6 +39,8 @@ export interface McpServerSummary {
   tools: McpToolInfo[];
   error?: string;
   oauthManaged?: boolean;
+  /** Groups Google-hosted service MCP connections as one Workspace integration in the Hub. */
+  integrationGroup?: 'google-workspace';
 }
 
 export interface McpApprovalChoice {

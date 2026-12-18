@@ -10,7 +10,7 @@ import { TtsQuotaError, transcribeAudioClip } from './server/geminiClient.ts';
 import { getTtsProviderCatalog, synthesizeSpeechWithRouter } from './server/ttsRouter.ts';
 import { createMcpManager, isTrustedInternalMcpUrl, mcpManager, runWithMcpManager, type McpHubManager } from './server/mcpManager.ts';
 import { JarvisOAuthManager, type OAuthMcpTransport } from './server/oauthManager.ts';
-import { isGoogleWorkspaceMcpUrl } from './server/googleWorkspaceMcp.ts';
+import { isGoogleWorkspaceServiceUrl as isGoogleWorkspaceMcpUrl } from './src/config/googleWorkspace.ts';
 import { MEDIA_STACK_SERVICES, mediaStackConfigStore, type MediaStackServiceId } from './server/mediaStack.ts';
 import { VOICE_PERSONAS } from './src/config/voices.ts';
 import { registerCctvRoutes } from './server/cctv.ts';
@@ -30,7 +30,7 @@ const oauthManager = new JarvisOAuthManager();
 const sessionManagers = new Map<string, { manager: McpHubManager; lastUsedAt: number }>();
 const sessionInitLocks = new Map<string, Promise<McpHubManager>>();
 const sessionSyncLocks = new Map<string, Promise<void>>();
-const connectedTokens = new Map<string, Map<string, string>>();
+const connectedTokenFingerprints = new Map<string, Map<string, string>>();
 const connectionErrors = new Map<string, Map<string, string>>();
 
 
@@ -41,9 +41,21 @@ function getMcpConnectionTransportUrl(connection: { url: string }): string {
 
 async function connectAuthorizedMcpConnection(
   manager: McpHubManager,
-  connection: { name: string; url: string; transport: OAuthMcpTransport },
+  connection: { id: string; name: string; url: string; transport: OAuthMcpTransport },
   accessToken: string
 ): Promise<void> {
+  if (isGoogleWorkspaceMcpUrl(connection.url)) {
+    await manager.addRemoteMcpServer({
+      id: `ext-google-${connection.id}`,
+      name: connection.name,
+      transport: 'stateless-http',
+      url: connection.url,
+      bearerToken: accessToken,
+      oauthConnectionId: connection.id,
+    });
+    return;
+  }
+
   if (isTrustedInternalMcpUrl(connection.url)) {
     await manager.addTrustedInternalMcpServer({
       name: connection.name,
@@ -88,7 +100,9 @@ async function getSessionMcpManager(sessionId: string): Promise<McpHubManager> {
   if (inflight) return inflight;
 
   const initPromise = (async () => {
-    const manager = createMcpManager();
+    const manager = createMcpManager({
+      resolveGoogleWorkspaceAccessToken: (connectionId) => oauthManager.getAccessToken(sessionId, connectionId),
+    });
     await manager.init();
     sessionManagers.set(sessionId, { manager, lastUsedAt: Date.now() });
     return manager;
@@ -106,7 +120,7 @@ async function removeSessionManager(sessionId: string): Promise<void> {
   sessionManagers.delete(sessionId);
   sessionInitLocks.delete(sessionId);
   sessionSyncLocks.delete(sessionId);
-  connectedTokens.delete(sessionId);
+  connectedTokenFingerprints.delete(sessionId);
   connectionErrors.delete(sessionId);
 }
 
@@ -128,7 +142,7 @@ async function runEnsureRemoteMcpConnections(
   manager: McpHubManager,
   retryConnectionId?: string
 ): Promise<void> {
-  const tokens = connectedTokens.get(sessionId) || new Map<string, string>();
+  const tokenFingerprints = connectedTokenFingerprints.get(sessionId) || new Map<string, string>();
   const errors = connectionErrors.get(sessionId) || new Map<string, string>();
 
   for (const connection of oauthManager.getConnections(sessionId)) {
@@ -145,7 +159,7 @@ async function runEnsureRemoteMcpConnections(
         (server) => server.name === connection.name && (server.url === transportUrl || server.url === connection.url)
       );
       if (existing) await manager.removeServer(existing.id);
-      tokens.delete(connection.id);
+      tokenFingerprints.delete(connection.id);
       errors.set(
         connection.id,
         error instanceof Error ? error.message : 'OAuth authorization is required.'
@@ -153,18 +167,32 @@ async function runEnsureRemoteMcpConnections(
       continue;
     }
 
-    if (tokens.get(connection.id) === accessToken && retryConnectionId !== connection.id) continue;
+    const googleWorkspace = isGoogleWorkspaceMcpUrl(transportUrl);
+    const tokenFingerprint = crypto.createHash('sha256').update(accessToken).digest('hex');
     const existing = manager.listServers().find(
       (server) => server.name === connection.name && server.url === transportUrl
     );
+
+    // Google access tokens stay inside JarvisOAuthManager. A connected Workspace
+    // server resolves a fresh token for each tool call, so it needs no reconnect
+    // when the token rotates or refreshes.
+    if (googleWorkspace && existing?.status === 'connected' && retryConnectionId !== connection.id) {
+      tokenFingerprints.delete(connection.id);
+      errors.delete(connection.id);
+      continue;
+    }
+    if (!googleWorkspace && tokenFingerprints.get(connection.id) === tokenFingerprint && retryConnectionId !== connection.id) {
+      continue;
+    }
     if (existing) await manager.removeServer(existing.id);
 
     try {
       await connectAuthorizedMcpConnection(manager, connection, accessToken);
-      tokens.set(connection.id, accessToken);
+      if (googleWorkspace) tokenFingerprints.delete(connection.id);
+      else tokenFingerprints.set(connection.id, tokenFingerprint);
       errors.delete(connection.id);
     } catch (error) {
-      tokens.delete(connection.id);
+      tokenFingerprints.delete(connection.id);
       errors.set(
         connection.id,
         error instanceof Error ? error.message : 'MCP connection failed.'
@@ -172,7 +200,7 @@ async function runEnsureRemoteMcpConnections(
     }
   }
 
-  connectedTokens.set(sessionId, tokens);
+  connectedTokenFingerprints.set(sessionId, tokenFingerprints);
   connectionErrors.set(sessionId, errors);
 }
 
@@ -497,7 +525,7 @@ async function startServer() {
         responseIssuer
       );
       for (const activeSessionId of sessionManagers.keys()) {
-        connectedTokens.get(activeSessionId)?.delete(connection.id);
+        connectedTokenFingerprints.get(activeSessionId)?.delete(connection.id);
         connectionErrors.get(activeSessionId)?.delete(connection.id);
       }
       return res.type('html').send(renderOAuthCallbackPage({ ok: true }));
@@ -643,11 +671,6 @@ async function startServer() {
         return res.status(400).json({ error: 'Name, MCP URL, and transport are required.' });
       }
       const googleWorkspace = isGoogleWorkspaceMcpUrl(url);
-      if (googleWorkspace && (!clientId?.trim() || !clientSecret?.trim())) {
-        return res.status(400).json({
-          error: 'Google Workspace requires a pre-registered Web application OAuth Client ID and Client Secret created for an AI-powered agent.',
-        });
-      }
       const sessionId = ensureSessionId(req, res);
       const result = await oauthManager.createAuthorizationUrl(sessionId, {
         name,
@@ -662,6 +685,33 @@ async function startServer() {
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Unable to start OAuth authorization.',
+      });
+    }
+  });
+
+  app.get('/api/mcp/google-workspace/oauth-client', (req, res) => {
+    try {
+      const sessionId = ensureSessionId(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(oauthManager.getGoogleWorkspaceOAuthClientStatus(sessionId));
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to read Google Workspace OAuth settings.',
+      });
+    }
+  });
+
+  app.put('/api/mcp/google-workspace/oauth-client', async (req, res) => {
+    try {
+      const sessionId = ensureSessionId(req, res);
+      const clientId = typeof req.body?.clientId === 'string' ? req.body.clientId : '';
+      const clientSecret = typeof req.body?.clientSecret === 'string' ? req.body.clientSecret : '';
+      const status = await oauthManager.saveGoogleWorkspaceOAuthClient(sessionId, clientId, clientSecret);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(status);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to save Google Workspace OAuth settings.',
       });
     }
   });
@@ -758,9 +808,14 @@ async function startServer() {
           transport: connection.transport,
           status: errors.has(connection.id) ? ('error' as const) : ('disconnected' as const),
           url: getMcpConnectionTransportUrl(connection),
-          description: 'OAuth-authorized remote MCP server',
+          description: isGoogleWorkspaceMcpUrl(getMcpConnectionTransportUrl(connection))
+            ? 'Google Workspace service connection'
+            : 'OAuth-authorized remote MCP server',
           tools: [],
           oauthManaged: true,
+          ...(isGoogleWorkspaceMcpUrl(getMcpConnectionTransportUrl(connection))
+            ? { integrationGroup: 'google-workspace' as const }
+            : {}),
           error:
             errors.get(connection.id) ||
             'OAuth authorization completed; MCP server connection is pending.',
@@ -1136,7 +1191,7 @@ async function startServer() {
             (server) => server.name === oauthConnection.name && server.url === getMcpConnectionTransportUrl(oauthConnection)
           );
           if (stale) await entry.manager.removeServer(stale.id);
-          connectedTokens.get(activeSessionId)?.delete(oauthConnection.id);
+          connectedTokenFingerprints.get(activeSessionId)?.delete(oauthConnection.id);
           connectionErrors.get(activeSessionId)?.delete(oauthConnection.id);
         }
       }

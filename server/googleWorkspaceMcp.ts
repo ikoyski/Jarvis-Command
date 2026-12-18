@@ -1,19 +1,11 @@
 import crypto from 'node:crypto';
+import {
+  isGoogleWorkspaceServiceUrl,
+  type GoogleWorkspaceServiceId,
+} from '../src/config/googleWorkspace.ts';
 
 export const GOOGLE_WORKSPACE_MCP_PROTOCOL_VERSION = '2026-07-28';
 export const GOOGLE_WORKSPACE_MCP_ACCEPT_LANGUAGE = 'en-PH, en;q=0.9';
-
-const GOOGLE_WORKSPACE_MCP_HOSTS = new Set([
-  'gmailmcp.googleapis.com',
-  'drivemcp.googleapis.com',
-  'docsmcp.googleapis.com',
-  'sheetsmcp.googleapis.com',
-  'slidesmcp.googleapis.com',
-  'calendarmcp.googleapis.com',
-  'chatmcp.googleapis.com',
-  'tasksmcp.googleapis.com',
-  'people.googleapis.com',
-]);
 
 export interface GoogleWorkspaceMcpTool {
   name: string;
@@ -76,39 +68,17 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-export function isGoogleWorkspaceMcpUrl(rawUrl: string): boolean {
-  try {
-    const url = new URL(rawUrl);
-    return url.protocol === 'https:' &&
-      GOOGLE_WORKSPACE_MCP_HOSTS.has(url.hostname.toLowerCase()) &&
-      url.pathname.replace(/\/$/, '') === '/mcp/v1' &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash;
-  } catch {
-    return false;
-  }
-}
+export const isGoogleWorkspaceMcpUrl = isGoogleWorkspaceServiceUrl;
 
-export function getGoogleWorkspaceServiceTitle(rawUrl: string): string {
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase();
-    const titles: Record<string, string> = {
-      'gmailmcp.googleapis.com': 'Google Gmail',
-      'drivemcp.googleapis.com': 'Google Drive',
-      'docsmcp.googleapis.com': 'Google Docs',
-      'sheetsmcp.googleapis.com': 'Google Sheets',
-      'slidesmcp.googleapis.com': 'Google Slides',
-      'calendarmcp.googleapis.com': 'Google Calendar',
-      'chatmcp.googleapis.com': 'Google Chat',
-      'tasksmcp.googleapis.com': 'Google Tasks',
-      'people.googleapis.com': 'Google Contacts',
-    };
-    return titles[host] || 'Google Workspace';
-  } catch {
-    return 'Google Workspace';
-  }
+export function getGoogleWorkspacePublicToolName(
+  serviceId: GoogleWorkspaceServiceId,
+  upstreamName: string
+): string {
+  const prefix = `gws_${serviceId}_`;
+  const safeName = upstreamName.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const digest = crypto.createHash('sha256').update(upstreamName).digest('hex').slice(0, 8);
+  const availableLength = 64 - prefix.length - digest.length - 1;
+  return `${prefix}${safeName.slice(0, availableLength)}_${digest}`;
 }
 
 function requestMeta(): Record<string, unknown> {
@@ -126,7 +96,7 @@ function requestMeta(): Record<string, unknown> {
   };
 }
 
-function parseSsePayload(raw: string): Record<string, unknown> | undefined {
+function parseSsePayload(raw: string, expectedId: number): Record<string, unknown> | undefined {
   const payloads = raw
     .split(/\r?\n\r?\n/)
     .map((block) => block
@@ -138,9 +108,8 @@ function parseSsePayload(raw: string): Record<string, unknown> | undefined {
 
   for (let index = payloads.length - 1; index >= 0; index -= 1) {
     try {
-      const parsed = JSON.parse(payloads[index]) as unknown;
-      const record = asRecord(parsed);
-      if (record && record.jsonrpc === '2.0') return record;
+      const parsed = asRecord(JSON.parse(payloads[index]));
+      if (parsed?.jsonrpc === '2.0' && parsed.id === expectedId) return parsed;
     } catch {
       // Ignore non-JSON SSE keepalives and unrelated events.
     }
@@ -148,23 +117,22 @@ function parseSsePayload(raw: string): Record<string, unknown> | undefined {
   return undefined;
 }
 
-function parseJsonRpcPayload(raw: string, contentType: string): Record<string, unknown> {
+function parseJsonRpcPayload(raw: string, contentType: string, expectedId: number): Record<string, unknown> {
+  let payload: Record<string, unknown> | undefined;
   if (contentType.toLowerCase().includes('text/event-stream')) {
-    const eventPayload = parseSsePayload(raw);
-    if (!eventPayload) {
-      throw new Error('Google Workspace MCP returned an SSE response without a JSON-RPC result.');
+    payload = parseSsePayload(raw, expectedId);
+  } else {
+    try {
+      payload = asRecord(JSON.parse(raw));
+    } catch {
+      payload = parseSsePayload(raw, expectedId);
     }
-    return eventPayload;
   }
 
-  try {
-    const parsed = asRecord(JSON.parse(raw));
-    if (parsed) return parsed;
-  } catch {
-    const eventPayload = parseSsePayload(raw);
-    if (eventPayload) return eventPayload;
+  if (!payload || payload.jsonrpc !== '2.0' || payload.id !== expectedId) {
+    throw new Error('Google Workspace MCP returned an invalid or mismatched JSON-RPC response.');
   }
-  throw new Error('Google Workspace MCP returned an invalid JSON-RPC response.');
+  return payload;
 }
 
 let requestSequence = 0;
@@ -209,7 +177,7 @@ async function sendJsonRpc(
     throw new Error(`Google Workspace MCP HTTP error (${response.status}): ${raw.slice(0, 1000)}`);
   }
 
-  const payload = parseJsonRpcPayload(raw, response.headers.get('content-type') || '');
+  const payload = parseJsonRpcPayload(raw, response.headers.get('content-type') || '', id);
   const rpcError = asRecord(payload.error);
   if (rpcError) {
     const message = stringValue(rpcError.message) || 'Google Workspace MCP returned a JSON-RPC error.';
