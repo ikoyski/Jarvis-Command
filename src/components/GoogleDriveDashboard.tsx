@@ -33,10 +33,6 @@ function driveQueryLiteral(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-function escapePromptValue(value: string): string {
-  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
 function listingPrompt(
   view: DriveView,
   query: string,
