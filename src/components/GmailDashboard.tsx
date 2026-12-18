@@ -82,10 +82,17 @@ export function GmailDashboard({ data, onSendPrompt }: GmailDashboardProps) {
   };
 
   const openThread = (thread: GmailThreadSummary) => {
+    if (folder === 'drafts') {
+      onSendPrompt(
+        'Open Gmail draft ID "' + thread.id +
+        '" using the connected Gmail MCP get_draft tool with messageFormat PLAIN_TEXT. This is strictly read-only: do not send, update, or delete the draft. Return a gmail_dashboard payload with folder="drafts" and selectedThread whose id is the exact draft ID, subject and viewUrl are from the draft, and messages contains the draft message ID, sender, toRecipients, ccRecipients, date, plaintextBody as bodyText, and attachment metadata when available. Do not include HTML or attachment bytes.'
+      );
+      return;
+    }
     onSendPrompt(
       'Open Gmail conversation thread ID "' + thread.threadId +
       '" using the connected Gmail MCP get_thread tool with messageFormat PLAIN_TEXT. This is strictly read-only: do not mark it as read, archive, label, delete, or modify it. Retrieve plain-text bodies only (not HTML), preserve message order, and return a gmail_dashboard payload with folder="' +
-      folder + '" and selectedThread containing the exact thread ID, subject, and each message ID, sender, recipients, date, plain-text bodyText, and attachment metadata when available. Do not include attachment bytes.'
+      folder + '" and selectedThread containing the exact thread ID, subject, viewUrl, and each message ID, sender, recipients, date, plain-text bodyText, and attachment metadata when available. Do not include attachment bytes.'
     );
   };
 
@@ -147,9 +154,11 @@ export function GmailDashboard({ data, onSendPrompt }: GmailDashboardProps) {
               <p className="text-xs ui-text-muted mt-1">{selectedThread.messages.length} message{selectedThread.messages.length === 1 ? '' : 's'} in this conversation</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => onSendPrompt('Create a Gmail reply draft to conversation thread ID "' + selectedThread.id + '". Use the latest message as the reply context, ask me for the reply content if it is not supplied, and save a draft only. Do not send the reply.')} className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
-                <PenLine className="w-3.5 h-3.5" /> Reply as draft
-              </button>
+              {folder !== 'drafts' && (
+                <button type="button" onClick={() => onSendPrompt('Create a Gmail reply draft to conversation thread ID "' + selectedThread.id + '". Use the latest message as the reply context, ask me for the reply content if it is not supplied, and save a draft only. Do not send the reply.')} className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
+                  <PenLine className="w-3.5 h-3.5" /> Reply as draft
+                </button>
+              )}
               {(selectedThread.viewUrl || selectedThreadSummary?.viewUrl) && <a href={selectedThread.viewUrl || selectedThreadSummary?.viewUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">Open in Gmail <ExternalLink className="w-3 h-3" /></a>}
             </div>
           </div>
