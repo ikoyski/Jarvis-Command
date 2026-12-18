@@ -177,18 +177,32 @@ async function sendJsonRpc(
     throw new Error('Google Workspace MCP attempted an HTTP redirect. The request was stopped to protect the OAuth bearer token.');
   }
   const raw = await response.text();
-  if (!response.ok) {
-    throw new Error(`Google Workspace MCP ${method} request failed (HTTP ${response.status}, JSON-RPC id ${id}): ${raw.slice(0, 1000)}`);
+  let payload: Record<string, unknown>;
+  try {
+    // Google can return a complete, successful JSON-RPC result with a non-2xx
+    // HTTP status. Trust only a valid response correlated to this request ID;
+    // do not reject it solely because the transport status is outside 2xx.
+    payload = parseJsonRpcPayload(raw, response.headers.get('content-type') || '', id);
+  } catch (error) {
+    if (!response.ok) {
+      throw new Error(`Google Workspace MCP ${method} request failed (HTTP ${response.status}, JSON-RPC id ${id}): ${raw.slice(0, 1000)}`);
+    }
+    throw error;
   }
 
-  const payload = parseJsonRpcPayload(raw, response.headers.get('content-type') || '', id);
   const rpcError = asRecord(payload.error);
   if (rpcError) {
     const message = stringValue(rpcError.message) || 'Google Workspace MCP returned a JSON-RPC error.';
-    throw new GoogleWorkspaceMcpError(message, typeof rpcError.code === 'number' ? rpcError.code : undefined, rpcError.data);
+    const statusHint = response.ok ? '' : ` (HTTP ${response.status})`;
+    throw new GoogleWorkspaceMcpError(`${message}${statusHint}`, typeof rpcError.code === 'number' ? rpcError.code : undefined, rpcError.data);
   }
   const result = asRecord(payload.result);
-  if (!result) throw new Error('Google Workspace MCP returned no JSON-RPC result.');
+  if (!result) {
+    if (!response.ok) {
+      throw new Error(`Google Workspace MCP ${method} request failed (HTTP ${response.status}, JSON-RPC id ${id}): ${raw.slice(0, 1000)}`);
+    }
+    throw new Error('Google Workspace MCP returned no JSON-RPC result.');
+  }
   return result;
 }
 
