@@ -12,17 +12,17 @@ export interface WebUiViewDefinition {
 export const WEBUI_VIEW_REGISTRY = {
   calendar_dashboard: {
     label: 'Google Calendar',
-    description: 'Theme-aware day, week, and month agenda with event details and Jarvis reminders.',
+    description: 'Upcoming agenda at a glance with quick event creation and direct Google Calendar links.',
     group: 'workspace',
   },
   gmail_dashboard: {
     label: 'Gmail',
-    description: 'Theme-aware inbox, search, drafts, and plain-text email thread reader.',
+    description: 'Recent inbox messages with quick compose, save-draft, and send actions.',
     group: 'workspace',
   },
   drive_dashboard: {
     label: 'Google Drive',
-    description: 'Theme-aware recent files, search, folder browsing, and plain-text document previews.',
+    description: 'Recent Drive files and metadata with direct links to open them in Google Drive.',
     group: 'workspace',
   },
   home_dashboard: {
@@ -96,29 +96,26 @@ export const DASHBOARD_SHORTCUT_REGISTRY = [
   {
     id: 'calendar',
     label: 'Calendar & Agenda',
-    description: 'Browse your Google calendars and upcoming events in day, week, or month view.',
+    description: 'See upcoming events and add new events without opening a full calendar view.',
     viewKind: 'calendar_dashboard',
-    mode: 'agent',
+    mode: 'direct',
     icon: 'calendar-days',
-    prompt: 'Open my Google Calendar dashboard. Use the connected Google Calendar MCP tools to list my calendars and retrieve the next seven days of events from my primary calendar in Asia/Manila. Include the available calendars so I can switch calendars in the view. Use only returned event data, preserve all-day dates, and present a calendar_dashboard payload with calendars, events, selectedCalendarId, rangeStart, rangeEnd, view="week", and timeZone="Asia/Manila". This is read-only; do not create or modify events.',
   },
   {
     id: 'gmail',
     label: 'Gmail Inbox',
-    description: 'Browse recent inbox conversations, search messages, and read threads without changing read state.',
+    description: 'See recent inbox messages and compose, save, or send emails from Jarvis.',
     viewKind: 'gmail_dashboard',
-    mode: 'agent',
+    mode: 'direct',
     icon: 'mail',
-    prompt: 'Open my Gmail dashboard. Use the connected Gmail MCP search_threads tool to retrieve the 15 most recent inbox conversations using THREAD_VIEW_SUMMARY. Keep this read-only: do not mark messages as read, archive, label, delete, or modify anything. Present a gmail_dashboard payload with folder="inbox", messages containing threadId, sender, subject, date, snippet, messageCount, unread, labels, and viewUrl when returned, plus nextPageToken and resultCountEstimate when available.',
   },
   {
     id: 'drive',
     label: 'Google Drive',
-    description: 'Browse recent files, search Drive, navigate folders, and preview documents.',
+    description: 'See recently modified Drive files and open them directly in Google Drive.',
     viewKind: 'drive_dashboard',
-    mode: 'agent',
+    mode: 'direct',
     icon: 'hard-drive',
-    prompt: 'Open my Google Drive dashboard. Call the connected Google Drive MCP list_recent_files tool with pageSize=20 and orderBy="recency". Present a drive_dashboard payload with view="recent", files mapped from returned Drive File fields id, title as name, mimeType, modifiedTime, fileSize as sizeBytes, owner, description, viewUrl as webViewLink, and parentId as parents. Include nextPageToken when returned. This is strictly read-only; do not create, edit, move, share, or delete Drive items.',
   },
   {
     id: 'proxmox',
