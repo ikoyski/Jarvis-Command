@@ -1,3 +1,5 @@
+export type GoogleWorkspaceDashboardService = 'calendar' | 'gmail' | 'drive';
+
 import type { WebUiPayload } from '../types/assistant.ts';
 
 type RecordValue = Record<string, unknown>;
