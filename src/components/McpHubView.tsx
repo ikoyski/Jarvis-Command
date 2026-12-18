@@ -25,6 +25,7 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
   const [oauthIssuer, setOauthIssuer] = useState('');
   const [oauthScope, setOauthScope] = useState('');
   const [oauthClientId, setOauthClientId] = useState('');
+  const [oauthClientSecret, setOauthClientSecret] = useState('');
   const [headerMode, setHeaderMode] = useState<'auto' | 'cloudflare-access' | 'custom'>('auto');
   const [customHeadersText, setCustomHeadersText] = useState('');
   const [command, setCommand] = useState('npx');
@@ -68,6 +69,7 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
         setOauthIssuer('');
         setOauthScope('');
         setOauthClientId('');
+        setOauthClientSecret('');
         void onRefresh();
       } else if (data.error) {
         setFormError(data.error);
@@ -104,6 +106,7 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
             issuer: oauthIssuer.trim() || undefined,
             scope: oauthScope.trim() || undefined,
             clientId: oauthClientId.trim() || undefined,
+            clientSecret: oauthClientSecret.trim() || undefined,
           }),
         });
         const data = await res.json() as { error?: string; authorizationUrl?: string };
@@ -527,11 +530,11 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
                         type="url"
                         value={oauthIssuer}
                         onChange={(e) => setOauthIssuer(e.target.value)}
-                        placeholder="https://identity.example.com"
+                        placeholder="https://accounts.google.com (Google Workspace)"
                         className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
                       />
                       <p className="text-[11px] ui-text-muted mt-1">
-                        Leave blank to discover the issuer from the MCP server's protected-resource metadata.
+                        For Google Workspace, Jarvis defaults to https://accounts.google.com. Other MCP servers may use protected-resource metadata discovery.
                       </p>
                     </div>
                     <div>
@@ -551,18 +554,31 @@ export function McpHubView({ servers, recentLogs, claudeMcpConfig, onRefresh, on
                     </div>
                     <div>
                       <label className="block text-xs font-medium ui-text-secondary mb-1.5">
-                        Existing Public Client ID (Optional)
+                        OAuth Client ID (Optional)
                       </label>
                       <input
                         type="text"
                         value={oauthClientId}
                         onChange={(e) => setOauthClientId(e.target.value)}
-                        placeholder="Leave blank to use Dynamic Client Registration"
+                        placeholder="Google: Web application OAuth client ID"
+                        className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium ui-text-secondary mb-1.5">
+                        OAuth Client Secret (Confidential Clients)
+                      </label>
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={oauthClientSecret}
+                        onChange={(e) => setOauthClientSecret(e.target.value)}
+                        placeholder="Google: Web application OAuth client secret"
                         className="w-full px-3 py-2 text-sm font-mono rounded-lg border ui-control focus:outline-none"
                       />
                     </div>
                     <p className="text-[11px] ui-text-muted">
-                      Jarvis uses PKCE and automatically registers a public client when the Authorization Server supports Dynamic Client Registration. The exact callback URL must be permitted by that server.
+                      Jarvis uses PKCE. For Google Workspace, create a Web application OAuth client marked for an AI-powered agent, enter its Client ID and Secret, and allow Jarvis's exact callback URL. The secret is stored encrypted on the server and is never sent back to the browser.
                     </p>
                   </div>
                 ) : (
