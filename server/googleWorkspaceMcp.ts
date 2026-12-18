@@ -317,7 +317,7 @@ function extractApprovalRequest(result: Record<string, unknown>): GoogleWorkspac
     requestKey,
     responseFieldName: fieldName,
     message: stringValue(params?.message) || 'Google Workspace requires your approval before continuing.',
-    question: stringValue(field.title) || 'Allow this Google Workspace action?',
+    question: stringValue(field?.title) || 'Allow this Google Workspace action?',
     choices,
     requestState,
   };
