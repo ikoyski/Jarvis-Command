@@ -530,11 +530,13 @@ export function ConsoleWorkspace({
                               <p className="text-xs ui-text-secondary">
                                 {completed
                                   ? 'Google Workspace completed the approved request.'
-                                  : approval.status === 'denied'
-                                    ? 'The request was declined. No action was performed.'
-                                    : approval.status === 'cancelled'
-                                      ? 'The approval was cancelled.'
-                                      : 'This approval is no longer active.'}
+                                  : approval.status === 'continued'
+                                    ? 'Google Workspace requested another approval step. Review the next card below.'
+                                    : approval.status === 'denied'
+                                      ? 'The request was declined. No action was performed.'
+                                      : approval.status === 'cancelled'
+                                        ? 'The approval was cancelled.'
+                                        : 'This approval is no longer active.'}
                               </p>
                             )}
                           </div>
