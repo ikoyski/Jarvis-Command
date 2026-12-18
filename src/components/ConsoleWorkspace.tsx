@@ -82,6 +82,25 @@ function renderMessageText(text: string) {
   });
 }
 
+function renderApprovalMarkdown(markdown: string) {
+  const renderInline = (line: string) =>
+    line.split(/(\*\*[^*]+\*\*|`[^\\`]+\\`)/g).map((part, index) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return <strong key={index}>{renderMessageText(part.slice(2, -2))}</strong>;
+      }
+      if (part.startsWith('`') && part.endsWith('`')) {
+        return <code key={index} className="px-1 py-0.5 rounded ui-control">{part.slice(1, -1)}</code>;
+      }
+      return <span key={index}>{renderMessageText(part)}</span>;
+    });
+
+  return markdown.split(/\r?\n/).map((line, index) => (
+    <p key={index} className={line.trim() ? '' : 'min-h-2'}>
+      {renderInline(line)}
+    </p>
+  ));
+}
+
 interface ConsoleWorkspaceProps {
   selectedVoiceId: string;
   useCustomVoice: boolean;
@@ -502,21 +521,43 @@ export function ConsoleWorkspace({
                             </span>
                           </div>
                           <div className="rounded-lg border ui-border px-3 py-2.5 space-y-2">
-                            <p className="text-xs ui-text-secondary whitespace-pre-wrap">{renderMessageText(approval.message)}</p>
+                            <p className="text-xs ui-text-secondary whitespace-pre-wrap">{renderApprovalMarkdown(approval.message)}</p>
                             <p className="text-sm font-semibold ui-text-primary">{approval.question}</p>
                             {approval.status === 'pending' ? (
-                              <div className="flex flex-wrap gap-2 pt-1">
-                                {approval.choices.map((choice) => (
-                                  <button
-                                    key={choice.value}
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void handleMcpApprovalResponse(msg.id, approval.id, choice.value)}
-                                    className="rounded-lg border ui-accent-soft px-3 py-2 text-xs font-medium disabled:opacity-50"
-                                  >
-                                    {busy ? 'Submitting…' : choice.label}
-                                  </button>
-                                ))}
+                              <>
+                                {approval.choices.some((choice) => choice.value.startsWith('ALLOW_') && choice.value !== 'ALLOW_ONCE') && (
+                                  <p className="text-[11px] ui-text-muted">
+                                    “Always allow” options may save permission beyond this request. Choose “Allow once” for a single approval.
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                {approval.choices.map((choice) => {
+                                  const isDeny = choice.value.startsWith('DENY');
+                                  const isPersistent = !isDeny && choice.value !== 'ALLOW_ONCE';
+                                  return (
+                                    <button
+                                      key={choice.value}
+                                      type="button"
+                                      disabled={busy}
+                                      title={isPersistent
+                                        ? 'This may grant ongoing permission under Google Workspace policy.'
+                                        : isDeny
+                                          ? 'Decline this action.'
+                                          : 'Approve this action once.'}
+                                      onClick={() => void handleMcpApprovalResponse(msg.id, approval.id, choice.value)}
+                                      className={[
+                                        'rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-50',
+                                        isDeny
+                                          ? 'ui-control'
+                                          : isPersistent
+                                            ? 'ui-control border-dashed'
+                                            : 'ui-accent-soft',
+                                      ].join(' ')}
+                                    >
+                                      {busy ? 'Submitting…' : choice.label}
+                                    </button>
+                                  );
+                                })}
                                 <button
                                   type="button"
                                   disabled={busy}
@@ -525,7 +566,8 @@ export function ConsoleWorkspace({
                                 >
                                   Cancel
                                 </button>
-                              </div>
+                                </div>
+                              </>
                             ) : (
                               <p className="text-xs ui-text-secondary">
                                 {completed
