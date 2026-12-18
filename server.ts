@@ -674,6 +674,31 @@ async function startServer() {
     });
   });
 
+  app.post('/api/mcp/elicitation/respond', async (req, res) => {
+    try {
+      const approvalId = typeof req.body?.approvalId === 'string' ? req.body.approvalId.trim() : '';
+      const choiceValue = typeof req.body?.choiceValue === 'string' ? req.body.choiceValue.trim() : '';
+      const cancel = req.body?.cancel === true;
+      if (!approvalId || approvalId.length > 128 || (!cancel && (!choiceValue || choiceValue.length > 128))) {
+        return res.status(400).json({ error: 'A valid Google Workspace approval ID and decision are required.' });
+      }
+
+      const decision = cancel
+        ? { action: 'cancel' as const }
+        : { action: 'accept' as const, value: choiceValue };
+      const result = await mcpManager.respondToGoogleWorkspaceApproval(approvalId, decision);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json({
+        ...result,
+        recentLogs: mcpManager.getRecentToolLogs(),
+      });
+    } catch (err) {
+      return res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to submit the Google Workspace approval.',
+      });
+    }
+  });
+
   app.get('/api/home-assistant/events', (req, res) => {
     try {
       if (!mcpManager.isLiveHomeAssistantConfigured()) return res.status(204).end();
