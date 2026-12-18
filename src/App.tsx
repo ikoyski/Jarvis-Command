@@ -658,7 +658,7 @@ export default function App() {
       }),
     });
     const data = (await res.json()) as {
-      status?: 'completed' | 'denied' | 'cancelled' | 'pending';
+      status?: 'completed' | 'denied' | 'cancelled' | 'pending' | 'error';
       result?: unknown;
       pendingApproval?: ToolExecutionLog['pendingApproval'];
       recentLogs?: ToolExecutionLog[];
@@ -684,10 +684,12 @@ export default function App() {
             ? 'denied'
             : data.status === 'cancelled'
               ? 'cancelled'
-              : 'continued';
+              : data.status === 'error'
+                ? 'error'
+                : 'continued';
         return {
           ...tool,
-          status: data.status === 'completed' ? 'ok' : 'error',
+          status: data.status === 'completed' || data.status === 'pending' ? 'ok' : 'error',
           result: data.result ?? tool.result,
           pendingApproval: {
             ...tool.pendingApproval,
