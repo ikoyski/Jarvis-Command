@@ -138,6 +138,10 @@ Jarvis uses one shared, server-side Google Workspace OAuth client profile for al
 
 Each Workspace service still requires its own OAuth authorization and token lifecycle. A grouped Workspace section in MCP Hub is a presentation choice, not a shared MCP session or interchangeable credential. Jarvis must keep account identity consistent across service connections and must not combine tokens from different Google accounts.
 
+For every Google Workspace authorization and reauthorization, request offline access (access_type=offline) and explicit consent (prompt=consent). Google may omit a new refresh_token on repeat authorization; when that happens, preserve the previously encrypted refresh token for the same service connection instead of overwriting it with an empty value. The callback must persist a newly returned refresh token when present.
+
+**Google OAuth Testing-mode limitation:** an External OAuth consent screen left in **Testing** issues refresh tokens that expire after seven days for Workspace scopes. This is a Google platform restriction, not a Jarvis scheduler or token-refresh defect. For ongoing personal use, move the OAuth consent screen to **In production** after completing the app's branding, audience, and policy setup. Sensitive or restricted scopes may still require Google's verification or display an unverified-app warning.
+
 The generic MCP manager stores the Workspace OAuth connection ID, not the Google bearer token. It resolves a current access token through the OAuth manager for each tool call and approval retry. This keeps the OAuth manager as the credential owner and allows refreshed tokens to be used without reconnecting the MCP transport.
 
 The client secret, access token, refresh token, and approval continuation state must remain out of MCP summaries, browser payloads, model context, ordinary logs, and external Claude Code CLI MCP configuration. Preserve PKCE, OAuth state validation, issuer validation, redirect URI validation, token refresh, and disconnect behavior.
