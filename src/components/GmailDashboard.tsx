@@ -42,7 +42,9 @@ function folderQuery(folder: GmailFolder): string {
 
 function requestFolderPrompt(folder: GmailFolder, query: string, pageToken?: string): string {
   if (folder === 'drafts') {
-    return 'Refresh the Gmail dashboard Drafts folder. Use the Gmail list_drafts tool and return up to 20 drafts as gmail_dashboard messages with draft ID as id and threadId, recipient/sender summary, subject, date, snippet, messageCount=1, unread=false, labels=["DRAFT"], and viewUrl only when returned. Do not send, edit, or delete drafts.';
+    return 'Refresh the Gmail dashboard Drafts folder. Use the Gmail list_drafts tool with pageSize 20' +
+      (pageToken ? ' and pageToken "' + pageToken + '"' : '') +
+      '. Return the exact nextPageToken when provided. Normalize each Gmail Draft resource into a gmail_dashboard message using the draft ID, nested message threadId/recipients/subject/date/snippet, messageCount=1, unread=false, labels=["DRAFT"], and viewUrl only when returned. Do not send, edit, or delete drafts.';
   }
   const effectiveQuery = folder === 'search' ? query : folderQuery(folder);
   return 'Refresh the Gmail dashboard for ' + folderLabel(folder) + '. Use Gmail search_threads with query "' +
