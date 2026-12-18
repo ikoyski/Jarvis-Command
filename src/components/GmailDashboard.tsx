@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Archive, ChevronDown, ExternalLink, Mail, PenLine, RefreshCw, Search, Send, Inbox, FileText } from 'lucide-react';
+import { ChevronDown, ExternalLink, Mail, PenLine, RefreshCw, Search, Send, Inbox, FileText } from 'lucide-react';
 import type { WebUiPayload, GmailThreadSummary } from '../types/assistant.ts';
 
 type GmailDashboardData = Extract<WebUiPayload, { kind: 'gmail_dashboard' }>;
