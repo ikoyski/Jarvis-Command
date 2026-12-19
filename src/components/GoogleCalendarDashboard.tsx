@@ -461,6 +461,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
           {review ? (
             <div className="p-4 space-y-3">
               <div className="text-sm font-semibold ui-text-primary">{draft.summary}</div>
+              <div className="text-xs ui-text-secondary">{data.calendars.find((calendar) => calendar.id === eventTargetCalendarId)?.name || 'Primary calendar'}</div>
               <div className="text-xs ui-text-secondary">{draft.date} · {draft.startTime}–{draft.endTime} ({timeZone})</div>
               {draft.location && <div className="text-xs ui-text-secondary">{draft.location}</div>}
               {draft.description && <p className="text-xs ui-text-secondary whitespace-pre-wrap">{draft.description}</p>}
