@@ -1,6 +1,8 @@
 services:
   jarvis-command:
-    build: .
+    image: ${JARVIS_IMAGE:-jarvis-command:local}
+    build:
+      context: .
     container_name: jarvis-command
     restart: unless-stopped
     ports:
@@ -43,6 +45,16 @@ services:
         condition: service_started
     volumes:
       - jarvis_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     # The application is loopback-bound on host port 8088; a trusted reverse
     # proxy should terminate TLS on the browser-facing port and set JARVIS_PUBLIC_URL.
 
