@@ -45,10 +45,11 @@ Set these Jenkins global environment variables (Manage Jenkins → System → Gl
 
 | Variable | Example / meaning |
 | --- | --- |
-| `JARVIS_DOCKER_IMAGE` | Fixed in the Jenkinsfile as `ikoyski/jarvis-command` |
 | `JARVIS_DEPLOY_HOST` | LAN hostname or IP of the Jarvis application host |
 | `JARVIS_DEPLOY_USER` | SSH account that can run Docker and read the private `.env` file |
 | `JARVIS_DEPLOY_DIR` | Absolute path to the existing Jarvis deployment directory containing the private `.env` file |
+
+The image name is set in the Jenkinsfile as `ikoyski/jarvis-command` to match the Docker Hub namespace used by your Kanban MCP workflow.
 
 The Docker Hub pull credential's username must match `ikoyski`. Give that token read-only access if the Docker Hub repository is private.
 
