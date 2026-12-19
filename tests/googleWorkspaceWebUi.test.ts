@@ -44,8 +44,8 @@ test('Calendar dashboard keeps all-day dates, normalizes dateTime objects, and o
 
 test('All calendars view keeps the owning calendar ID on each merged event', () => {
   const events = [
-    ...attachCalendarIdToEvents([{ id: 'primary-event', summary: 'Personal meeting' }], 'primary'),
-    ...attachCalendarIdToEvents([{ id: 'work-event', summary: 'Work meeting' }], 'work@example.com'),
+    ...attachCalendarIdToEvents([{ id: 'primary-event', summary: 'Personal meeting', start: '2026-12-20T09:00:00+08:00' }], 'primary'),
+    ...attachCalendarIdToEvents([{ id: 'work-event', summary: 'Work meeting', start: '2026-12-20T10:00:00+08:00' }], 'work@example.com'),
   ];
   const result = parseGoogleWorkspaceDashboard('calendar_dashboard', 'Calendar', 'Upcoming', {
     timeZone: 'Asia/Manila',
