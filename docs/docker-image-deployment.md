@@ -17,20 +17,14 @@ GitHub Actions does not call Jenkins. Jenkins does not need a public URL, inboun
 
 Create the Docker Hub repository first. Choose whether it should be public or private; the deployment flow supports either.
 
-In the GitHub repository, open **Settings → Secrets and variables → Actions** and add these repository variables:
+In the GitHub repository, open **Settings → Secrets and variables → Actions → Repository secrets**. Reuse the existing secrets already used by your other Docker Hub publishing repositories:
 
 | Name | Value |
 | --- | --- |
-| `DOCKERHUB_USERNAME` | Docker Hub username or namespace owner |
-| `DOCKERHUB_IMAGE` | Full image name, for example `your-namespace/jarvis-command` |
+| `DOCKER_USERNAME` | Docker Hub username / namespace |
+| `DOCKER_PASSWORD` | Docker Hub access token with permission to push to this repository |
 
-Add this repository secret:
-
-| Name | Value |
-| --- | --- |
-| `DOCKERHUB_TOKEN` | Docker Hub access token with permission to push to this repository |
-
-Use a dedicated Docker Hub access token rather than an account password. The image workflow uses the configured token only for registry authentication; it does not pass it as a Docker build argument or copy it into the image.
+The workflow publishes to `DOCKER_USERNAME/jarvis-command`; no additional Docker Hub image-name variable is required. `DOCKER_PASSWORD` should be a Docker Hub access token, not your account password. The workflow uses it only for registry authentication; it is not passed as a Docker build argument or copied into the image.
 
 ## Jenkins setup
 
