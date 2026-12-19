@@ -82,7 +82,9 @@ function formatEventTime(event: WorkspaceCalendarEvent, timeZone: string): strin
 
 export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: GoogleCalendarDashboardProps) {
   const timeZone = data.timeZone || 'Asia/Manila';
-  const selectedCalendarId = data.selectedCalendarId || data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary';
+  const defaultCalendarId = data.selectedCalendarId || data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary';
+  const [selectedCalendarId, setSelectedCalendarId] = useState(defaultCalendarId);
+  const selectedCalendar = data.calendars.find((calendar) => calendar.id === selectedCalendarId);
   const [showCreate, setShowCreate] = useState(false);
   const [review, setReview] = useState(false);
   const [draft, setDraft] = useState<EventDraft>({
@@ -98,7 +100,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const refresh = async (force = false) => {
+  const refresh = async (calendarId = selectedCalendarId, force = false) => {
     if (isBusy && !force) return;
     setIsBusy(true);
     setError(null);
@@ -108,7 +110,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
       const startTime = localDateTime(start, timeZone);
       const endTime = localDateTime(finish, timeZone);
       const raw = await onCallWorkspaceTool('calendar', 'list_events', {
-        calendarId: selectedCalendarId,
+        calendarId,
         pageSize: 30,
         startTime,
         endTime,
@@ -121,7 +123,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
         calendars: data.calendars,
         events: eventRows(raw),
         timeZone,
-        selectedCalendarId,
+        selectedCalendarId: calendarId,
         rangeStart: startTime.slice(0, 10),
         rangeEnd: endTime.slice(0, 10),
         view: 'week',
@@ -133,6 +135,14 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
     } finally {
       setIsBusy(false);
     }
+  };
+
+  const changeCalendar = (calendarId: string) => {
+    if (!calendarId || calendarId === selectedCalendarId) return;
+    setSelectedCalendarId(calendarId);
+    setStatus(null);
+    setError(null);
+    void refresh(calendarId);
   };
 
   const openCreate = () => {
@@ -181,7 +191,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
       setShowCreate(false);
       setReview(false);
       setDraft({ summary: '', date: todayInZone(timeZone), startTime: '09:00', endTime: '10:00', location: '', description: '' });
-      await refresh(true);
+      await refresh(selectedCalendarId, true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create the calendar event.');
     } finally {
@@ -199,9 +209,27 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
             <CalendarDays className="w-5 h-5 ui-accent-text shrink-0" />
             <h2 className="text-lg font-semibold ui-text-primary">{data.title || 'Google Calendar'}</h2>
           </div>
-          <p className="text-xs ui-text-muted mt-1">Upcoming events · {timeZone}</p>
+          <p className="text-xs ui-text-muted mt-1">Upcoming events · {selectedCalendar?.name || 'Calendar'} · {timeZone}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {data.calendars.length > 1 && (
+            <label className="inline-flex items-center gap-2 text-xs ui-text-secondary">
+              <span>Calendar</span>
+              <select
+                aria-label="Select calendar"
+                value={selectedCalendarId}
+                onChange={(event) => changeCalendar(event.target.value)}
+                disabled={isBusy}
+                className="max-w-[220px] rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary disabled:opacity-50"
+              >
+                {data.calendars.map((calendar) => (
+                  <option key={calendar.id} value={calendar.id}>
+                    {calendar.name}{calendar.primary ? ' (Primary)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <a href="https://calendar.google.com/calendar/u/0/r" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
             Open Calendar <ExternalLink className="w-3.5 h-3.5" />
           </a>
