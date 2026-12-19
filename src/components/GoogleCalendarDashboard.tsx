@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Bell, CalendarDays, Check, ExternalLink, MapPin, Plus, RefreshCw } from 'lucide-react';
 import type { WebUiPayload, WorkspaceCalendarEvent } from '../types/assistant.ts';
-import { parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from '../webui/googleWorkspace.ts';
+import { ALL_CALENDARS_ID, attachCalendarIdToEvents, parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from '../webui/googleWorkspace.ts';
 
 type CalendarDashboardData = Extract<WebUiPayload, { kind: 'calendar_dashboard' }>;
 
@@ -141,8 +141,14 @@ function formatEventTime(event: WorkspaceCalendarEvent, timeZone: string): strin
 
 export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWebUi }: GoogleCalendarDashboardProps) {
   const timeZone = data.timeZone || 'Asia/Manila';
-  const defaultCalendarId = data.selectedCalendarId || data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary';
+  const defaultCalendarId = data.selectedCalendarId || (data.calendars.length > 1
+    ? ALL_CALENDARS_ID
+    : data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary');
   const [selectedCalendarId, setSelectedCalendarId] = useState(defaultCalendarId);
+  const defaultEventCalendarId = data.calendars.find((calendar) => calendar.primary)?.id || data.calendars[0]?.id || 'primary';
+  const [eventTargetCalendarId, setEventTargetCalendarId] = useState(
+    defaultCalendarId === ALL_CALENDARS_ID ? defaultEventCalendarId : defaultCalendarId
+  );
   const selectedCalendar = data.calendars.find((calendar) => calendar.id === selectedCalendarId);
   const [showCreate, setShowCreate] = useState(false);
   const [review, setReview] = useState(false);
@@ -211,19 +217,42 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
       const finish = new Date(start.getTime() + 7 * 24 * 60 * 60 * 1000);
       const startTime = localDateTime(start, timeZone);
       const endTime = localDateTime(finish, timeZone);
-      const raw = await onCallWorkspaceTool('calendar', 'list_events', {
-        calendarId,
-        pageSize: 30,
-        startTime,
-        endTime,
-        timeZone,
-        orderBy: 'startTime',
-      });
-      const record = asRecord(raw);
+      const targetCalendars = calendarId === ALL_CALENDARS_ID
+        ? (data.calendars.length > 0 ? data.calendars : [{ id: 'primary', name: 'Primary calendar' }])
+        : [{ id: calendarId, name: data.calendars.find((calendar) => calendar.id === calendarId)?.name || 'Calendar' }];
+      const combinedEvents: unknown[] = [];
+      let nextCalendarIndex = 0;
+      let successfulCalendars = 0;
+      let failedCalendars = 0;
+      const loadCalendarEvents = async () => {
+        while (nextCalendarIndex < targetCalendars.length) {
+          const calendar = targetCalendars[nextCalendarIndex++];
+          if (!calendar) continue;
+          try {
+            const raw = await onCallWorkspaceTool('calendar', 'list_events', {
+              calendarId: calendar.id,
+              pageSize: 30,
+              startTime,
+              endTime,
+              timeZone,
+              orderBy: 'startTime',
+            });
+            successfulCalendars += 1;
+            combinedEvents.push(...attachCalendarIdToEvents(eventRows(raw), calendar.id));
+          } catch {
+            failedCalendars += 1;
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(4, targetCalendars.length) }, () => loadCalendarEvents())
+      );
+      if (successfulCalendars === 0) {
+        throw new Error('Unable to load events from any selected Google Calendar. Check calendar permissions and the MCP connection.');
+      }
       const parsed = parseGoogleWorkspaceDashboard('calendar_dashboard', data.title || 'Google Calendar', 'Upcoming events', {
-        ...record,
         calendars: data.calendars,
-        events: eventRows(raw),
+        events: combinedEvents,
         timeZone,
         selectedCalendarId: calendarId,
         rangeStart: startTime.slice(0, 10),
@@ -231,6 +260,9 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
         view: 'week',
       });
       if (!parsed || parsed.kind !== 'calendar_dashboard') throw new Error('Google Calendar returned an unexpected event list.');
+      setStatus(failedCalendars > 0
+        ? 'Loaded ' + successfulCalendars + ' calendar(s); ' + failedCalendars + ' could not be read.'
+        : null);
       onUpdateWebUi(parsed);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to refresh Google Calendar.');
@@ -242,12 +274,14 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
   const changeCalendar = (calendarId: string) => {
     if (!calendarId || calendarId === selectedCalendarId) return;
     setSelectedCalendarId(calendarId);
+    setEventTargetCalendarId(calendarId === ALL_CALENDARS_ID ? defaultEventCalendarId : calendarId);
     setStatus(null);
     setError(null);
     void refresh(calendarId);
   };
 
   const openCreate = () => {
+    setEventTargetCalendarId(selectedCalendarId === ALL_CALENDARS_ID ? defaultEventCalendarId : selectedCalendarId);
     setDraft((current) => ({ ...current, date: todayInZone(timeZone) }));
     setReview(false);
     setStatus(null);
@@ -279,7 +313,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
         summary: draft.summary.trim(),
         startTime: draft.date + 'T' + draft.startTime,
         endTime: draft.date + 'T' + draft.endTime,
-        calendarId: selectedCalendarId,
+        calendarId: eventTargetCalendarId,
         timeZone,
         ...(draft.location.trim() ? { location: draft.location.trim() } : {}),
         ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
@@ -381,7 +415,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
             <CalendarDays className="w-5 h-5 ui-accent-text shrink-0" />
             <h2 className="text-lg font-semibold ui-text-primary">{data.title || 'Google Calendar'}</h2>
           </div>
-          <p className="text-xs ui-text-muted mt-1">Upcoming events · {selectedCalendar?.name || 'Calendar'} · {timeZone}</p>
+          <p className="text-xs ui-text-muted mt-1">Upcoming events · {selectedCalendar?.name || (selectedCalendarId === ALL_CALENDARS_ID ? 'All calendars' : 'Calendar')} · {timeZone}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {data.calendars.length > 1 && (
@@ -394,6 +428,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
                 disabled={isBusy}
                 className="max-w-[220px] rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary disabled:opacity-50"
               >
+                <option value={ALL_CALENDARS_ID}>All calendars</option>
                 {data.calendars.map((calendar) => (
                   <option key={calendar.id} value={calendar.id}>
                     {calendar.name}{calendar.primary ? ' (Primary)' : ''}
@@ -426,6 +461,7 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
           {review ? (
             <div className="p-4 space-y-3">
               <div className="text-sm font-semibold ui-text-primary">{draft.summary}</div>
+              <div className="text-xs ui-text-secondary">{data.calendars.find((calendar) => calendar.id === eventTargetCalendarId)?.name || 'Primary calendar'}</div>
               <div className="text-xs ui-text-secondary">{draft.date} · {draft.startTime}–{draft.endTime} ({timeZone})</div>
               {draft.location && <div className="text-xs ui-text-secondary">{draft.location}</div>}
               {draft.description && <p className="text-xs ui-text-secondary whitespace-pre-wrap">{draft.description}</p>}
@@ -441,9 +477,24 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
                 <input value={draft.summary} onChange={(event) => setDraft((current) => ({ ...current, summary: event.target.value }))} required placeholder="Meeting, appointment, reminder…" className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />
               </label>
               <label className="text-xs ui-text-secondary">Calendar
-                <div className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
-                  {data.calendars.find((calendar) => calendar.id === selectedCalendarId)?.name || 'Primary calendar'}
-                </div>
+                {data.calendars.length > 1 ? (
+                  <select
+                    aria-label="Event destination calendar"
+                    value={eventTargetCalendarId}
+                    onChange={(event) => setEventTargetCalendarId(event.target.value)}
+                    className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary"
+                  >
+                    {data.calendars.map((calendar) => (
+                      <option key={calendar.id} value={calendar.id}>
+                        {calendar.name}{calendar.primary ? ' (Primary)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-secondary">
+                    {data.calendars[0]?.name || 'Primary calendar'}
+                  </div>
+                )}
               </label>
               <label className="text-xs ui-text-secondary">Date
                 <input type="date" value={draft.date} onChange={(event) => setDraft((current) => ({ ...current, date: event.target.value }))} required className="mt-1 w-full rounded-lg border ui-control px-3 py-2 text-xs ui-text-primary" />

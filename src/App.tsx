@@ -33,7 +33,7 @@ import {
 } from './types/providers.ts';
 import { deriveSystemTelemetry } from './types/telemetry.ts';
 import { HOME_WEBUI_TAB, addOrUpdateWebUiTab, closeWebUiTab, getWebUiTabId, type WebUiTab } from './webui/tabs.ts';
-import { parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from './webui/googleWorkspace.ts';
+import { ALL_CALENDARS_ID, attachCalendarIdToEvents, parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from './webui/googleWorkspace.ts';
 import type { DirectDashboardId } from './webui/registry.ts';
 import type { SentinelUiEvent } from './types/sentinel.ts';
 import type {
@@ -879,26 +879,57 @@ export default function App() {
         const timeZone = 'Asia/Manila';
         const calendarsResult = await handleCallGoogleWorkspaceTool('calendar', 'list_calendars', { pageSize: 20 });
         const calendars = rows(calendarsResult, 'calendars', 'items');
-        const primaryCalendar = calendars.map((item) => item && typeof item === 'object' ? item as Record<string, unknown> : {})
-          .find((calendar) => calendar.primary === true) || calendars[0];
-        const selectedCalendarId = primaryCalendar && typeof primaryCalendar === 'object'
-          ? String((primaryCalendar as Record<string, unknown>).id || (primaryCalendar as Record<string, unknown>).calendarId || 'primary')
-          : 'primary';
+        const calendarTargets = calendars
+          .map((item) => item && typeof item === 'object' ? item as Record<string, unknown> : {})
+          .map((calendar) => ({
+            id: String(calendar.id || calendar.calendarId || ''),
+            primary: calendar.primary === true,
+          }))
+          .filter((calendar) => calendar.id);
+        const primaryCalendar = calendarTargets.find((calendar) => calendar.primary) || calendarTargets[0] || { id: 'primary', primary: true };
+        const showAllCalendars = calendarTargets.length > 1;
+        const selectedCalendarId = showAllCalendars ? ALL_CALENDARS_ID : primaryCalendar.id;
+        const eventCalendarTargets = showAllCalendars ? calendarTargets : [primaryCalendar];
         const now = new Date();
         const rangeEndDate = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
         const startTime = localDateTime(now, timeZone);
         const endTime = localDateTime(rangeEndDate, timeZone);
-        const eventsResult = await handleCallGoogleWorkspaceTool('calendar', 'list_events', {
-          calendarId: selectedCalendarId,
-          pageSize: 30,
-          startTime,
-          endTime,
-          timeZone,
-          orderBy: 'startTime',
-        });
+        const combinedEvents: unknown[] = [];
+        let nextCalendarIndex = 0;
+        let successfulCalendars = 0;
+        let failedCalendars = 0;
+        const loadCalendarEvents = async () => {
+          while (nextCalendarIndex < eventCalendarTargets.length) {
+            const calendar = eventCalendarTargets[nextCalendarIndex++];
+            if (!calendar) continue;
+            try {
+              const eventsResult = await handleCallGoogleWorkspaceTool('calendar', 'list_events', {
+                calendarId: calendar.id,
+                pageSize: 30,
+                startTime,
+                endTime,
+                timeZone,
+                orderBy: 'startTime',
+              });
+              successfulCalendars += 1;
+              combinedEvents.push(...attachCalendarIdToEvents(rows(eventsResult, 'events', 'items'), calendar.id));
+            } catch {
+              failedCalendars += 1;
+            }
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(4, eventCalendarTargets.length) }, () => loadCalendarEvents())
+        );
+        if (successfulCalendars === 0) {
+          throw new Error('Unable to load events from any Google Calendar. Check the calendar permissions and MCP connection.');
+        }
+        if (failedCalendars > 0) {
+          setErrorBanner('Google Calendar loaded ' + successfulCalendars + ' calendar(s); ' + failedCalendars + ' could not be read.');
+        }
         const calendarPayload = parseGoogleWorkspaceDashboard('calendar_dashboard', dashboardTitle, 'Upcoming events', {
           calendars,
-          events: rows(eventsResult, 'events', 'items'),
+          events: combinedEvents,
           selectedCalendarId,
           rangeStart: startTime.slice(0, 10),
           rangeEnd: endTime.slice(0, 10),
