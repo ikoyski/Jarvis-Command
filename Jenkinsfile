@@ -14,6 +14,7 @@ pipeline {
 
   environment {
     JARVIS_GH_REPOSITORY = 'ikoyski/Jarvis-Command'
+    JARVIS_DOCKER_IMAGE = 'ikoyski/jarvis-command'
   }
 
   stages {
@@ -23,13 +24,9 @@ pipeline {
       }
     }
 
-    stage('Find latest successful image build') {
+    stage('Check latest successful main CI and image publish') {
       steps {
         script {
-          if (!env.JARVIS_DOCKER_IMAGE) {
-            error('Set the Jenkins global environment variable JARVIS_DOCKER_IMAGE to the Docker Hub namespace/repository.')
-          }
-
           def ciUrl = "https://api.github.com/repos/${env.JARVIS_GH_REPOSITORY}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=1"
           def ciResponse = sh(
             script: "curl --fail --silent --show-error --retry 3 '${ciUrl}'",
@@ -42,33 +39,17 @@ pipeline {
 
           if (!latestCiRun || latestCiRun.status != 'completed' || latestCiRun.conclusion != 'success') {
             env.JARVIS_SKIP_DEPLOY = 'true'
-            currentBuild.description = 'Latest main CI run is not successful'
-            echo 'The latest push to main has not passed CI. Production remains unchanged.'
+            currentBuild.description = 'Latest main CI/image publish is not successful'
+            echo 'The latest push to main has not completed the complete CI and Docker publishing workflow successfully. Production remains unchanged.'
           } else {
-            def imageUrl = "https://api.github.com/repos/${env.JARVIS_GH_REPOSITORY}/actions/workflows/docker-publish.yml/runs?branch=main&per_page=20"
-            def imageResponse = sh(
-              script: "curl --fail --silent --show-error --retry 3 '${imageUrl}'",
-              returnStdout: true
-            ).trim()
-            def imagePayload = new groovy.json.JsonSlurperClassic().parseText(imageResponse)
-            def matchingImageRun = (imagePayload.workflow_runs ?: []).find {
-              it.event == 'workflow_run' && it.head_branch == 'main' && it.head_sha == latestCiRun.head_sha
+            env.JARVIS_TARGET_SHA = latestCiRun.head_sha as String
+            if (!(env.JARVIS_TARGET_SHA ==~ /^[0-9a-f]{40}$/)) {
+              error('GitHub returned an invalid commit SHA for the published image.')
             }
-
-            if (!matchingImageRun || matchingImageRun.status != 'completed' || matchingImageRun.conclusion != 'success') {
-              env.JARVIS_SKIP_DEPLOY = 'true'
-              currentBuild.description = 'Image publish is not complete for latest main commit'
-              echo 'CI passed, but the matching Docker image publish has not completed successfully. Production remains unchanged.'
-            } else {
-              env.JARVIS_TARGET_SHA = latestCiRun.head_sha as String
-              if (!(env.JARVIS_TARGET_SHA ==~ /^[0-9a-f]{40}$/)) {
-                error('GitHub returned an invalid commit SHA for the published image.')
-              }
-              env.JARVIS_TARGET_IMAGE = "${env.JARVIS_DOCKER_IMAGE}:sha-${env.JARVIS_TARGET_SHA}"
-              env.JARVIS_SKIP_DEPLOY = 'false'
-              currentBuild.description = "Deploy ${env.JARVIS_TARGET_SHA.take(12)}"
-              echo "CI and image publishing succeeded for main commit ${env.JARVIS_TARGET_SHA}."
-            }
+            env.JARVIS_TARGET_IMAGE = "${env.JARVIS_DOCKER_IMAGE}:sha-${env.JARVIS_TARGET_SHA}"
+            env.JARVIS_SKIP_DEPLOY = 'false'
+            currentBuild.description = "Deploy ${env.JARVIS_TARGET_SHA.take(12)}"
+            echo "CI verification and Docker publishing succeeded for main commit ${env.JARVIS_TARGET_SHA}."
           }
         }
       }
@@ -95,9 +76,6 @@ pipeline {
           if (!env.JARVIS_DEPLOY_DIR.startsWith('/') || env.JARVIS_DEPLOY_DIR.contains('..') ||
               !(env.JARVIS_DEPLOY_DIR ==~ /^[A-Za-z0-9._/-]+$/)) {
             error('JARVIS_DEPLOY_DIR must be a simple absolute path without spaces or parent-directory segments.')
-          }
-          if (!(env.JARVIS_DOCKER_IMAGE ==~ /^[a-z0-9]+([._-][a-z0-9]+)*\/[a-z0-9]+([._-][a-z0-9]+)*$/)) {
-            error('JARVIS_DOCKER_IMAGE must be a Docker Hub namespace/repository such as account/jarvis-command.')
           }
 
           env.REMOTE_DOCKER_CONFIG = "/tmp/jarvis-docker-${env.BUILD_TAG.replaceAll('[^A-Za-z0-9_.-]', '-')}"
