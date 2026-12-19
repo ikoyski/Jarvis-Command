@@ -6,9 +6,9 @@ This guide describes the Docker Hub and private-Jenkins deployment path for the 
 
 1. A pull request targeting `main` runs the existing Node CI checks: typecheck, tests, and application build.
 2. A push to `main` runs Node CI again after merge.
-3. Only after that push-triggered CI run succeeds does `.github/workflows/docker-publish.yml` build and push a Docker image.
-4. The image is tagged with the full source commit as `sha-<40-character-sha>`. A convenience `latest` tag is also published.
-5. Jenkins polls GitHub Actions every five minutes. It deploys only the newest completed, successful image-publishing workflow for `main`; it never deploys `latest`.
+3. The same `.github/workflows/ci.yml` run logs in to Docker Hub and builds/pushes the image as its final steps, but only for a push to `main`. These steps are reached only if typecheck, tests, and application build all succeed.
+4. The image is published as `ikoyski/jarvis-command:sha-<40-character-sha>`. A convenience `latest` tag is also published.
+5. Jenkins polls the latest push-triggered `Node CI` run every five minutes. Since image publishing is part of that same run, an overall successful conclusion proves the matching image push step also succeeded. Jenkins never deploys `latest`.
 6. Jenkins connects over the private LAN to the application host and deploys the exact SHA-tagged image.
 
 GitHub Actions does not call Jenkins. Jenkins does not need a public URL, inbound webhook, or public firewall rule. It needs outbound HTTPS access to GitHub and SSH access to the application host.
@@ -24,7 +24,7 @@ In the GitHub repository, open **Settings → Secrets and variables → Actions 
 | `DOCKER_USERNAME` | Docker Hub username / namespace |
 | `DOCKER_PASSWORD` | Docker Hub access token with permission to push to this repository |
 
-The workflow publishes to `DOCKER_USERNAME/jarvis-command`; no additional Docker Hub image-name variable is required. `DOCKER_PASSWORD` should be a Docker Hub access token, not your account password. The workflow uses it only for registry authentication; it is not passed as a Docker build argument or copied into the image.
+The workflow publishes to `ikoyski/jarvis-command`, matching the image namespace used by your existing Kanban MCP workflow; no additional Docker Hub image-name variable is required. `DOCKER_PASSWORD` should be a Docker Hub access token, not your account password. The workflow uses it only for registry authentication; it is not passed as a Docker build argument or copied into the image.
 
 ## Jenkins setup
 
@@ -45,12 +45,12 @@ Set these Jenkins global environment variables (Manage Jenkins → System → Gl
 
 | Variable | Example / meaning |
 | --- | --- |
-| `JARVIS_DOCKER_IMAGE` | Same value as GitHub's `DOCKERHUB_IMAGE`, e.g. `your-namespace/jarvis-command` |
+| `JARVIS_DOCKER_IMAGE` | Fixed in the Jenkinsfile as `ikoyski/jarvis-command` |
 | `JARVIS_DEPLOY_HOST` | LAN hostname or IP of the Jarvis application host |
 | `JARVIS_DEPLOY_USER` | SSH account that can run Docker and read the private `.env` file |
 | `JARVIS_DEPLOY_DIR` | Absolute path to the existing Jarvis deployment directory containing the private `.env` file |
 
-The Docker Hub pull credential's username must match the namespace in `JARVIS_DOCKER_IMAGE`. Give that token read-only access if the Docker Hub repository is private.
+The Docker Hub pull credential's username must match `ikoyski`. Give that token read-only access if the Docker Hub repository is private.
 
 Add the application host's SSH host key to the Jenkins agent's `known_hosts` file. Verify the fingerprint through a trusted channel before adding it. The Jenkinsfile deliberately uses `StrictHostKeyChecking=yes`; do not replace it with disabled host-key checking.
 
@@ -60,7 +60,7 @@ Create a Jenkins **Pipeline** job configured as **Pipeline script from SCM**:
 - Branch: `*/main`
 - Script path: `Jenkinsfile`
 
-The Jenkinsfile schedules polling every five minutes. Do not configure a GitHub webhook to Jenkins and do not expose Jenkins publicly.
+The Jenkinsfile schedules polling every five minutes. It checks the latest push-triggered `ci.yml` run on `main`; the image build/push steps are part of that same run. Do not configure a GitHub webhook to Jenkins and do not expose Jenkins publicly.
 
 The Jenkins agent needs `curl` and SSH client tools. The application host needs Docker Compose v2, `curl`, and the existing private deployment `.env` file.
 
@@ -93,8 +93,8 @@ docker compose up -d --build
 For an explicit image deployment, set `JARVIS_IMAGE` to a SHA-tagged image, pull it, and run Compose without building:
 
 ```sh
-JARVIS_IMAGE=your-namespace/jarvis-command:sha-<commit-sha> docker compose pull jarvis-command
-JARVIS_IMAGE=your-namespace/jarvis-command:sha-<commit-sha> docker compose up -d --no-build --no-deps jarvis-command
+JARVIS_IMAGE=ikoyski/jarvis-command:sha-<commit-sha> docker compose pull jarvis-command
+JARVIS_IMAGE=ikoyski/jarvis-command:sha-<commit-sha> docker compose up -d --no-build --no-deps jarvis-command
 ```
 
 Do not use `latest` as the production deployment identifier. Use the full SHA tag from the successful image-publishing run.
