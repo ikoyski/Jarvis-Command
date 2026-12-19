@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseGoogleWorkspaceDashboard } from '../src/webui/googleWorkspace.ts';
+import { ALL_CALENDARS_ID, attachCalendarIdToEvents, parseGoogleWorkspaceDashboard } from '../src/webui/googleWorkspace.ts';
 
 test('Calendar dashboard keeps all-day dates, normalizes dateTime objects, and only accepts Google Calendar links', () => {
   const result = parseGoogleWorkspaceDashboard('calendar_dashboard', 'Calendar', 'Upcoming', {
@@ -40,6 +40,31 @@ test('Calendar dashboard keeps all-day dates, normalizes dateTime objects, and o
   assert.equal(result.events[1].start, '2026-12-18T10:00:00+08:00');
   assert.equal(result.events[1].htmlLink, undefined);
   assert.equal(result.selectedCalendarId, 'primary');
+});
+
+test('All calendars view keeps the owning calendar ID on each merged event', () => {
+  const events = [
+    ...attachCalendarIdToEvents([{ id: 'primary-event', summary: 'Personal meeting' }], 'primary'),
+    ...attachCalendarIdToEvents([{ id: 'work-event', summary: 'Work meeting' }], 'work@example.com'),
+  ];
+  const result = parseGoogleWorkspaceDashboard('calendar_dashboard', 'Calendar', 'Upcoming', {
+    timeZone: 'Asia/Manila',
+    view: 'week',
+    selectedCalendarId: ALL_CALENDARS_ID,
+    calendars: [
+      { id: 'primary', name: 'Personal', primary: true },
+      { id: 'work@example.com', name: 'Work' },
+    ],
+    events,
+  });
+
+  assert.ok(result);
+  assert.equal(result.kind, 'calendar_dashboard');
+  if (result.kind !== 'calendar_dashboard') return;
+  assert.equal(result.selectedCalendarId, ALL_CALENDARS_ID);
+  assert.equal(result.events.length, 2);
+  assert.equal(result.events[0]?.calendarId, 'primary');
+  assert.equal(result.events[1]?.calendarId, 'work@example.com');
 });
 
 test('Gmail dashboard derives unread state, bounds thread content, and rejects non-Gmail links', () => {
