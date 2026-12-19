@@ -611,6 +611,36 @@ async function startServer() {
     }
   });
 
+  app.post('/api/scheduler/calendar-event-reminders', async (req, res) => {
+    const input = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? req.body as Record<string, unknown>
+      : {};
+    const requiredText = ['calendarId', 'eventId', 'title', 'message', 'dueAt'];
+    if (requiredText.some((key) => typeof input[key] !== 'string' || !(input[key] as string).trim())) {
+      return res.status(400).json({ error: 'Calendar ID, event ID, event title, reminder message, and due time are required.' });
+    }
+    if (typeof input.leadMinutes !== 'number' || !Number.isInteger(input.leadMinutes) ||
+        input.leadMinutes < 0 || input.leadMinutes > 24 * 60) {
+      return res.status(400).json({ error: 'Choose a reminder time from event start up to 24 hours before.' });
+    }
+    try {
+      const result = await schedulerService.createCalendarEventReminder({
+        calendarId: String(input.calendarId),
+        eventId: String(input.eventId),
+        title: String(input.title),
+        message: String(input.message),
+        dueAt: String(input.dueAt),
+        leadMinutes: input.leadMinutes,
+        ...(typeof input.timeZone === 'string' ? { timeZone: input.timeZone } : {}),
+      });
+      return res.status(result.alreadyScheduled ? 200 : 201).json(result);
+    } catch (error) {
+      return res.status(400).json({
+        error: error instanceof Error ? error.message : 'Unable to schedule the calendar reminder.',
+      });
+    }
+  });
+
   app.get('/api/scheduler/notifications', (_req, res) => {
     try {
       res.setHeader('Cache-Control', 'no-store');

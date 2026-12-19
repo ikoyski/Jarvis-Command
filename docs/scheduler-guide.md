@@ -42,6 +42,8 @@ A timer is a countdown, not a recurring alarm. Extending a timer is allowed only
 - “Jarvis, what reminders are pending?”
 - “Jarvis, cancel my server reminder.”
 
+The Google Calendar dashboard also offers a **Notify me** action on each event. Timed events default to 30 minutes before the start, with per-event choices for the event start, 5, 10, 15, 30, or 60 minutes before. All-day events are notified at 9:00 AM in the dashboard timezone on the event date. These reminders use the same persistent Scheduler and browser notification delivery as reminders created through chat.
+
 ### Scheduled Home Assistant actions
 
 - “Jarvis, turn on the 3rd floor hallway light 2 at 6 PM.”

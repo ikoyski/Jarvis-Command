@@ -127,6 +127,49 @@ test('reminders can be snoozed and rescheduled using their exact schedule ID', a
   }, Date.parse('2026-12-12T00:00:00.000Z'));
 });
 
+test('calendar event reminders persist their source and avoid duplicate active reminders', async () => {
+  await withScheduler(async (service, dataDir) => {
+    const input = {
+      calendarId: 'work-calendar@example.com',
+      eventId: 'event-123',
+      title: 'Planning meeting',
+      message: 'Your calendar event "Planning meeting" starts in 30 minutes.',
+      dueAt: '2026-12-13T09:30:00+08:00',
+      timeZone: 'Asia/Manila',
+      leadMinutes: 30,
+    };
+    const first = await service.createCalendarEventReminder(input);
+    assert.equal(first.alreadyScheduled, false);
+    assert.equal(first.schedule.kind, 'reminder');
+    assert.equal(first.schedule.source?.type, 'google_calendar_event');
+    assert.equal(first.schedule.source?.calendarId, input.calendarId);
+    assert.equal(first.schedule.source?.eventId, input.eventId);
+    assert.equal(first.schedule.source?.leadMinutes, 30);
+
+    const duplicate = await service.createCalendarEventReminder({
+      ...input,
+      dueAt: '2026-12-13T09:45:00+08:00',
+      leadMinutes: 15,
+    });
+    assert.equal(duplicate.alreadyScheduled, true);
+    assert.equal(duplicate.schedule.id, first.schedule.id);
+    assert.equal(duplicate.schedule.source?.leadMinutes, 30);
+
+    const anotherCalendar = await service.createCalendarEventReminder({
+      ...input,
+      calendarId: 'personal-calendar@example.com',
+    });
+    assert.equal(anotherCalendar.alreadyScheduled, false);
+    assert.notEqual(anotherCalendar.schedule.id, first.schedule.id);
+
+    const persisted = JSON.parse(await fs.readFile(path.join(dataDir, 'scheduler.json'), 'utf8')) as {
+      schedules: Array<{ source?: { type: string; eventId: string } }>;
+    };
+    assert.equal(persisted.schedules.length, 2);
+    assert.equal(persisted.schedules[0]?.source?.eventId, 'event-123');
+  });
+});
+
 test('timers can be extended and cancelled but cannot exceed seven days', async () => {
   await withScheduler(async (service) => {
     const timer = await service.createTimer(60, 'Focus');

@@ -20,6 +20,13 @@ export interface ScheduledHomeAssistantAction {
   brightness?: number;
 }
 
+export interface SchedulerCalendarEventSource {
+  type: 'google_calendar_event';
+  calendarId: string;
+  eventId: string;
+  leadMinutes: number;
+}
+
 export interface SchedulerEntry {
   id: string;
   kind: SchedulerKind;
@@ -29,6 +36,7 @@ export interface SchedulerEntry {
   timeZone: string;
   recurrence?: SchedulerRecurrence;
   homeAssistantAction?: ScheduledHomeAssistantAction;
+  source?: SchedulerCalendarEventSource;
   status: SchedulerStatus;
   createdAt: string;
   updatedAt: string;
@@ -558,6 +566,65 @@ export class SchedulerService {
     const message = input.message.trim().slice(0, 300);
     if (!message) throw new Error('A reminder message is required.');
     return this.createTimedSchedule('reminder', message, message, input);
+  }
+
+  async createCalendarEventReminder(input: {
+    calendarId: string;
+    eventId: string;
+    title: string;
+    message: string;
+    dueAt: string;
+    timeZone?: string;
+    leadMinutes: number;
+  }): Promise<{ schedule: SchedulerEntry; alreadyScheduled: boolean }> {
+    this.assertInitialized();
+    const calendarId = input.calendarId.trim().slice(0, 512);
+    const eventId = input.eventId.trim().slice(0, 512);
+    const title = input.title.trim().slice(0, 120);
+    const message = input.message.trim().slice(0, 300);
+    if (!calendarId || !eventId || !title || !message) {
+      throw new Error('Calendar ID, event ID, event title, and reminder message are required.');
+    }
+    if (!Number.isInteger(input.leadMinutes) || input.leadMinutes < 0 || input.leadMinutes > 24 * 60) {
+      throw new Error('Calendar reminder lead time must be from 0 minutes up to 24 hours.');
+    }
+    const timeZone = validateTimeZone(input.timeZone || this.configuredTimeZone);
+
+    return this.exclusive(async () => {
+      const existing = this.state.schedules.find((item) =>
+        item.kind === 'reminder' &&
+        item.status === 'scheduled' &&
+        item.source?.type === 'google_calendar_event' &&
+        item.source.calendarId === calendarId &&
+        item.source.eventId === eventId
+      );
+      if (existing) return { schedule: clone(existing), alreadyScheduled: true };
+
+      this.ensureCapacity();
+      const now = this.clock();
+      const dueAt = validateDueAt(input.dueAt, now, timeZone);
+      const schedule: SchedulerEntry = {
+        id: crypto.randomUUID(),
+        kind: 'reminder',
+        title: 'Calendar: ' + title,
+        message,
+        dueAt,
+        timeZone,
+        source: {
+          type: 'google_calendar_event',
+          calendarId,
+          eventId,
+          leadMinutes: input.leadMinutes,
+        },
+        status: 'scheduled',
+        createdAt: new Date(now).toISOString(),
+        updatedAt: new Date(now).toISOString(),
+        runCount: 0,
+      };
+      this.state.schedules.push(schedule);
+      await this.persist();
+      return { schedule: clone(schedule), alreadyScheduled: false };
+    });
   }
 
   async createHomeAssistantAction(input: {

@@ -52,6 +52,7 @@ Remote MCP connections support Streamable HTTP, stateless HTTP, and SSE. A `stdi
 | --- | --- | --- |
 | `GET` | `/api/home-assistant/events` | Authenticated Server-Sent Events stream of Home Assistant entity snapshots/updates. Returns `204` when live Home Assistant is not configured. |
 | `GET` | `/api/scheduler` | Returns scheduler timezone and retained schedule entries. |
+| `POST` | `/api/scheduler/calendar-event-reminders` | Creates an idempotent persistent reminder for a Google Calendar event. |
 | `GET` | `/api/scheduler/notifications` | Returns pending Scheduler notifications. |
 | `POST` | `/api/scheduler/notifications/:id/ack` | Acknowledges/removes a delivered pending notification. |
 
