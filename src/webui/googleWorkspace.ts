@@ -152,6 +152,21 @@ function parseCalendarDashboard(
   };
 }
 
+export const ALL_CALENDARS_ID = '__all_calendars__';
+
+/** Attach the owning calendar ID when a per-calendar list_events response omits it. */
+export function attachCalendarIdToEvents(events: unknown[], calendarId: string): unknown[] {
+  const fallbackCalendarId = text(calendarId, 512) || '';
+  return events.map((raw) => {
+    const event = asRecord(raw);
+    if (!event) return raw;
+    return {
+      ...event,
+      calendarId: text(event.calendarId, 512) || fallbackCalendarId,
+    };
+  });
+}
+
 function parseGmailDashboard(
   title: string,
   subtitle: string,
