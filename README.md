@@ -95,6 +95,7 @@ For the optional same-network route to a Homelab MCP container on an existing `u
 - [HTTP API Reference](docs/api-reference.md) — application, scheduler, Sentinel, MCP, and CCTV routes.
 - [Security and Operations](docs/security-and-operations.md) — authentication, secrets, network boundaries, backups, and operational safety.
 - [Website Publishing](docs/website-publishing.md) — how the static project site is built and deployed.
+- [Docker Image Deployment](docs/docker-image-deployment.md) — Docker Hub publishing after successful CI and private Jenkins deployment.
 
 ## Development
 
