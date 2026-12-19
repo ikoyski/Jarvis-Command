@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { CalendarDays, ExternalLink, MapPin, Plus, RefreshCw } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Bell, CalendarDays, Check, ExternalLink, MapPin, Plus, RefreshCw } from 'lucide-react';
 import type { WebUiPayload, WorkspaceCalendarEvent } from '../types/assistant.ts';
 import { parseGoogleWorkspaceDashboard, type GoogleWorkspaceDashboardService } from '../webui/googleWorkspace.ts';
 
@@ -18,6 +18,65 @@ interface EventDraft {
   endTime: string;
   location: string;
   description: string;
+}
+
+interface CalendarReminderSummary {
+  id: string;
+  dueAt: string;
+  leadMinutes: number;
+}
+
+const REMINDER_OFFSETS = [0, 5, 10, 15, 30, 60];
+
+function reminderKey(calendarId: string, eventId: string): string {
+  return calendarId + ':' + eventId;
+}
+
+function formatReminderOffset(minutes: number): string {
+  if (minutes === 0) return 'At event time';
+  return minutes < 60 ? minutes + ' min before' : (minutes / 60) + ' hour before';
+}
+
+function localDateTimeToIso(date: string, time: string, timeZone: string): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = time.split(':').map(Number);
+  if (![year, month, day, hour, minute].every(Number.isFinite)) {
+    throw new Error('The all-day event date is invalid.');
+  }
+  const desired = Date.UTC(year!, month! - 1, day!, hour!, minute!, 0);
+  let guess = desired;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(guess));
+    const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    const represented = Date.UTC(
+      Number(values.year),
+      Number(values.month) - 1,
+      Number(values.day),
+      Number(values.hour),
+      Number(values.minute),
+      Number(values.second)
+    );
+    const difference = desired - represented;
+    if (difference === 0) return new Date(guess).toISOString();
+    guess += difference;
+  }
+  throw new Error('Unable to resolve the event reminder time in ' + timeZone + '.');
+}
+
+function eventReminderDueAt(event: WorkspaceCalendarEvent, leadMinutes: number, timeZone: string): string {
+  if (event.allDay) return localDateTimeToIso(event.start, '09:00', timeZone);
+  const eventStart = Date.parse(event.start);
+  if (!Number.isFinite(eventStart)) throw new Error('This event has no valid start time.');
+  return new Date(eventStart - leadMinutes * 60_000).toISOString();
 }
 
 function todayInZone(timeZone: string): string {
@@ -99,6 +158,49 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
   const [approvalPending, setApprovalPending] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [eventReminders, setEventReminders] = useState<Record<string, CalendarReminderSummary>>({});
+  const [reminderOffsets, setReminderOffsets] = useState<Record<string, number>>({});
+  const [reminderBusyKey, setReminderBusyKey] = useState<string | null>(null);
+  const [reminderErrors, setReminderErrors] = useState<Record<string, string>>({});
+  const [reminderFeedback, setReminderFeedback] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let active = true;
+    void fetch('/api/scheduler', { cache: 'no-store' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Unable to load scheduled reminders.');
+        return response.json() as Promise<{ schedules?: Array<{
+          id: string;
+          kind: string;
+          status: string;
+          dueAt: string;
+          source?: { type?: string; calendarId?: string; eventId?: string; leadMinutes?: number };
+        }> }>;
+      })
+      .then((payload) => {
+        if (!active) return;
+        const next: Record<string, CalendarReminderSummary> = {};
+        for (const schedule of payload.schedules || []) {
+          const source = schedule.source;
+          if (
+            schedule.kind === 'reminder' &&
+            schedule.status === 'scheduled' &&
+            source?.type === 'google_calendar_event' &&
+            source.calendarId &&
+            source.eventId
+          ) {
+            next[reminderKey(source.calendarId, source.eventId)] = {
+              id: schedule.id,
+              dueAt: schedule.dueAt,
+              leadMinutes: Number.isInteger(source.leadMinutes) ? source.leadMinutes! : 30,
+            };
+          }
+        }
+        setEventReminders(next);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [data.events, selectedCalendarId]);
 
   const refresh = async (calendarId = selectedCalendarId, force = false) => {
     if (isBusy && !force) return;
@@ -196,6 +298,76 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
       setError(err instanceof Error ? err.message : 'Unable to create the calendar event.');
     } finally {
       setIsBusy(false);
+    }
+  };
+
+  const notifyMe = async (event: WorkspaceCalendarEvent, leadMinutes: number) => {
+    const key = reminderKey(event.calendarId || selectedCalendarId, event.id);
+    if (eventReminders[key] || reminderBusyKey) return;
+    setReminderBusyKey(key);
+    setReminderErrors((current) => ({ ...current, [key]: '' }));
+    setReminderFeedback((current) => ({ ...current, [key]: '' }));
+    try {
+      const dueAt = eventReminderDueAt(event, leadMinutes, timeZone);
+      if (Date.parse(dueAt) <= Date.now()) {
+        throw new Error(event.allDay
+          ? 'The 9:00 AM reminder time for this all-day event has already passed.'
+          : 'That reminder time has already passed. Choose a shorter lead time.');
+      }
+      const safeSummary = event.summary.slice(0, 180);
+      const message = event.allDay
+        ? 'Your all-day calendar event "' + safeSummary + '" is today.'
+        : leadMinutes === 0
+          ? 'Your calendar event "' + safeSummary + '" is starting now.'
+          : 'Your calendar event "' + safeSummary + '" starts in ' + (leadMinutes < 60
+            ? leadMinutes + ' minutes.'
+            : (leadMinutes / 60) + ' hour' + (leadMinutes === 60 ? '' : 's') + '.');
+      const response = await fetch('/api/scheduler/calendar-event-reminders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          calendarId: event.calendarId || selectedCalendarId,
+          eventId: event.id,
+          title: event.summary,
+          message,
+          dueAt,
+          timeZone,
+          leadMinutes,
+        }),
+      });
+      const payload = await response.json() as {
+        error?: string;
+        alreadyScheduled?: boolean;
+        schedule?: { id: string; dueAt: string; source?: { leadMinutes?: number } };
+      };
+      if (!response.ok) throw new Error(payload.error || 'Unable to schedule this event reminder.');
+      if (!payload.schedule) throw new Error('Jarvis did not return the saved reminder.');
+      const savedLeadMinutes = Number.isInteger(payload.schedule.source?.leadMinutes)
+        ? payload.schedule.source!.leadMinutes!
+        : leadMinutes;
+      setEventReminders((current) => ({
+        ...current,
+        [key]: {
+          id: payload.schedule!.id,
+          dueAt: payload.schedule!.dueAt,
+          leadMinutes: savedLeadMinutes,
+        },
+      }));
+      setReminderFeedback((current) => ({
+        ...current,
+        [key]: payload.alreadyScheduled
+          ? 'A reminder is already scheduled for this event.'
+          : event.allDay
+            ? 'Reminder set for 9:00 AM on the event day.'
+            : 'Reminder set — ' + formatReminderOffset(savedLeadMinutes).toLowerCase() + '.',
+      }));
+    } catch (err) {
+      setReminderErrors((current) => ({
+        ...current,
+        [key]: err instanceof Error ? err.message : 'Unable to schedule this event reminder.',
+      }));
+    } finally {
+      setReminderBusyKey(null);
     }
   };
 
@@ -317,15 +489,69 @@ export function GoogleCalendarDashboard({ data, onCallWorkspaceTool, onUpdateWeb
                 {event.location && <div className="mt-1.5 flex items-center gap-1.5 text-xs ui-text-secondary"><MapPin className="w-3 h-3 shrink-0" /><span className="break-words">{event.location}</span></div>}
                 {event.description && <p className="mt-1 text-xs ui-text-muted line-clamp-2">{event.description}</p>}
               </div>
-              <a href={event.htmlLink || 'https://calendar.google.com/calendar/u/0/r'} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + event.summary + ' in Google Calendar'} className="rounded-lg border ui-control p-2 ui-text-muted shrink-0">
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              <div className="flex flex-col items-end gap-2 shrink-0">
+                <a href={event.htmlLink || 'https://calendar.google.com/calendar/u/0/r'} target="_blank" rel="noopener noreferrer" aria-label={'Open ' + event.summary + ' in Google Calendar'} className="rounded-lg border ui-control p-2 ui-text-muted">
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+                {eventReminders[reminderKey(event.calendarId || selectedCalendarId, event.id)] ? (
+                  <div className="inline-flex items-center gap-1 text-[11px] ui-accent-text" role="status">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{event.allDay ? 'Reminder set · 9 AM' : 'Reminder set · ' + formatReminderOffset(eventReminders[reminderKey(event.calendarId || selectedCalendarId, event.id)]!.leadMinutes).toLowerCase()}</span>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {event.allDay ? (
+                      <span className="text-[11px] ui-text-muted">9:00 AM</span>
+                    ) : (
+                      <select
+                        aria-label={'Reminder time for ' + event.summary}
+                        value={reminderOffsets[reminderKey(event.calendarId || selectedCalendarId, event.id)] ?? 30}
+                        onChange={(change) => setReminderOffsets((current) => ({
+                          ...current,
+                          [reminderKey(event.calendarId || selectedCalendarId, event.id)]: Number(change.target.value),
+                        }))}
+                        className="max-w-[125px] rounded-lg border ui-control px-2 py-1.5 text-[11px] ui-text-secondary"
+                      >
+                        {REMINDER_OFFSETS.map((minutes) => (
+                          <option key={minutes} value={minutes}>{formatReminderOffset(minutes)}</option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void notifyMe(event, event.allDay ? 0 : reminderOffsets[reminderKey(event.calendarId || selectedCalendarId, event.id)] ?? 30)}
+                      disabled={reminderBusyKey !== null || (() => {
+                        try {
+                          const lead = event.allDay ? 0 : reminderOffsets[reminderKey(event.calendarId || selectedCalendarId, event.id)] ?? 30;
+                          return Date.parse(eventReminderDueAt(event, lead, timeZone)) <= Date.now();
+                        } catch {
+                          return true;
+                        }
+                      })()}
+                      className="inline-flex items-center gap-1 rounded-lg border ui-control px-2 py-1.5 text-[11px] ui-text-secondary disabled:opacity-50"
+                    >
+                      <Bell className="w-3.5 h-3.5" />
+                      {reminderBusyKey === reminderKey(event.calendarId || selectedCalendarId, event.id) ? 'Setting…' : 'Notify me'}
+                    </button>
+                  </div>
+                )}
+                {reminderErrors[reminderKey(event.calendarId || selectedCalendarId, event.id)] && (
+                  <span role="alert" className="max-w-[220px] text-right text-[10px] ui-status-error-text">
+                    {reminderErrors[reminderKey(event.calendarId || selectedCalendarId, event.id)]}
+                  </span>
+                )}
+                {reminderFeedback[reminderKey(event.calendarId || selectedCalendarId, event.id)] && (
+                  <span role="status" className="max-w-[220px] text-right text-[10px] ui-text-muted">
+                    {reminderFeedback[reminderKey(event.calendarId || selectedCalendarId, event.id)]}
+                  </span>
+                )}
+              </div>
             </div>
           </article>
         ))}
       </div>
       <footer className="px-4 sm:px-6 py-3 border-t ui-border text-[11px] ui-text-muted shrink-0">
-        Jarvis shows your upcoming agenda and supports quick event creation. Open Google Calendar for full scheduling and event management.
+        Jarvis shows your upcoming agenda, quick event creation, and persistent event reminders. Timed events default to 30 minutes before; all-day events notify at 9:00 AM. Open Google Calendar for full scheduling and event management.
       </footer>
     </div>
   );
