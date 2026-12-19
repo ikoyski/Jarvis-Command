@@ -1,0 +1,65 @@
+name: Publish Docker image
+
+on:
+  workflow_run:
+    workflows: ["Node CI"]
+    types: [completed]
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-image-publish-main
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    # Do not publish images for PR runs, fork-originated code, failed CI, or another branch.
+    if: >-
+      ${{ github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate Docker Hub configuration
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+        run: |
+          set -eu
+          if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_IMAGE" ]; then
+            echo "::error::Configure Actions variables DOCKERHUB_USERNAME and DOCKERHUB_IMAGE."
+            exit 1
+          fi
+          case "$DOCKERHUB_IMAGE" in
+            "$DOCKERHUB_USERNAME/"*) ;;
+            *)
+              echo "::error::DOCKERHUB_IMAGE must be the Docker Hub namespace/repository owned by DOCKERHUB_USERNAME."
+              exit 1
+              ;;
+          esac
+      - name: Check out the exact commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ vars.DOCKERHUB_IMAGE }}:sha-${{ github.event.workflow_run.head_sha }}
+            ${{ vars.DOCKERHUB_IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha }}
