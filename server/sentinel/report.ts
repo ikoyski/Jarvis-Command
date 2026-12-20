@@ -219,9 +219,15 @@ function buildMultiAlertIncidentReport(
     }));
   });
 
+  const serviceRows: SentinelReportRow[] = [];
   const targetRows: SentinelReportRow[] = [];
   const evidenceRows: SentinelReportRow[] = [];
   const assessmentRows: SentinelReportRow[] = [];
+  const nextStepsRows: SentinelReportRow[] = [];
+  const stoppedServices: string[] = [];
+  const runningServices: string[] = [];
+  const uncorrelatedServices: string[] = [];
+  const stateCounts = new Map<string, number>();
   let exactMatchCount = 0;
   const firstAlert = alerts[0];
   const fallbackHost = firstAlert?.labels.host || firstAlert?.labels.hostKey || '';
@@ -240,6 +246,27 @@ function buildMultiAlertIncidentReport(
     const statusText = typeof container?.status === 'string' ? container.status : '';
     const health = typeof container?.health === 'string' ? container.health : '';
     const image = typeof container?.image === 'string' ? container.image : '';
+    const stateKey = state || 'unknown';
+    stateCounts.set(stateKey, (stateCounts.get(stateKey) || 0) + 1);
+
+    const serviceObservation = !hasExactMatch
+      ? 'No exact Docker match; the current container state is unknown.'
+      : state === 'running'
+        ? 'Running; Grafana still reports a failing probe. The cause is not established.'
+        : state === 'exited'
+          ? 'Stopped; this is consistent with the failed probe, but the reason for stopping is unknown.'
+          : state
+            ? 'Docker reports state "' + state + '"; the cause of the failing probe is not established.'
+            : 'Matched in Docker inventory, but the current state is unavailable.';
+    serviceRows.push(makeRow(
+      targetName,
+      serviceObservation,
+      hasExactMatch && state && state !== 'running' ? 'caution' : 'unknown',
+      host || 'Unknown'
+    ));
+    if (state === 'exited') stoppedServices.push(targetName);
+    if (state === 'running') runningServices.push(targetName);
+    if (!hasExactMatch) uncorrelatedServices.push(targetName);
 
     if (host) targetRows.push(makeRow(
       targetName + ' — ' + (hasExactMatch ? 'Host' : 'Reported host'),
@@ -488,26 +515,56 @@ function buildMultiAlertIncidentReport(
     ));
   }
 
-  assessmentRows.push(makeRow(
-    'Next check',
-    'Inspect Docker events and host system logs around each unexpected container exit for the source of termination or an explicit OOM-kill record.',
-    'recommended',
-    'Recommended read-only verification'
-  ));
-  assessmentRows.push(makeRow(
-    'Next check',
-    'Review recent deployments, Compose changes, and restart policies before considering any controlled restart.',
-    'recommended',
-    'Recommended verification'
-  ));
+  if (stoppedServices.length > 0) {
+    nextStepsRows.push(makeRow(
+      'Investigate stopped services',
+      'Review Docker events and host system logs for ' + stoppedServices.join(', ') + ' around their reported exit times to determine why they stopped.',
+      'recommended',
+      'Read-only verification'
+    ));
+    nextStepsRows.push(makeRow(
+      'Review recent changes',
+      'Check recent deployments, Compose changes, and restart policies for ' + stoppedServices.join(', ') + ' before attempting a restart.',
+      'recommended',
+      'Operational follow-up'
+    ));
+  }
+  if (runningServices.length > 0) {
+    nextStepsRows.push(makeRow(
+      'Verify failing probes',
+      runningServices.join(', ') + ' are reported as running while their Grafana probes fail. Check the configured health endpoints and the network path from Grafana.',
+      'recommended',
+      'Probe verification'
+    ));
+  }
+  if (uncorrelatedServices.length > 0) {
+    nextStepsRows.push(makeRow(
+      'Confirm service matches',
+      'No exact Docker match was recorded for ' + uncorrelatedServices.join(', ') + '. Verify the alert app/container and host labels before interpreting container state.',
+      'recommended',
+      'Docker inventory correlation'
+    ));
+  }
 
-  const names = alerts.map(getReportTargetName);
   const primaryAlert = firstAlert;
   const alertName = primaryAlert?.labels.alertname || primaryAlert?.labels.alert || 'Grafana alert';
   const status = primaryAlert?.status || webhook.status;
-  const summary = 'Grafana reports ' + alerts.length + ' ' + webhook.status + ' alert(s): ' +
-    names.join(', ') + '. Sentinel matched ' + exactMatchCount + ' of ' + alerts.length +
-    ' alert target(s) to Docker inventory. The report keeps each target and its collected evidence separate.';
+  const stateSummary = [...stateCounts.entries()]
+    .map(([state, count]) => count + ' ' + (state === 'unknown' ? 'state unknown' : state))
+    .join(', ');
+  const summaryNotes: string[] = [];
+  if (stoppedServices.length > 0) {
+    summaryNotes.push(stoppedServices.length + ' stopped container(s) are consistent with the failed probes, but the reason for stopping is unknown.');
+  }
+  if (runningServices.length > 0) {
+    summaryNotes.push(runningServices.length + ' running container(s) still have failing probes; Docker state alone does not explain them.');
+  }
+  if (uncorrelatedServices.length > 0) {
+    summaryNotes.push(uncorrelatedServices.length + ' target(s) have no exact Docker inventory match.');
+  }
+  const summary = alerts.length + ' affected services. Docker inventory matched ' + exactMatchCount +
+    ' of ' + alerts.length + ' targets' + (stateSummary ? '; current states: ' + stateSummary : '') + '.' +
+    (summaryNotes.length > 0 ? ' ' + summaryNotes.join(' ') : '');
 
   return {
     title: 'Sentinel Incident Report',
@@ -516,10 +573,12 @@ function buildMultiAlertIncidentReport(
     summary,
     generatedAt: new Date().toISOString(),
     sections: [
-      { title: 'Alert details', rows: alertDetailsRows },
-      { title: 'Affected targets', rows: targetRows },
-      { title: 'Collected evidence and limitations', rows: evidenceRows },
-      { title: 'Assessment and next checks', rows: assessmentRows },
+      { title: 'Affected services', rows: serviceRows, presentation: 'service-summary' },
+      { title: 'Recommended next steps', rows: nextStepsRows },
+      { title: 'Alert details', rows: alertDetailsRows, defaultCollapsed: true },
+      { title: 'Affected targets', rows: targetRows, defaultCollapsed: true },
+      { title: 'Collected evidence and limitations', rows: evidenceRows, defaultCollapsed: true },
+      { title: 'Assessment and next checks', rows: assessmentRows, defaultCollapsed: true },
     ].filter((section) => section.rows.length > 0),
   };
 }

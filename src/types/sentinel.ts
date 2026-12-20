@@ -7,9 +7,13 @@ export interface SentinelReportRow {
   source: string;
 }
 
+export type SentinelReportSectionPresentation = 'standard' | 'service-summary';
+
 export interface SentinelReportSection {
   title: string;
   rows: SentinelReportRow[];
+  presentation?: SentinelReportSectionPresentation;
+  defaultCollapsed?: boolean;
 }
 
 export interface SentinelIncidentReport {
