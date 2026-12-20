@@ -8,6 +8,15 @@ data
 jarvis_data
 .env
 .env.*
-!.env.example
 *.log
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+secrets
+backups
 .DS_Store
