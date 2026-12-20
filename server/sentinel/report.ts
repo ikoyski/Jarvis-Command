@@ -177,7 +177,7 @@ function getReportTargetName(alert: SentinelAlert): string {
   if (application) {
     return /[A-Z]/.test(application)
       ? application
-      : application.replace(/[-_.]+/g, ' ').replace(/\\b\\w/g, (character) => character.toUpperCase());
+      : application.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
   }
   return host || alert.labels.job || alert.labels.alertname || 'Alert';
 }
@@ -339,7 +339,7 @@ function buildMultiAlertIncidentReport(
     }
 
     const status = typeof container?.status === 'string' ? container.status : '';
-    const exitCodeFromStatus = status.match(/exited\\s*\\((\\d+)\\)/i)?.[1];
+    const exitCodeFromStatus = status.match(/exited\s*\((\d+)\)/i)?.[1];
     const exitCode = typeof container?.exitCode === 'number'
       ? container.exitCode
       : exitCodeFromStatus !== undefined
