@@ -317,7 +317,7 @@ test('Sentinel multi-alert report keeps every alert correlated to its own Docker
   const report = buildSentinelIncidentReport(webhook.alerts, webhook, evidence);
   const rows = report.sections.flatMap((section) => section.rows);
   const row = (label: string) => rows.find((item) => item.label === label);
-  const targetNames = ['Bazarr', 'Radarr', 'Qbittorrent', 'Lidarr', 'Sonarr', 'Prowler'];
+  const targetNames = ['Bazarr', 'Radarr', 'Qbittorrent', 'Lidarr', 'Sonarr', 'Prowlarr'];
 
   assert.equal(webhook.alerts.length, 6);
   assert.match(report.subtitle, /^6 alerts/);
