@@ -156,11 +156,382 @@ function buildAlertRows(alert: SentinelAlert): SentinelReportRow[] {
   return rows;
 }
 
+const REPORT_TARGET_LABEL_KEYS = [
+  'service_name',
+  'service',
+  'app_name',
+  'application',
+  'app',
+  'container_name',
+  'containerName',
+  'docker_container',
+  'container',
+  'name',
+] as const;
+
+function getReportTargetName(alert: SentinelAlert): string {
+  const host = alert.labels.host || alert.labels.hostKey || alert.labels.host_key || alert.labels.docker_host;
+  const application = REPORT_TARGET_LABEL_KEYS
+    .map((key) => alert.labels[key]?.trim())
+    .find((value) => value && value.toLowerCase() !== host?.trim().toLowerCase());
+  if (application) {
+    return /[A-Z]/.test(application)
+      ? application
+      : application.replace(/[-_.]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
+  }
+  return host || alert.labels.job || alert.labels.alertname || 'Alert';
+}
+
+function getAlertEvidenceSection(
+  evidence: HomelabEvidence,
+  name: string,
+  alert: SentinelAlert,
+): { name: string; content: string; alertFingerprint?: string } | undefined {
+  return evidence.sections.find((section) =>
+    section.name === name && section.alertFingerprint === alert.fingerprint
+  );
+}
+
+function parseAlertEvidenceJson(
+  evidence: HomelabEvidence,
+  name: string,
+  alert: SentinelAlert,
+): JsonRecord | undefined {
+  const section = getAlertEvidenceSection(evidence, name, alert);
+  if (!section || section.content.startsWith('Tool failed:')) return undefined;
+  try {
+    return asRecord(JSON.parse(section.content));
+  } catch {
+    return undefined;
+  }
+}
+
+function buildMultiAlertIncidentReport(
+  alerts: SentinelAlert[],
+  webhook: GrafanaWebhookEvent,
+  evidence: HomelabEvidence,
+): SentinelIncidentReport {
+  const alertDetailsRows = alerts.flatMap((alert) => {
+    const targetName = getReportTargetName(alert);
+    return buildAlertRows(alert).map((row) => ({
+      ...row,
+      label: targetName + ' — ' + row.label,
+    }));
+  });
+
+  const targetRows: SentinelReportRow[] = [];
+  const evidenceRows: SentinelReportRow[] = [];
+  const assessmentRows: SentinelReportRow[] = [];
+  let exactMatchCount = 0;
+  const firstAlert = alerts[0];
+  const fallbackHost = firstAlert?.labels.host || firstAlert?.labels.hostKey || '';
+
+  for (const alert of alerts) {
+    const targetName = getReportTargetName(alert);
+    const targetMatch = parseAlertEvidenceJson(evidence, 'container-target-match', alert);
+    const container = asRecord(targetMatch?.container);
+    const hasExactMatch = targetMatch?.match === 'exact' && Boolean(container);
+    if (hasExactMatch) exactMatchCount += 1;
+
+    const reportedHost = alert.labels.host || alert.labels.hostKey || alert.labels.host_key || '';
+    const host = typeof container?.hostKey === 'string' ? container.hostKey : reportedHost;
+    const containerName = typeof container?.name === 'string' ? container.name : '';
+    const state = typeof container?.state === 'string' ? container.state.toLowerCase() : '';
+    const statusText = typeof container?.status === 'string' ? container.status : '';
+    const health = typeof container?.health === 'string' ? container.health : '';
+    const image = typeof container?.image === 'string' ? container.image : '';
+
+    if (host) targetRows.push(makeRow(
+      targetName + ' — ' + (hasExactMatch ? 'Host' : 'Reported host'),
+      host,
+      'verified',
+      hasExactMatch
+        ? 'Exact Docker inventory match'
+        : 'Grafana alert labels; not correlated to Docker inventory'
+    ));
+    if (containerName) targetRows.push(makeRow(
+      targetName + ' — Container',
+      containerName,
+      'verified',
+      'Exact Docker inventory match'
+    ));
+    if (typeof container?.id === 'string') {
+      targetRows.push(makeRow(targetName + ' — Container ID', container.id, 'verified', 'Docker inventory'));
+    }
+    if (image) targetRows.push(makeRow(targetName + ' — Image', image, 'verified', 'Docker inventory'));
+    if (state) targetRows.push(makeRow(targetName + ' — Docker state', state, 'verified', 'Docker inventory'));
+    if (statusText) targetRows.push(makeRow(targetName + ' — Docker status', statusText, 'verified', 'Docker inventory'));
+    if (health) targetRows.push(makeRow(targetName + ' — Health status', health, 'caution', 'Docker inventory'));
+    if (typeof container?.restartCount === 'number') {
+      targetRows.push(makeRow(targetName + ' — Restart count', String(container.restartCount), 'verified', 'Docker inventory'));
+    }
+    if (typeof container?.exitCode === 'number') {
+      targetRows.push(makeRow(targetName + ' — Exit code', String(container.exitCode), 'caution', 'Docker inventory'));
+    }
+
+    const selection = getAlertEvidenceSection(evidence, 'container-log-selection', alert);
+    if (!hasExactMatch) {
+      targetRows.push(makeRow(
+        targetName + ' — Container match',
+        selection?.content || 'No unique exact container match was recorded. Container-specific state and logs are unavailable.',
+        'unknown',
+        'Sentinel Docker inventory correlation'
+      ));
+      evidenceRows.push(makeRow(
+        targetName + ' — Docker target match',
+        selection?.content || 'No exact Docker inventory match was recorded for this alert.',
+        'unknown',
+        'Sentinel exact-match policy'
+      ));
+    } else {
+      evidenceRows.push(makeRow(
+        targetName + ' — Target correlation',
+        'Exact alert-label to Docker-inventory match.',
+        'verified',
+        'Sentinel container-target-match'
+      ));
+    }
+
+    const logs = getAlertEvidenceSection(evidence, 'get_docker_container_logs', alert);
+    if (logs) {
+      let logResult: JsonRecord | undefined;
+      if (!logs.content.startsWith('Tool failed:')) {
+        try {
+          logResult = asRecord(JSON.parse(logs.content));
+        } catch {
+          logResult = undefined;
+        }
+      }
+      const logStatus = typeof logResult?.status === 'string' ? logResult.status.toLowerCase() : '';
+      const errorCode = typeof logResult?.errorCode === 'string' ? logResult.errorCode : '';
+      const logsAvailable = !logs.content.startsWith('Tool failed:') &&
+        (logStatus === 'ok' || (!logStatus && typeof logResult?.logs === 'string'));
+      const observation = logsAvailable
+        ? 'Bounded container logs were retrieved for this exact target.'
+        : logStatus === 'unavailable'
+          ? 'The bounded log tool responded, but logs were unavailable (' + (errorCode || 'no error code supplied') + ').'
+          : 'The bounded log request failed or returned no usable log payload.';
+      evidenceRows.push(makeRow(
+        targetName + ' — Container logs',
+        observation,
+        logsAvailable ? 'verified' : 'unknown',
+        'Homelab MCP'
+      ));
+    } else {
+      evidenceRows.push(makeRow(
+        targetName + ' — Container logs',
+        'Not collected. ' + (selection?.content || 'No bounded log request was recorded for this target.'),
+        'not_collected',
+        'Sentinel collection policy'
+      ));
+    }
+
+    const stats = getAlertEvidenceSection(evidence, 'container-stats', alert);
+    if (stats) {
+      const wasSkipped = stats.content.toLowerCase().includes('stats were skipped') ||
+        stats.content.toLowerCase().includes('stats were not collected');
+      evidenceRows.push(makeRow(
+        targetName + ' — Live container stats',
+        stats.content,
+        wasSkipped ? 'not_collected' : 'unknown',
+        'Sentinel collection policy'
+      ));
+    }
+
+    const status = typeof container?.status === 'string' ? container.status : '';
+    const exitCodeFromStatus = status.match(/exited\s*\((\d+)\)/i)?.[1];
+    const exitCode = typeof container?.exitCode === 'number'
+      ? container.exitCode
+      : exitCodeFromStatus !== undefined
+        ? Number(exitCodeFromStatus)
+        : undefined;
+    const oomKilled = typeof container?.oomKilled === 'boolean' ? container.oomKilled : undefined;
+    if (exitCode !== undefined) {
+      evidenceRows.push(makeRow(
+        targetName + ' — Exit code interpretation',
+        exitCode === 143
+          ? 'Exit code 143 is consistent with SIGTERM (128 + signal 15); it does not identify who initiated the termination or why.'
+          : 'Docker reported exit code ' + exitCode + '. The code alone does not establish the underlying cause.',
+        'caution',
+        'Docker exit status'
+      ));
+    }
+    if (oomKilled === true) {
+      evidenceRows.push(makeRow(
+        targetName + ' — OOM termination',
+        'Docker metadata explicitly marks this container as OOM-killed.',
+        'verified',
+        'Docker container metadata'
+      ));
+    } else if (oomKilled === false) {
+      evidenceRows.push(makeRow(
+        targetName + ' — OOM termination',
+        'Docker metadata does not mark this container as OOM-killed.',
+        'verified',
+        'Docker container metadata'
+      ));
+    }
+
+    if (state === 'exited') {
+      assessmentRows.push(makeRow(
+        targetName + ' — Confirmed finding',
+        'The exact target container ' + (containerName || 'identified by the alert') +
+          ' is in Docker state "exited", which is consistent with the failed health probe.',
+        'verified',
+        'Docker inventory and Grafana alert'
+      ));
+      assessmentRows.push(makeRow(
+        targetName + ' — Underlying cause',
+        oomKilled === true
+          ? 'Docker confirms an OOM termination; the trigger and contributing resource conditions still need investigation.'
+          : 'Undetermined from the collected evidence. The stopped state explains the failed probe, but does not explain why the container terminated.',
+        oomKilled === true ? 'caution' : 'unknown',
+        'Evidence assessment'
+      ));
+    } else if (state) {
+      assessmentRows.push(makeRow(
+        targetName + ' — Confirmed finding',
+        'The exact target container is reported in Docker state "' + state +
+          '". This snapshot alone does not establish the cause of the Grafana probe result.',
+        'verified',
+        'Docker inventory'
+      ));
+      assessmentRows.push(makeRow(
+        targetName + ' — Underlying cause',
+        'Undetermined from the collected evidence.',
+        'unknown',
+        'Evidence assessment'
+      ));
+    } else {
+      assessmentRows.push(makeRow(
+        targetName + ' — Underlying cause',
+        'Undetermined. The available evidence does not establish an exact container state or a causal explanation.',
+        'unknown',
+        'Evidence assessment'
+      ));
+    }
+  }
+
+  evidenceRows.unshift(makeRow(
+    'Homelab MCP',
+    evidence.available
+      ? 'Connected; read-only inventory evidence was collected.'
+      : evidence.detail || 'Not available for this investigation.',
+    evidence.available ? 'verified' : 'unknown',
+    'Sentinel investigation'
+  ));
+
+  const inventoryDiagnostics = parseSectionJson(evidence, 'docker-inventory-diagnostics');
+  if (inventoryDiagnostics) {
+    const inventorySource = typeof inventoryDiagnostics.selectedSource === 'string'
+      ? inventoryDiagnostics.selectedSource
+      : 'unknown source';
+    const containerCount = typeof inventoryDiagnostics.containerCount === 'number'
+      ? inventoryDiagnostics.containerCount
+      : undefined;
+    const hostCount = typeof inventoryDiagnostics.hostCount === 'number'
+      ? inventoryDiagnostics.hostCount
+      : undefined;
+    const inventoryStatus = typeof inventoryDiagnostics.inventoryStatus === 'string'
+      ? inventoryDiagnostics.inventoryStatus
+      : 'unknown';
+    const fallbackStatus = typeof inventoryDiagnostics.containerListFallbackStatus === 'string'
+      ? inventoryDiagnostics.containerListFallbackStatus
+      : 'unknown';
+    const hostStatuses = Array.isArray(inventoryDiagnostics.hosts)
+      ? inventoryDiagnostics.hosts
+          .map((value) => asRecord(value))
+          .filter((value): value is JsonRecord => Boolean(value))
+          .slice(0, 8)
+          .map((value) => {
+            const key = typeof value.hostKey === 'string' ? value.hostKey : 'unknown host';
+            const status = typeof value.status === 'string' ? value.status : 'unknown status';
+            const error = typeof value.errorCode === 'string' ? ' (' + value.errorCode + ')' : '';
+            return key + ': ' + status + error;
+          })
+      : [];
+    const details = hostStatuses.length > 0 ? ' Hosts: ' + hostStatuses.join('; ') + '.' : '';
+    const inventorySummary = containerCount !== undefined
+      ? 'Selected ' + inventorySource + ': ' + containerCount + ' container record(s) across ' +
+        (hostCount ?? 'an unknown number of') + ' host record(s); inventory status ' +
+        inventoryStatus + '. Container-list fallback: ' + fallbackStatus + '.' + details
+      : 'No usable Docker container inventory was selected. Container-list fallback: ' + fallbackStatus + '.' + details;
+    evidenceRows.push(makeRow(
+      'Docker inventory collection',
+      inventorySummary,
+      containerCount && containerCount > 0 ? 'verified' : 'unknown',
+      'Homelab MCP tool results'
+    ));
+  }
+
+  const capabilities = parseSectionJson(evidence, 'get_homelab_capabilities');
+  for (const entry of findKeyEntries(capabilities, 'connectivityChecked')) {
+    if (entry.value !== false) continue;
+    const integrationName = entry.path.filter((part) => part !== 'integrations').at(-1) || 'Integration';
+    evidenceRows.push(makeRow(
+      integrationName + ' connectivity',
+      'No successful connectivity result is recorded (connectivityChecked=false); reachability is unknown, not confirmed down.',
+      'unknown',
+      'Homelab MCP capability metadata'
+    ));
+  }
+
+  const memoryEntries = findKeyEntries(parseSectionJson(evidence, 'get_proxmox_inventory'), 'memoryUsagePercent');
+  for (const entry of memoryEntries) {
+    if (typeof entry.value !== 'number') continue;
+    const subject = describeMemorySubject(entry, fallbackHost);
+    evidenceRows.push(makeRow(
+      'Reported memory usage',
+      subject + ': ' + entry.value + '% (contextual signal only; utilization by itself does not prove an OOM kill).',
+      'caution',
+      'Proxmox inventory'
+    ));
+  }
+
+  assessmentRows.push(makeRow(
+    'Next check',
+    'Inspect Docker events and host system logs around each unexpected container exit for the source of termination or an explicit OOM-kill record.',
+    'recommended',
+    'Recommended read-only verification'
+  ));
+  assessmentRows.push(makeRow(
+    'Next check',
+    'Review recent deployments, Compose changes, and restart policies before considering any controlled restart.',
+    'recommended',
+    'Recommended verification'
+  ));
+
+  const names = alerts.map(getReportTargetName);
+  const primaryAlert = firstAlert;
+  const alertName = primaryAlert?.labels.alertname || primaryAlert?.labels.alert || 'Grafana alert';
+  const status = primaryAlert?.status || webhook.status;
+  const summary = 'Grafana reports ' + alerts.length + ' ' + webhook.status + ' alert(s): ' +
+    names.join(', ') + '. Sentinel matched ' + exactMatchCount + ' of ' + alerts.length +
+    ' alert target(s) to Docker inventory. The report keeps each target and its collected evidence separate.';
+
+  return {
+    title: 'Sentinel Incident Report',
+    subtitle: alerts.length + ' alerts · ' + alertName + ' · ' + status,
+    status,
+    summary,
+    generatedAt: new Date().toISOString(),
+    sections: [
+      { title: 'Alert details', rows: alertDetailsRows },
+      { title: 'Affected targets', rows: targetRows },
+      { title: 'Collected evidence and limitations', rows: evidenceRows },
+      { title: 'Assessment and next checks', rows: assessmentRows },
+    ].filter((section) => section.rows.length > 0),
+  };
+}
+
 export function buildSentinelIncidentReport(
   alerts: SentinelAlert[],
   webhook: GrafanaWebhookEvent,
   evidence: HomelabEvidence
 ): SentinelIncidentReport {
+  if (alerts.length > 1) {
+    return buildMultiAlertIncidentReport(alerts, webhook, evidence);
+  }
   const alert = alerts[0];
   const alertName = alert?.labels.alertname || alert?.labels.alert || 'Grafana alert';
   const targetUrl = alert?.labels.instance || alert?.generatorURL || '';
