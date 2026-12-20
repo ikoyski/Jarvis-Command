@@ -20,8 +20,8 @@ if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Target commit SHA is invalid." >&2
   exit 2
 fi
-if [[ "$TARGET_IMAGE" != *":sha-$TARGET_SHA" ]]; then
-  echo "Target image must use the exact commit-SHA tag." >&2
+if [[ ! "$TARGET_IMAGE" =~ ^[A-Za-z0-9._/-]+:latest$ ]]; then
+  echo "Target image must use the moving :latest tag." >&2
   exit 2
 fi
 if [[ ! "$GITHUB_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
@@ -36,16 +36,26 @@ fi
 export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
 TEMP_DIR="$(mktemp -d)"
 COMPOSE_FILE="$TEMP_DIR/docker-compose.yml"
+SENTINEL_COMPOSE_FILE="$TEMP_DIR/docker-compose.sentinel.yml"
+ROLLBACK_IMAGE=""
+KEEP_ROLLBACK_IMAGE=false
 
 cleanup() {
   docker logout >/dev/null 2>&1 || true
+  if [[ "$KEEP_ROLLBACK_IMAGE" != "true" && -n "$ROLLBACK_IMAGE" ]]; then
+    docker image rm "$ROLLBACK_IMAGE" >/dev/null 2>&1 || true
+  fi
   rm -rf -- "$DOCKER_CONFIG_DIR" "$TEMP_DIR"
 }
 trap cleanup EXIT
 
+# Pin Compose configuration to the exact commit whose successful CI run Jenkins selected.
 curl --fail --silent --show-error --location --retry 3 \
   "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$TARGET_SHA/docker-compose.yml" \
   --output "$COMPOSE_FILE"
+curl --fail --silent --show-error --location --retry 3 \
+  "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$TARGET_SHA/docker-compose.sentinel.yml" \
+  --output "$SENTINEL_COMPOSE_FILE"
 
 compose() {
   local image="$1"
@@ -54,17 +64,35 @@ compose() {
     --project-directory "$DEPLOY_DIR" \
     --env-file "$DEPLOY_DIR/.env" \
     --file "$COMPOSE_FILE" \
+    --file "$SENTINEL_COMPOSE_FILE" \
     "$@"
 }
 
 docker compose version >/dev/null
 compose "$TARGET_IMAGE" config --quiet
 
-PREVIOUS_IMAGE="$(docker inspect --format='{{.Config.Image}}' jarvis-command 2>/dev/null || true)"
+PREVIOUS_IMAGE_ID="$(docker inspect --format='{{.Image}}' jarvis-command 2>/dev/null || true)"
 CURRENT_HEALTH="$(docker inspect --format='{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' jarvis-command 2>/dev/null || true)"
 
-if [[ "$PREVIOUS_IMAGE" == "$TARGET_IMAGE" && "$CURRENT_HEALTH" == "healthy" ]]; then
-  echo "Jarvis is already running the requested image and is healthy."
+# Keep a local immutable reference to the running image before pulling :latest,
+# because the mutable tag will move to the newly published image.
+if [[ -n "$PREVIOUS_IMAGE_ID" ]]; then
+  ROLLBACK_IMAGE="jarvis-command:rollback-${TARGET_SHA:0:12}-$$"
+  docker image tag "$PREVIOUS_IMAGE_ID" "$ROLLBACK_IMAGE"
+fi
+
+echo "Pulling $TARGET_IMAGE."
+compose "$TARGET_IMAGE" pull jarvis-command
+
+TARGET_IMAGE_ID="$(docker image inspect --format='{{.Id}}' "$TARGET_IMAGE")"
+PUBLISHED_SHA="$(docker image inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' "$TARGET_IMAGE" 2>/dev/null || true)"
+if [[ "$PUBLISHED_SHA" != "$TARGET_SHA" ]]; then
+  echo "Refusing to deploy: $TARGET_IMAGE contains revision '${PUBLISHED_SHA:-unknown}', but Jenkins selected $TARGET_SHA from successful main CI." >&2
+  exit 1
+fi
+
+if [[ "$PREVIOUS_IMAGE_ID" == "$TARGET_IMAGE_ID" && "$CURRENT_HEALTH" == "healthy" ]]; then
+  echo "Jarvis is already running the requested latest image revision $TARGET_SHA and is healthy."
   exit 0
 fi
 
@@ -84,21 +112,21 @@ wait_for_health() {
 }
 
 rollback() {
-  if [[ -z "$PREVIOUS_IMAGE" ]]; then
+  if [[ -z "$PREVIOUS_IMAGE_ID" || -z "$ROLLBACK_IMAGE" ]]; then
     echo "No previous container image was available for automatic rollback." >&2
+    return 1
+  fi
+
+  echo "Attempting rollback to the previous image ID $PREVIOUS_IMAGE_ID." >&2
+  if compose "$ROLLBACK_IMAGE" up --detach --no-build --no-deps jarvis-command && wait_for_health; then
+    echo "Rollback completed and the previous container is healthy." >&2
     return 0
   fi
 
-  echo "Attempting rollback to $PREVIOUS_IMAGE." >&2
-  if ! docker image inspect "$PREVIOUS_IMAGE" >/dev/null 2>&1; then
-    docker pull "$PREVIOUS_IMAGE" || return 1
-  fi
-  compose "$PREVIOUS_IMAGE" up --detach --no-build --no-deps jarvis-command || return 1
-  wait_for_health
+  KEEP_ROLLBACK_IMAGE=true
+  echo "Rollback did not complete. The previous image is retained locally as $ROLLBACK_IMAGE." >&2
+  return 1
 }
-
-echo "Pulling $TARGET_IMAGE."
-compose "$TARGET_IMAGE" pull jarvis-command
 
 echo "Recreating only the jarvis-command service."
 if ! compose "$TARGET_IMAGE" up --detach --no-build --no-deps jarvis-command; then
@@ -114,4 +142,4 @@ if ! wait_for_health; then
   exit 1
 fi
 
-echo "Deployment successful: $TARGET_IMAGE"
+echo "Deployment successful: $TARGET_IMAGE (revision $TARGET_SHA)"

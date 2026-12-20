@@ -46,10 +46,10 @@ pipeline {
             if (!(env.JARVIS_TARGET_SHA ==~ /^[0-9a-f]{40}$/)) {
               error('GitHub returned an invalid commit SHA for the published image.')
             }
-            env.JARVIS_TARGET_IMAGE = "${env.JARVIS_DOCKER_IMAGE}:sha-${env.JARVIS_TARGET_SHA}"
+            env.JARVIS_TARGET_IMAGE = "${env.JARVIS_DOCKER_IMAGE}:latest"
             env.JARVIS_SKIP_DEPLOY = 'false'
-            currentBuild.description = "Deploy ${env.JARVIS_TARGET_SHA.take(12)}"
-            echo "CI verification and Docker publishing succeeded for main commit ${env.JARVIS_TARGET_SHA}."
+            currentBuild.description = "Deploy latest (${env.JARVIS_TARGET_SHA.take(12)})"
+            echo "CI verification and Docker publishing succeeded for main commit ${env.JARVIS_TARGET_SHA}; deployment will use the latest tag and verify its revision label."
           }
         }
       }
