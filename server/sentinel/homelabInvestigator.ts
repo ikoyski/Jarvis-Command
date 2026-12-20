@@ -178,7 +178,7 @@ export class SentinelHomelabInvestigator {
         .filter((tool) => tool.serverId === 'ext-sentinel-homelab' && READ_ONLY_HOMELAB_TOOLS.has(tool.name))
         .map((tool) => tool.name)
     );
-    const sections: Array<{ name: string; content: string }> = [];
+    const sections: HomelabEvidence['sections'] = [];
     const call = async (
       toolName: string,
       args: Record<string, unknown> = {},
