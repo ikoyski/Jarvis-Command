@@ -146,7 +146,7 @@ export function findExactDockerContainerMatches(
 export interface HomelabEvidence {
   available: boolean;
   detail?: string;
-  sections: Array<{ name: string; content: string }>;
+  sections: Array<{ name: string; content: string; alertFingerprint?: string }>;
 }
 
 export class SentinelHomelabInvestigator {
@@ -179,14 +179,27 @@ export class SentinelHomelabInvestigator {
         .map((tool) => tool.name)
     );
     const sections: Array<{ name: string; content: string }> = [];
-    const call = async (toolName: string, args: Record<string, unknown> = {}) => {
+    const call = async (
+      toolName: string,
+      args: Record<string, unknown> = {},
+      alertFingerprint?: string,
+    ) => {
       if (!availableTools.has(toolName)) return undefined;
       const result = await manager!.callTool(toolName, args);
+      const sectionContext = alertFingerprint ? { alertFingerprint } : {};
       if (result.log.status !== 'ok') {
-        sections.push({ name: toolName, content: 'Tool failed: ' + toBoundedJson(result.parsedJson, 1200) });
+        sections.push({
+          name: toolName,
+          content: 'Tool failed: ' + toBoundedJson(result.parsedJson, 1200),
+          ...sectionContext,
+        });
         return undefined;
       }
-      sections.push({ name: toolName, content: toBoundedJson(result.parsedJson) });
+      sections.push({
+        name: toolName,
+        content: toBoundedJson(result.parsedJson),
+        ...sectionContext,
+      });
       return parseObject(result.parsedJson);
     };
 
@@ -275,14 +288,17 @@ export class SentinelHomelabInvestigator {
 
     let logInspections = 0;
     for (const alert of alerts) {
-      if (logInspections >= MAX_CONTAINER_LOG_INSPECTIONS) break;
       const targetDescription = alertLabelCandidates(alert, [
         'container', 'container_name', 'containerName', 'docker_container', 'service', 'app', 'name',
-      ]).map((target) => `${target.key}=${target.value}`).join(', ') || 'no supported container identity labels';
+      ]).map((target) => target.key + '=' + target.value).join(', ') || 'no supported container identity labels';
+
       if (!dockerInventory) {
         sections.push({
           name: 'container-log-selection',
-          content: `Docker container inventory was unavailable for [${targetDescription}]. Combined inventory source: ${selectedInventorySource}; container-list fallback: ${containerListFallbackStatus}. No log request was made.`,
+          alertFingerprint: alert.fingerprint,
+          content: 'Docker container inventory was unavailable for [' + targetDescription +
+            ']. Combined inventory source: ' + selectedInventorySource +
+            '; container-list fallback: ' + containerListFallbackStatus + '. No log request was made.',
         });
         continue;
       }
@@ -291,20 +307,29 @@ export class SentinelHomelabInvestigator {
       const { containerTargets, hostLabels, nameMatches, matches } = selection;
       if (matches.length !== 1) {
         const identityDescription = containerTargets.length > 0
-          ? containerTargets.map((target) => `${target.key}=${target.value}`).join(', ')
+          ? containerTargets.map((target) => target.key + '=' + target.value).join(', ')
           : 'no supported container identity labels';
         const hostDescription = hostLabels.length > 0
-          ? ` using host labels [${hostLabels.map((label) => `${label.key}=${label.value}`).join(', ')}]`
+          ? ' using host labels [' + hostLabels.map((label) => label.key + '=' + label.value).join(', ') + ']'
           : '';
         const nameMatchHosts = [...new Set(nameMatches
           .map((item) => typeof item.hostKey === 'string' ? item.hostKey : '')
           .filter(Boolean))];
-        const content = matches.length > 1
-          ? `Alert labels [${identityDescription}]${hostDescription} match multiple Docker containers. No log request was made to avoid inspecting the wrong container.`
+        const message = matches.length > 1
+          ? 'Alert labels [' + identityDescription + ']' + hostDescription +
+            ' match multiple Docker containers. No log request was made to avoid inspecting the wrong container.'
           : nameMatches.length > 0 && hostLabels.length > 0
-            ? `The exact container name matched [${identityDescription}], but none of those records matched the alert host labels [${hostLabels.map((label) => `${label.key}=${label.value}`).join(', ')}]. Inventory host key(s) for that container: [${nameMatchHosts.join(', ') || 'not provided'}]. No host-fuzzy match or log request was made.`
-            : `No exact container name match was found for [${identityDescription}] in the selected Docker inventory (${selectedInventorySource}). No log request was made.`;
-        sections.push({ name: 'container-log-selection', content });
+            ? 'The exact container name matched [' + identityDescription + '], but none of those records matched the alert host labels [' +
+              hostLabels.map((label) => label.key + '=' + label.value).join(', ') +
+              ']. Inventory host key(s) for that container: [' + (nameMatchHosts.join(', ') || 'not provided') +
+              ']. No host-fuzzy match or log request was made.'
+            : 'No exact container name match was found for [' + identityDescription +
+              '] in the selected Docker inventory (' + selectedInventorySource + '). No log request was made.';
+        sections.push({
+          name: 'container-log-selection',
+          alertFingerprint: alert.fingerprint,
+          content: message,
+        });
         continue;
       }
 
@@ -312,15 +337,18 @@ export class SentinelHomelabInvestigator {
       if (typeof container.hostKey !== 'string' || typeof container.name !== 'string') {
         sections.push({
           name: 'container-log-selection',
+          alertFingerprint: alert.fingerprint,
           content: 'A unique container-name match was returned without the required hostKey or name fields. No log request was made.',
         });
         continue;
       }
+
       const state = typeof container.state === 'string' ? container.state.trim() : '';
       const status = typeof container.status === 'string' ? container.status : '';
       const image = typeof container.image === 'string' ? container.image : '';
       sections.push({
         name: 'container-target-match',
+        alertFingerprint: alert.fingerprint,
         content: toBoundedJson({
           match: 'exact',
           matchedAlertLabels: selection.matchedTargetLabels,
@@ -345,25 +373,50 @@ export class SentinelHomelabInvestigator {
         }, 2_000),
       });
 
-      // Docker returns logs for exited containers too, but live stats are only
-      // meaningful for running containers.
-      await call('get_docker_container_logs', {
-        hostKey: container.hostKey,
-        containerName: container.name,
-        tail: LOG_TAIL,
-      });
-      if (state.toLowerCase() === 'running') {
-        await call('get_docker_container_stats', {
+      if (!availableTools.has('get_docker_container_logs')) {
+        sections.push({
+          name: 'container-log-selection',
+          alertFingerprint: alert.fingerprint,
+          content: 'The exact container target was matched, but Homelab MCP does not expose the bounded container-log tool.',
+        });
+      } else if (logInspections < MAX_CONTAINER_LOG_INSPECTIONS) {
+        await call('get_docker_container_logs', {
           hostKey: container.hostKey,
           containerName: container.name,
+          tail: LOG_TAIL,
+        }, alert.fingerprint);
+        logInspections += 1;
+      } else {
+        sections.push({
+          name: 'container-log-selection',
+          alertFingerprint: alert.fingerprint,
+          content: 'The exact container target was matched. Bounded logs were not collected because the per-investigation log limit of ' +
+            MAX_CONTAINER_LOG_INSPECTIONS + ' targets was reached.',
         });
+      }
+
+      if (state.toLowerCase() === 'running') {
+        if (availableTools.has('get_docker_container_stats')) {
+          await call('get_docker_container_stats', {
+            hostKey: container.hostKey,
+            containerName: container.name,
+          }, alert.fingerprint);
+        } else {
+          sections.push({
+            name: 'container-stats',
+            alertFingerprint: alert.fingerprint,
+            content: 'Live stats were not collected because Homelab MCP does not expose the Docker stats tool.',
+          });
+        }
       } else {
         sections.push({
           name: 'container-stats',
-          content: `Live stats were skipped for "${container.name}" on "${container.hostKey}" because its Docker state is "${state || 'unknown'}". Docker stats are only collected for running containers.`,
+          alertFingerprint: alert.fingerprint,
+          content: 'Live stats were skipped for "' + container.name + '" on "' + container.hostKey +
+            '" because its Docker state is "' + (state || 'unknown') +
+            '". Docker stats are only collected for running containers.',
         });
       }
-      logInspections += 1;
     }
 
     const hasInventoryCapability = [
