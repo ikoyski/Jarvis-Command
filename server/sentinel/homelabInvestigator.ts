@@ -286,6 +286,7 @@ export class SentinelHomelabInvestigator {
       await call('list_proxmox_storage');
     }
 
+    // Keep target correlation for every alert; the separate log limit must not truncate the alert group.
     let logInspections = 0;
     for (const alert of alerts) {
       const targetDescription = alertLabelCandidates(alert, [
