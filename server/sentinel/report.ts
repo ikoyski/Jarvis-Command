@@ -338,7 +338,6 @@ function buildMultiAlertIncidentReport(
       ));
     }
 
-    const state = typeof container?.state === 'string' ? container.state.toLowerCase() : '';
     const status = typeof container?.status === 'string' ? container.status : '';
     const exitCodeFromStatus = status.match(/exited\\s*\\((\\d+)\\)/i)?.[1];
     const exitCode = typeof container?.exitCode === 'number'
