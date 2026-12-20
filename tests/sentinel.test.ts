@@ -337,7 +337,17 @@ test('Sentinel multi-alert report keeps every alert correlated to its own Docker
     assert.equal(row(targetName + ' — Container logs')?.status, 'not_collected');
     assert.match(row(targetName + ' — Container logs')?.value || '', /log limit of 3 targets/i);
   }
-  assert.match(report.summary, /matched 6 of 6 alert target\(s\)/i);
+  const serviceSection = report.sections[0];
+  assert.equal(serviceSection.title, 'Affected services');
+  assert.equal(serviceSection.presentation, 'service-summary');
+  assert.deepEqual(serviceSection.rows.map((item) => item.label), targetNames);
+  assert.match(serviceSection.rows[0].value, /Stopped/);
+  assert.equal(serviceSection.rows[0].source, 'media-pve');
+  assert.equal(serviceSection.rows[0].status, 'caution');
+  assert.equal(report.sections.find((section) => section.title === 'Alert details')?.defaultCollapsed, true);
+  assert.equal(report.sections.find((section) => section.title === 'Collected evidence and limitations')?.defaultCollapsed, true);
+  assert.match(report.summary, /matched 6 of 6 targets/i);
+  assert.match(report.summary, /6 exited/i);
 });
 
 test('Sentinel labels Proxmox guest memory readings with guest names and VMIDs', () => {
