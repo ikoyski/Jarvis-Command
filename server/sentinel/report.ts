@@ -573,7 +573,7 @@ function buildMultiAlertIncidentReport(
     summary,
     generatedAt: new Date().toISOString(),
     sections: [
-      { title: 'Affected services', rows: serviceRows, presentation: 'service-summary' },
+      { title: 'Affected services', rows: serviceRows, presentation: 'service-summary' as const },
       { title: 'Recommended next steps', rows: nextStepsRows },
       { title: 'Alert details', rows: alertDetailsRows, defaultCollapsed: true },
       { title: 'Affected targets', rows: targetRows, defaultCollapsed: true },
