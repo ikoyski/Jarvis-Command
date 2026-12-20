@@ -246,6 +246,100 @@ test('Sentinel incident report separates verified facts from unsupported causes'
   assert.equal(row('Live container stats')?.status, 'not_collected');
 });
 
+test('Sentinel multi-alert report keeps every alert correlated to its own Docker evidence', () => {
+  const applications = ['bazarr', 'radarr', 'qbittorrent', 'lidarr', 'sonarr', 'prowlarr'];
+  const webhook = normalizeGrafanaWebhook({
+    status: 'firing',
+    receiver: 'Jarvis Sentinel',
+    groupKey: 'media-pve-service-down',
+    alerts: applications.map((app, index) => ({
+      status: 'firing',
+      fingerprint: 'service-down-' + app,
+      labels: {
+        alertname: 'Service Down',
+        app,
+        host: 'media-pve',
+        job: 'media-pve',
+        instance: 'http://192.168.0.23:' + (6700 + index) + '/',
+      },
+      annotations: { summary: 'media-pve / ' + app + ' is down' },
+      startsAt: '2026-12-20T00:00:00Z',
+      values: { A: 0, C: 1 },
+    })),
+  });
+
+  const evidence = {
+    available: true,
+    sections: [
+      {
+        name: 'docker-inventory-diagnostics',
+        content: JSON.stringify({
+          selectedSource: 'get_docker_inventory',
+          inventoryStatus: 'ok',
+          hostCount: 1,
+          containerCount: applications.length,
+          containerListFallbackStatus: 'not_needed',
+        }),
+      },
+      ...applications.map((app) => ({
+        name: 'container-target-match',
+        alertFingerprint: 'service-down-' + app,
+        content: JSON.stringify({
+          match: 'exact',
+          container: {
+            hostKey: 'media-pve',
+            name: app,
+            state: 'exited',
+            status: 'Exited (137) 10 minutes ago',
+            exitCode: 137,
+            restartCount: 0,
+          },
+        }),
+      })),
+      ...applications.slice(0, 3).map((app) => ({
+        name: 'get_docker_container_logs',
+        alertFingerprint: 'service-down-' + app,
+        content: JSON.stringify({ status: 'ok', logs: app + ' test log' }),
+      })),
+      ...applications.slice(3).map((app) => ({
+        name: 'container-log-selection',
+        alertFingerprint: 'service-down-' + app,
+        content: 'The exact container target was matched. Bounded logs were not collected because the per-investigation log limit of 3 targets was reached.',
+      })),
+      ...applications.map((app) => ({
+        name: 'container-stats',
+        alertFingerprint: 'service-down-' + app,
+        content: 'Live stats were skipped for "' + app + '" on "media-pve" because its Docker state is "exited".',
+      })),
+    ],
+  };
+
+  const report = buildSentinelIncidentReport(webhook.alerts, webhook, evidence);
+  const rows = report.sections.flatMap((section) => section.rows);
+  const row = (label: string) => rows.find((item) => item.label === label);
+  const targetNames = ['Bazarr', 'Radarr', 'Qbittorrent', 'Lidarr', 'Sonarr', 'Prowler'];
+
+  assert.equal(webhook.alerts.length, 6);
+  assert.match(report.subtitle, /^6 alerts/);
+  for (const [index, app] of applications.entries()) {
+    const targetName = targetNames[index];
+    assert.ok(row(targetName + ' — Alert'), 'missing alert details for ' + app);
+    assert.equal(row(targetName + ' — Container')?.value, app);
+    assert.equal(row(targetName + ' — Docker state')?.value, 'exited');
+    assert.equal(row(targetName + ' — Target correlation')?.status, 'verified');
+  }
+  for (const app of applications.slice(0, 3)) {
+    const targetName = targetNames[applications.indexOf(app)];
+    assert.equal(row(targetName + ' — Container logs')?.status, 'verified');
+  }
+  for (const app of applications.slice(3)) {
+    const targetName = targetNames[applications.indexOf(app)];
+    assert.equal(row(targetName + ' — Container logs')?.status, 'not_collected');
+    assert.match(row(targetName + ' — Container logs')?.value || '', /log limit of 3 targets/i);
+  }
+  assert.match(report.summary, /matched 6 of 6 alert target\(s\)/i);
+});
+
 test('Sentinel labels Proxmox guest memory readings with guest names and VMIDs', () => {
   const webhook = firingWebhook();
   const report = buildSentinelIncidentReport(webhook.alerts, webhook, {
