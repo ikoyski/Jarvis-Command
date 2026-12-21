@@ -47,6 +47,37 @@ The firing and recovery path has been verified in real browser sessions on both 
 
 Sentinel is not a durable incident-management system. Queue, deduplication, event listeners, and connectivity state are in memory. There is no incident history browser, webhook replay log, or persistent incident database. A process restart clears pending/in-flight Sentinel work.
 
+## SavageEditor production notifications
+
+SavageEditor can send a small authenticated event to Jarvis when an autonomous export completes or fails. Jarvis publishes that event to the existing Console event stream, where it appears as an assistant message and can be spoken by Audio Alerts. This is a notification-only integration: Jarvis does not receive the source video, the MP3 music files, or render output contents.
+
+### Configure the shared secret
+
+Generate a separate secret; do not reuse the Grafana Sentinel secret:
+
+```sh
+openssl rand -hex 32
+```
+
+Set the value privately in both deployments:
+
+- Jarvis: `SAVAGE_EDITOR_WEBHOOK_SECRET`
+- SavageEditor: `JARVIS_WEBHOOK_SECRET`
+
+Set SavageEditor's `JARVIS_WEBHOOK_URL` to the Jarvis browser-facing base URL followed by `/api/savage-editor/events`. Use the exact public or internally reachable address appropriate for the SavageEditor server. Do not use the Grafana endpoint.
+
+Recreate both containers after changing their environment. The integration is disabled if the secret is missing. Jarvis validates the Bearer token using a constant-time comparison and rejects malformed event payloads. Event IDs are deduplicated in memory for 24 hours (up to 1,000 entries) so sender retries do not normally produce repeated announcements. A Jarvis process restart clears this in-memory deduplication window.
+
+### Event behavior
+
+- A completed export publishes a short “Your export is ready” notification.
+- A failed autonomous workflow or render publishes a concise failure notification.
+- Notifications are published to connected Jarvis Console clients and spoken only on devices that have independently enabled and unlocked Audio Alerts.
+- Jarvis does not queue or persist these notifications for disconnected browsers. If no browser is connected at delivery time, the event is not replayed after reconnect.
+- SavageEditor should retry failed HTTP deliveries with the same event ID; duplicate accepted event IDs receive a successful duplicate response.
+
+The dedicated endpoint is `POST /api/savage-editor/events`. It uses `SAVAGE_EDITOR_WEBHOOK_SECRET` and does not reuse `SENTINEL_WEBHOOK_SECRET`.
+
 ## Configure the Grafana webhook
 
 ### 1. Create a secret

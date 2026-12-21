@@ -17,6 +17,7 @@ import { registerCctvRoutes } from './server/cctv.ts';
 import { connectivityMonitor } from './server/sentinel/connectivityMonitor.ts';
 import { publishSentinelEvent, subscribeSentinelEvents, createSentinelEvent } from './server/sentinel/eventBus.ts';
 import { normalizeGrafanaWebhook } from './server/sentinel/grafanaWebhook.ts';
+import { normalizeSavageEditorWebhook } from './server/sentinel/savageEditorWebhook.ts';
 import { SentinelService } from './server/sentinel/service.ts';
 import { SentinelHomelabInvestigator } from './server/sentinel/homelabInvestigator.ts';
 import { diagnoseSentinelIncident } from './server/sentinel/diagnosis.ts';
@@ -26,6 +27,9 @@ import type { EngineMode, HomeEntity, PrebuiltVoiceName, VoicePersona } from './
 
 const authGate = new AppAuthGate();
 const oauthManager = new JarvisOAuthManager();
+const acceptedSavageEditorEvents = new Map<string, number>();
+const SAVAGE_EDITOR_EVENT_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const SAVAGE_EDITOR_EVENT_DEDUPE_MAX_ENTRIES = 1000;
 
 const sessionManagers = new Map<string, { manager: McpHubManager; lastUsedAt: number }>();
 const sessionInitLocks = new Map<string, Promise<McpHubManager>>();
@@ -364,6 +368,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use('/api/sentinel/grafana', express.json({ limit: '256kb' }));
+  app.use('/api/savage-editor/events', express.json({ limit: '32kb' }));
   app.use(express.json({ limit: '15mb' }));
 
   // Grafana is a server-to-server caller, so this endpoint uses its own shared
@@ -401,6 +406,65 @@ async function startServer() {
     } catch (error) {
       return res.status(400).json({
         error: error instanceof Error ? error.message : 'Invalid Grafana webhook payload.',
+      });
+    }
+  });
+
+  // SavageEditor is a server-to-server caller. This endpoint is independent of
+  // browser sessions and uses a dedicated secret, separate from Grafana's.
+  app.post('/api/savage-editor/events', (req, res) => {
+    const expectedSecret = process.env.SAVAGE_EDITOR_WEBHOOK_SECRET?.trim() || '';
+    if (!expectedSecret) {
+      return res.status(503).json({ error: 'SavageEditor webhook is not configured.' });
+    }
+    const authorization = req.get('authorization') || '';
+    const suppliedSecret = authorization.startsWith('Bearer ')
+      ? authorization.slice('Bearer '.length).trim()
+      : '';
+    const expected = Buffer.from(expectedSecret);
+    const supplied = Buffer.from(suppliedSecret);
+    if (
+      !suppliedSecret ||
+      supplied.length !== expected.length ||
+      !crypto.timingSafeEqual(supplied, expected)
+    ) {
+      return res.status(401).json({ error: 'Invalid SavageEditor webhook credentials.' });
+    }
+
+    try {
+      if (Buffer.byteLength(JSON.stringify(req.body ?? null), 'utf8') > 32 * 1024) {
+        return res.status(413).json({ error: 'SavageEditor webhook payload exceeds the 32 KB limit.' });
+      }
+      const webhook = normalizeSavageEditorWebhook(req.body);
+      const now = Date.now();
+      for (const [eventId, timestamp] of acceptedSavageEditorEvents) {
+        if (now - timestamp > SAVAGE_EDITOR_EVENT_DEDUPE_TTL_MS) {
+          acceptedSavageEditorEvents.delete(eventId);
+        }
+      }
+      if (acceptedSavageEditorEvents.has(webhook.event_id)) {
+        return res.status(200).json({ accepted: true, duplicate: true, event_id: webhook.event_id });
+      }
+
+      acceptedSavageEditorEvents.set(webhook.event_id, now);
+      while (acceptedSavageEditorEvents.size > SAVAGE_EDITOR_EVENT_DEDUPE_MAX_ENTRIES) {
+        const oldest = acceptedSavageEditorEvents.keys().next().value;
+        if (!oldest) break;
+        acceptedSavageEditorEvents.delete(oldest);
+      }
+
+      const event = createSentinelEvent({
+        type: 'production',
+        status: webhook.status === 'completed' ? 'completed' : 'error',
+        title: webhook.title,
+        text: webhook.text,
+        engineUsed: 'SavageEditor',
+      });
+      publishSentinelEvent({ ...event, id: `savage-editor:${webhook.event_id}` });
+      return res.status(202).json({ accepted: true, duplicate: false, event_id: webhook.event_id });
+    } catch (error) {
+      return res.status(400).json({
+        error: error instanceof Error ? error.message : 'Invalid SavageEditor webhook payload.',
       });
     }
   });
