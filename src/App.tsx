@@ -379,7 +379,11 @@ export default function App() {
         role: 'assistant',
         text: notificationText,
         timestamp: event.timestamp || new Date().toISOString(),
-        engineUsed: event.engineUsed || (event.type === 'scheduler' ? 'Jarvis Scheduler' : 'Jarvis Sentinel'),
+        engineUsed: event.engineUsed || (
+          event.type === 'scheduler' ? 'Jarvis Scheduler'
+            : event.type === 'production' ? 'SavageEditor'
+              : 'Jarvis Sentinel'
+        ),
         toolCalls: [],
       };
       setMessages((previous) => [...previous, assistantMessage]);
