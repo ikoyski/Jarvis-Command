@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeGrafanaWebhook } from '../server/sentinel/grafanaWebhook.ts';
+import { normalizeSavageEditorWebhook } from '../server/sentinel/savageEditorWebhook.ts';
 import { ConnectivityMonitor } from '../server/sentinel/connectivityMonitor.ts';
 import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches, normalizeDockerContainerInventory } from '../server/sentinel/homelabInvestigator.ts';
@@ -578,7 +579,6 @@ test('Sentinel notifications use app/service labels without instance URLs', asyn
 });
 
 
-import { normalizeSavageEditorWebhook } from '../server/sentinel/savageEditorWebhook.ts';
 
 test('SavageEditor webhook accepts completed and failed production events with bounded fields', () => {
   const completed = normalizeSavageEditorWebhook({
