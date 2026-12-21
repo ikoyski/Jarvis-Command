@@ -576,3 +576,64 @@ test('Sentinel notifications use app/service labels without instance URLs', asyn
   assert.match(events[0].text, /Service\(s\) Down — Zipkin/);
   assert.doesNotMatch(events[0].text, /https?:\/\//i);
 });
+
+
+import { normalizeSavageEditorWebhook } from '../server/sentinel/savageEditorWebhook.ts';
+
+test('SavageEditor webhook accepts completed and failed production events with bounded fields', () => {
+  const completed = normalizeSavageEditorWebhook({
+    event_id: 'savageeditor:job-123:render-456:completed',
+    status: 'completed',
+    title: 'SavageEditor export ready',
+    text: 'Your MLBB export is ready.',
+    job_id: 'a'.repeat(24),
+    render_id: 'b'.repeat(32),
+    output_file: 'job/render/export.mp4',
+  });
+  assert.equal(completed.status, 'completed');
+  assert.equal(completed.text, 'Your MLBB export is ready.');
+  assert.equal(completed.job_id, 'a'.repeat(24));
+  assert.equal(completed.render_id, 'b'.repeat(32));
+
+  const failed = normalizeSavageEditorWebhook({
+    event_id: 'savageeditor:job-123:autonomous-failed:1',
+    status: 'failed',
+    title: 'SavageEditor needs attention',
+    text: 'Your recording could not be processed.',
+  });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.output_file, undefined);
+});
+
+test('SavageEditor webhook rejects malformed events and strips control characters', () => {
+  assert.throws(() => normalizeSavageEditorWebhook(null), /JSON object/i);
+  assert.throws(() => normalizeSavageEditorWebhook({
+    event_id: '../outside',
+    status: 'completed',
+    title: 'Export',
+    text: 'Ready',
+  }), /event_id is missing or invalid/i);
+  assert.throws(() => normalizeSavageEditorWebhook({
+    event_id: 'job-123',
+    status: 'queued',
+    title: 'Export',
+    text: 'Ready',
+  }), /status must be completed or failed/i);
+  assert.throws(() => normalizeSavageEditorWebhook({
+    event_id: 'job-123',
+    status: 'completed',
+    title: 'Export',
+    text: '   ',
+  }), /requires a title and notification text/i);
+
+  const result = normalizeSavageEditorWebhook({
+    event_id: 'job-456',
+    status: 'completed',
+    title: 'Export\u0000 ready',
+    text: 'Your export\u0007 is ready.',
+    output_file: 'folder/'.repeat(100),
+  });
+  assert.equal(result.title, 'Export ready');
+  assert.equal(result.text, 'Your export is ready.');
+  assert.equal(result.output_file?.length, 512);
+});
