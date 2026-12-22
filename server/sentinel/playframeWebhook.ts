@@ -1,8 +1,8 @@
-export type SavageEditorProductionStatus = 'completed' | 'failed';
+export type PlayframeProductionStatus = 'completed' | 'failed';
 
-export interface SavageEditorProductionWebhook {
+export interface PlayframeProductionWebhook {
   event_id: string;
-  status: SavageEditorProductionStatus;
+  status: PlayframeProductionStatus;
   title: string;
   text: string;
   job_id?: string;
@@ -18,26 +18,26 @@ function safeText(value: unknown, maxLength: number): string | undefined {
   return cleaned ? cleaned.slice(0, maxLength) : undefined;
 }
 
-export function normalizeSavageEditorWebhook(payload: unknown): SavageEditorProductionWebhook {
+export function normalizePlayframeWebhook(payload: unknown): PlayframeProductionWebhook {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-    throw new Error('SavageEditor webhook payload must be a JSON object.');
+    throw new Error('Playframe webhook payload must be a JSON object.');
   }
 
   const source = payload as Record<string, unknown>;
   const eventId = safeText(source.event_id, 160);
   if (!eventId || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,159}$/.test(eventId)) {
-    throw new Error('SavageEditor webhook event_id is missing or invalid.');
+    throw new Error('Playframe webhook event_id is missing or invalid.');
   }
 
   const status = source.status;
   if (status !== 'completed' && status !== 'failed') {
-    throw new Error('SavageEditor webhook status must be completed or failed.');
+    throw new Error('Playframe webhook status must be completed or failed.');
   }
 
   const title = safeText(source.title, 120);
   const text = safeText(source.text, 600);
   if (!title || !text) {
-    throw new Error('SavageEditor webhook requires a title and notification text.');
+    throw new Error('Playframe webhook requires a title and notification text.');
   }
 
   const jobId = safeText(source.job_id, 64);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeGrafanaWebhook } from '../server/sentinel/grafanaWebhook.ts';
-import { normalizeSavageEditorWebhook } from '../server/sentinel/savageEditorWebhook.ts';
+import { normalizePlayframeWebhook } from '../server/sentinel/playframeWebhook.ts';
 import { ConnectivityMonitor } from '../server/sentinel/connectivityMonitor.ts';
 import { SentinelService } from '../server/sentinel/service.ts';
 import { findExactDockerContainerMatches, normalizeDockerContainerInventory } from '../server/sentinel/homelabInvestigator.ts';
@@ -580,11 +580,11 @@ test('Sentinel notifications use app/service labels without instance URLs', asyn
 
 
 
-test('SavageEditor webhook accepts completed and failed production events with bounded fields', () => {
-  const completed = normalizeSavageEditorWebhook({
-    event_id: 'savageeditor:job-123:render-456:completed',
+test('Playframe webhook accepts completed and failed production events with bounded fields', () => {
+  const completed = normalizePlayframeWebhook({
+    event_id: 'playframe:job-123:render-456:completed',
     status: 'completed',
-    title: 'SavageEditor export ready',
+    title: 'Playframe export ready',
     text: 'Your MLBB export is ready.',
     job_id: 'a'.repeat(24),
     render_id: 'b'.repeat(32),
@@ -595,38 +595,38 @@ test('SavageEditor webhook accepts completed and failed production events with b
   assert.equal(completed.job_id, 'a'.repeat(24));
   assert.equal(completed.render_id, 'b'.repeat(32));
 
-  const failed = normalizeSavageEditorWebhook({
-    event_id: 'savageeditor:job-123:autonomous-failed:1',
+  const failed = normalizePlayframeWebhook({
+    event_id: 'playframe:job-123:autonomous-failed:1',
     status: 'failed',
-    title: 'SavageEditor needs attention',
+    title: 'Playframe needs attention',
     text: 'Your recording could not be processed.',
   });
   assert.equal(failed.status, 'failed');
   assert.equal(failed.output_file, undefined);
 });
 
-test('SavageEditor webhook rejects malformed events and strips control characters', () => {
-  assert.throws(() => normalizeSavageEditorWebhook(null), /JSON object/i);
-  assert.throws(() => normalizeSavageEditorWebhook({
+test('Playframe webhook rejects malformed events and strips control characters', () => {
+  assert.throws(() => normalizePlayframeWebhook(null), /JSON object/i);
+  assert.throws(() => normalizePlayframeWebhook({
     event_id: '../outside',
     status: 'completed',
     title: 'Export',
     text: 'Ready',
   }), /event_id is missing or invalid/i);
-  assert.throws(() => normalizeSavageEditorWebhook({
+  assert.throws(() => normalizePlayframeWebhook({
     event_id: 'job-123',
     status: 'queued',
     title: 'Export',
     text: 'Ready',
   }), /status must be completed or failed/i);
-  assert.throws(() => normalizeSavageEditorWebhook({
+  assert.throws(() => normalizePlayframeWebhook({
     event_id: 'job-123',
     status: 'completed',
     title: 'Export',
     text: '   ',
   }), /requires a title and notification text/i);
 
-  const result = normalizeSavageEditorWebhook({
+  const result = normalizePlayframeWebhook({
     event_id: 'job-456',
     status: 'completed',
     title: 'Export\u0000 ready',
