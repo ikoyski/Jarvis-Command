@@ -33,20 +33,23 @@ Provider keys are read from the server environment and are not returned in provi
 
 The Dockerfile copies the repository into the image build context. `.gitignore` does not control what Docker sends to the builder. The repository `.dockerignore` excludes local `.env` files, Git metadata, dependency/build directories, and persistent data from the image build context. Keep this file in place and review it whenever the Dockerfile or repository layout changes.
 
-The Compose stack contains:
+The Jarvis application Compose project contains:
 
 - `jarvis-command` — Express/React application on container port 3000, bound to host loopback as `127.0.0.1:8088`; a trusted reverse proxy owns the browser-facing HTTPS listener.
-- `jarvis-playwright` — separate Microsoft Playwright MCP worker on port 8931, exposed only to the Compose network.
 - `jarvis_data` — persistent volume mounted at `/data`.
+- An attachment to the external `jarvis-internal` Docker bridge network.
 
-The Playwright worker uses a 1 GB shared-memory allocation, dropped Linux capabilities, `no-new-privileges`, and a temporary `/tmp` filesystem. These reduce exposure but do not make browser automation a hard security sandbox.
+The separate `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. It is attached to `jarvis-internal`, exposes port 8931 only to Docker peers, and has no host-published port. Start it from util-pve before Jarvis. It uses a 1 GB shared-memory allocation, dropped Linux capabilities, `no-new-privileges`, and a temporary `/tmp` filesystem. These reduce exposure but do not make browser automation a hard security sandbox.
 
 Use:
 ```sh
 docker compose ps
 docker compose logs --since 15m jarvis-command
+docker compose up -d --build --remove-orphans jarvis-command
+
+cd /home/ikoyski/myhomelab/pve/util-pve
+docker compose ps jarvis-playwright
 docker compose logs --since 15m jarvis-playwright
-docker compose up -d --build jarvis-command jarvis-playwright
 ```
 
 The optional `docker-compose.sentinel.yml` overlay attaches only Jarvis to an existing `utility_default` network for an internal Homelab MCP transport. It does not deploy that MCP service or establish OAuth authorization.
@@ -143,7 +146,7 @@ The dedicated webhook parser accepts a bounded request body and limits the numbe
 
 The built-in Media Stack is an intentional exception to the arbitrary remote MCP/browser private-address restrictions: its configured service URLs can point to private homelab addresses, subject to URL validation and DNS resolution rules. This is a privileged integration. Only configure services that the Jarvis container is meant to contact.
 
-The Playwright worker is on a private Compose network, but a compromised browser process should not be assumed unable to affect the worker host or network. Apply host firewall and egress controls appropriate to the deployment.
+The Playwright worker is on a dedicated private Docker bridge network shared only with Jarvis Command. A compromised browser process should not be assumed unable to affect the worker host or network. Apply host firewall and egress controls appropriate to the deployment.
 
 ## Operational checklist
 
