@@ -45,9 +45,9 @@ Use:
 ```sh
 docker compose ps
 docker compose logs --since 15m jarvis-command
-docker compose up -d --build jarvis-command
+docker compose up -d --build --remove-orphans jarvis-command
 
-# From the util-pve Compose project:
+cd /home/ikoyski/myhomelab/pve/util-pve
 docker compose ps jarvis-playwright
 docker compose logs --since 15m jarvis-playwright
 ```
