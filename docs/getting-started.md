@@ -128,11 +128,11 @@ Set this to the exact origin users enter in their browser. It also determines th
 For the homelab deployment, start or update the worker from the util-pve Compose project first, then start Jarvis from this repository:
 
 ```sh
-# In /home/ikoyski/myhomelab/pve/util-pve
+cd /home/ikoyski/myhomelab/pve/util-pve
 docker compose up -d jarvis-playwright
 
 # In the Jarvis-Command repository
-docker compose up -d --build jarvis-command
+docker compose up -d --build --remove-orphans jarvis-command
 ```
 
 The application listens on container port `3000`, bound to host loopback at `127.0.0.1:8088`. The browser-facing HTTPS port is owned by the util-pve resident Caddy (8087). The Playwright worker listens on port `8931` only on the shared `jarvis-internal` Docker bridge; its port is not published on the host. The Jarvis container connects to `http://jarvis-playwright:8931/mcp`.
@@ -143,7 +143,7 @@ Useful operational commands:
 docker compose ps
 docker compose logs --since 15m jarvis-command
 
-# From /home/ikoyski/myhomelab/pve/util-pve
+cd /home/ikoyski/myhomelab/pve/util-pve
 docker compose ps jarvis-playwright
 docker compose logs --since 15m jarvis-playwright
 ```
