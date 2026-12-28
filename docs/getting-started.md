@@ -55,8 +55,9 @@ Edit `.env`. The most important settings are:
 | `TAVILY_API_KEY` | Web Search and Web Research | Server-side Tavily access. |
 | `OPENROUTER_API_KEY` | OpenRouter Agent | OpenRouter access. |
 | `ANTHROPIC_API_KEY` | Anthropic API Agent | Direct Anthropic API access. |
-| `OLLAMA_BASE_URL` | Ollama Local Agent | Base URL of an Ollama server reachable by Jarvis. |
-| `OLLAMA_API_KEY` | Ollama Cloud Agent | Ollama Cloud API access. |
+| `OLLAMA_WORKERS` | Ollama Agent | Ordered JSON worker registry. Each worker defines its kind, base URL, model, and optional timeout. |
+| `OLLAMA_API_KEY` | Ollama Agent | Optional Cloud worker key referenced by `apiKeyEnv` in `OLLAMA_WORKERS`. |
+| `OLLAMA_TIMEOUT_MS`, `OLLAMA_KEEP_ALIVE` | Ollama Agent | Default worker timeout and local model keep-alive; workers may override timeout individually. |
 | `ELEVENLABS_API_KEY` | ElevenLabs TTS | ElevenLabs speech synthesis and voice catalog access. |
 | `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN` | Live Home Assistant features | Home Assistant base URL and long-lived access token. |
 | `SENTINEL_WEBHOOK_SECRET` | Grafana-to-Jarvis notifications | Dedicated Bearer secret for the Sentinel webhook. |
@@ -160,6 +161,8 @@ You can do most provider configuration from the application settings pages:
 3. Open **MCP Hub** to inspect built-in services and connect remote MCP servers.
 4. Connect Home Assistant or Media Stack services when you want those features.
 5. Open **Console** and use the Dynamic WebUI homepage to launch dashboards or ask Jarvis to prepare a view.
+
+New deployments should use `OLLAMA_WORKERS` to configure Cloud, LAN, and CPU workers in preference order. The former `OLLAMA_BASE_URL` / `OLLAMA_LOCAL_MODEL` and `OLLAMA_CLOUD_MODEL` variables remain supported when `OLLAMA_WORKERS` is unset. Keep API keys in the private server-side `.env`; the worker JSON references a key by environment-variable name and never contains the secret value.
 
 Provider keys remain server-side. Agent mode, provider priorities, selected voice, TTS settings, wake phrase preferences, and visual preferences are stored in the browser profile.
 
