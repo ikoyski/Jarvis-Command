@@ -169,7 +169,7 @@ test('Media-PVE HTTPS hostname is allowed only when DNS resolves exclusively to 
     });
     const result = await store.testService('lidarr');
     assert.equal(result.connected, true);
-    assert.match(result.detail, /Lidarr 2\\.0\\.0 is reachable/);
+    assert.match(result.detail, /Lidarr 2\.0\.0 is reachable/);
     assert.deepEqual(lookedUp, ['media.pve.ikoyski.top']);
     assert.equal(requests.length, 1);
     assert.equal(requests[0]?.path, '/api/v1/system/status');
