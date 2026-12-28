@@ -189,7 +189,7 @@ export function EngineConfigView({
             {!status?.ollamaWorkers.length && <option value="">No Ollama workers configured</option>}
             {status?.ollamaWorkers.map((worker) => {
               const eligible = worker.configured
-                && (status.internetConnectivity !== 'offline' || worker.kind === 'local');
+                && (status?.internetConnectivity !== 'offline' || worker.kind === 'local');
               return (
                 <option key={worker.id} value={worker.id} disabled={!eligible}>
                   {worker.name} — {worker.model}{eligible ? '' : ' (unavailable)'}
@@ -199,8 +199,8 @@ export function EngineConfigView({
           </select>
           {status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId) && (
             <p className="text-[11px] ui-text-muted">
-              {status.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.baseUrl}
-              {status.internetConnectivity === 'offline' && status.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.kind === 'cloud'
+              {status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.baseUrl}
+              {status?.internetConnectivity === 'offline' && status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.kind === 'cloud'
                 ? ' · Cloud workers are unavailable while internet connectivity is offline.'
                 : ''}
             </p>
