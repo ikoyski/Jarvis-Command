@@ -351,7 +351,7 @@ async function startServer() {
         type: 'connectivity',
         status: 'offline',
         title: 'Internet connection lost',
-        text: 'Sir, internet connectivity appears to be unavailable. Auto AI Provider Router will use Ollama Local while the connection is down, and Sentinel will continue checking connectivity.',
+        text: 'Sir, internet connectivity appears to be unavailable. Auto AI Provider Router will use configured local Ollama workers while the connection is down, and Sentinel will continue checking connectivity.',
       }));
     } else if (status === 'online' && previous === 'offline') {
       publishSentinelEvent(createSentinelEvent({
