@@ -22,7 +22,7 @@ import { SentinelService } from './server/sentinel/service.ts';
 import { SentinelHomelabInvestigator } from './server/sentinel/homelabInvestigator.ts';
 import { diagnoseSentinelIncident } from './server/sentinel/diagnosis.ts';
 import { schedulerService } from './server/scheduler.ts';
-import type { AiProviderId, TtsRoutingMode } from './src/types/providers.ts';
+import type { AutoAiProviderId, TtsRoutingMode } from './src/types/providers.ts';
 import type { EngineMode, HomeEntity, PrebuiltVoiceName, VoicePersona } from './src/types/assistant.ts';
 
 const authGate = new AppAuthGate();
@@ -878,7 +878,7 @@ async function startServer() {
   app.get('/api/status', async (req, res) => {
     try {
       const mode = (String(req.query.mode || 'auto') as EngineMode) || 'auto';
-      const providerOrder = String(req.query.providers || '').split(',').filter(Boolean) as AiProviderId[];
+      const providerOrder = String(req.query.providers || '').split(',').filter(Boolean) as AutoAiProviderId[];
       const engine = await getEngineStatus(mode, providerOrder);
       const sessionId = ensureSessionId(req, res);
       const listedServers = mcpManager.listServers();
