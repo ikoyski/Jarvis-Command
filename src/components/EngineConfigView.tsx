@@ -134,6 +134,7 @@ export function EngineConfigView({
               </div>
               {unavailable && <div className="text-[11px] ui-status-warn pt-2 border-t ui-border">
                 {opt.mode === 'claude-code-cli' && 'No local `claude` binary on PATH.'}
+                {opt.mode === 'ollama' && (status?.ollamaConfigurationError || 'No configured Ollama workers. Configure OLLAMA_WORKERS in the private .env.')}
                 {opt.mode === 'openrouter-claude' && 'Set OPENROUTER_API_KEY in .env.'}
                 {opt.mode === 'anthropic-api' && 'Optional · ANTHROPIC_API_KEY not set.'}
               </div>}
