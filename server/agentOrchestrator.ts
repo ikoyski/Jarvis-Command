@@ -32,7 +32,6 @@ import {
   getOllamaChatEndpoint,
   readOllamaWorkerRegistry,
   toOllamaWorkerStatus,
-  type OllamaWorker,
 } from './ollamaWorkers.ts';
 import { DASHBOARD_SHORTCUT_REGISTRY } from '../src/webui/registry.ts';
 import { parseGoogleWorkspaceDashboard } from '../src/webui/googleWorkspace.ts';
