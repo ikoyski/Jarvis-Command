@@ -22,8 +22,9 @@ Browser
             ├─ Home Assistant and CCTV proxies
             └─ Sentinel webhook and evidence pipeline
 
-Separate Compose service
+Separate util-pve Compose service
   └─ Microsoft Playwright MCP worker (headless Chromium)
+       └─ Private shared Docker bridge: jarvis-internal (no host-published port)
 
 External services
   ├─ AI and speech providers
@@ -113,11 +114,13 @@ The Compose deployment mounts `jarvis_data` at `/data`. File names and permissio
 
 ## Deployment topology
 
-The supplied `docker-compose.yml` defines:
+The Jarvis repository's supplied `docker-compose.yml` defines:
 
-- `jarvis-command`: Express/React application, host port 8087 mapped to container port 3000.
-- `jarvis-playwright`: a separate Microsoft Playwright MCP worker, reachable over the Compose network at port 8931 and not published to the host.
+- `jarvis-command`: Express/React application on container port 3000, bound to host loopback at `127.0.0.1:8088`.
 - `jarvis_data`: persistent named volume for server-managed data.
+- An attachment to the external Docker bridge network `jarvis-internal`.
+
+The `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. That project creates `jarvis-internal` and attaches the worker to it; Jarvis joins the same network and connects to `http://jarvis-playwright:8931/mcp`. Start the util-pve worker before starting Jarvis. The worker port is not published on the host and is not routed through Caddy.
 
 The optional `docker-compose.sentinel.yml` overlay connects the Jarvis application to an already-existing `utility_default` network for a same-network Homelab MCP route. It is not required by the default application stack or by basic Grafana webhook processing.
 

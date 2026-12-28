@@ -66,10 +66,10 @@ Open http://localhost:3000. Configure only the provider keys and integrations yo
 Create a private `.env` file, set the production secrets described in [Getting Started](docs/getting-started.md), then run:
 
 ```sh
-docker compose up -d --build
+docker compose up -d --build --remove-orphans jarvis-command
 ```
 
-The application listens on port 3000 inside the container and is bound to host loopback at `127.0.0.1:8088`. Put a trusted reverse proxy in front of it; for the util-pve deployment, Caddy terminates HTTPS on host port `8087` and forwards to this loopback backend. Set `JARVIS_PUBLIC_URL` to the exact browser-facing HTTPS URL, including scheme and port. The Playwright worker is internal to the Compose network and does not publish a host port.
+The application listens on port 3000 inside the container and is bound to host loopback at `127.0.0.1:8088`. Put a trusted reverse proxy in front of it; for the util-pve deployment, Caddy terminates HTTPS on host port `8087` and forwards to this loopback backend. Set `JARVIS_PUBLIC_URL` to the exact browser-facing HTTPS URL, including scheme and port. The Playwright worker is managed separately by the util-pve Compose project. Jarvis and the worker join the dedicated external Docker bridge network `jarvis-internal`; deploy the util-pve worker first so the network exists. The worker does not publish a host port.
 
 For the optional same-network route to a Homelab MCP container on an existing `utility_default` network, see [Sentinel Operations](docs/sentinel.md). The overlay is not required for the normal application.
 
