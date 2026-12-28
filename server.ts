@@ -879,7 +879,8 @@ async function startServer() {
     try {
       const mode = (String(req.query.mode || 'auto') as EngineMode) || 'auto';
       const providerOrder = String(req.query.providers || '').split(',').filter(Boolean) as AutoAiProviderId[];
-      const engine = await getEngineStatus(mode, providerOrder);
+      const ollamaWorkerId = typeof req.query.ollamaWorkerId === 'string' ? req.query.ollamaWorkerId : undefined;
+      const engine = await getEngineStatus(mode, providerOrder, ollamaWorkerId);
       const sessionId = ensureSessionId(req, res);
       const listedServers = mcpManager.listServers();
       const pendingRemoteServers = getPendingRemoteMcpServers(sessionId, mcpManager);
@@ -928,13 +929,14 @@ async function startServer() {
 
   app.post('/api/assistant/chat', async (req, res) => {
     try {
-      const { prompt, history, voiceId, customPersona, engineMode, autoProviderOrder } = req.body as {
+      const { prompt, history, voiceId, customPersona, engineMode, autoProviderOrder, ollamaWorkerId } = req.body as {
         prompt?: string;
         history?: Array<{ role: 'user' | 'assistant'; text: string }>;
         voiceId?: string;
         customPersona?: Partial<VoicePersona>;
         engineMode?: EngineMode;
-        autoProviderOrder?: AiProviderId[];
+        autoProviderOrder?: AutoAiProviderId[];
+        ollamaWorkerId?: string;
       };
 
       if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
@@ -957,6 +959,7 @@ async function startServer() {
         voicePersona: activePersona,
         preferredMode: engineMode || 'auto',
         autoProviderOrder: Array.isArray(autoProviderOrder) ? autoProviderOrder : undefined,
+        ollamaWorkerId: typeof ollamaWorkerId === 'string' ? ollamaWorkerId : undefined,
       });
 
       res.json({
