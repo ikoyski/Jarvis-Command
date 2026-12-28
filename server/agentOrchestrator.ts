@@ -1439,42 +1439,56 @@ async function runOllamaTurn(
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     voicePersona: VoicePersona;
   } & AgentExecutionOptions,
-  connection: 'local' | 'cloud'
+  connectivity: 'unknown' | 'online' | 'offline'
 ): Promise<OrchestratorTurnResult> {
-  const settings = getOllamaSettings();
-  const isCloud = connection === 'cloud';
-  const model = isCloud ? settings.cloudModel : settings.localModel;
-  if (isCloud && !settings.apiKey) {
-    throw new Error('OLLAMA_API_KEY is required for direct Ollama Cloud access.');
+  const registry = readOllamaWorkerRegistry();
+  if (registry.error) {
+    throw new Error('Ollama worker registry is invalid: ' + registry.error);
   }
-  if (!isCloud && !settings.localConfigured) {
-    throw new Error('Configure a valid OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.');
-  }
-  const localBaseUrl = settings.localBaseUrl.replace(/\/+$/, '');
-  const localApiBaseUrl = /\/api$/i.test(localBaseUrl) ? localBaseUrl : `${localBaseUrl}/api`;
-  const endpoint = (isCloud ? 'https://ollama.com/api' : localApiBaseUrl).replace(/\/+$/, '') + '/chat';
 
-  return runOpenAiStyleToolTurn({
-    endpoint,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(isCloud ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
-    },
-    engineUsed: isCloud ? `Ollama Cloud Agent (${model})` : `Ollama Local Agent (${model})`,
-    bodyBase: {
-      model,
-      stream: false,
-      ...(isCloud ? {} : { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }),
-    },
-    timeoutMs: settings.timeoutMs,
-    prompt: params.prompt,
-    history: params.history,
-    voicePersona: params.voicePersona,
-    responseMode: 'ollama',
-    errorPrefix: isCloud ? 'Ollama Cloud' : 'Ollama Local',
-    toolsEnabled: params.toolsEnabled,
-    systemInstructionOverride: params.systemInstructionOverride,
-  });
+  const workers = getEligibleOllamaWorkers(registry.workers, connectivity);
+  if (workers.length === 0) {
+    throw new Error(connectivity === 'offline'
+      ? 'Internet connectivity is offline and no configured local Ollama workers are available.'
+      : 'No configured Ollama workers are available. Check OLLAMA_WORKERS and its referenced secrets.');
+  }
+
+  const configuredTimeout = getOllamaTimeoutMs();
+  const failures: string[] = [];
+
+  for (const worker of workers) {
+    try {
+      return await runOpenAiStyleToolTurn({
+        endpoint: getOllamaChatEndpoint(worker.baseUrl),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(worker.apiKey ? { Authorization: `Bearer ${worker.apiKey}` } : {}),
+        },
+        engineUsed: describeOllamaWorker(worker),
+        bodyBase: {
+          model: worker.model,
+          stream: false,
+          ...(worker.kind === 'local'
+            ? { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }
+            : {}),
+        },
+        timeoutMs: configuredTimeout,
+        prompt: params.prompt,
+        history: params.history,
+        voicePersona: params.voicePersona,
+        responseMode: 'ollama',
+        errorPrefix: 'Ollama ' + worker.name,
+        toolsEnabled: params.toolsEnabled,
+        systemInstructionOverride: params.systemInstructionOverride,
+      });
+    } catch (error) {
+      failures.push(
+        worker.name + ': ' + (error instanceof Error ? error.message : 'request failed')
+      );
+    }
+  }
+
+  throw new Error('All eligible Ollama workers failed. ' + failures.join(' | '));
 }
 
 async function runOpenRouterClaudeTurn(params: {
@@ -1539,13 +1553,16 @@ export async function executeAssistantTurn(params: {
     : shouldExposePlaywrightTools(params.prompt, params.history);
   const status = await getEngineStatus(params.preferredMode, params.autoProviderOrder);
 
-  // Auto mode deliberately uses only the local model during an internet outage.
-  // Cloud fallbacks are not attempted until Sentinel confirms connectivity recovery.
+  // Auto mode deliberately uses only local Ollama workers during an internet outage.
+  // Cloud workers and cloud AI providers are skipped until Sentinel confirms recovery.
   if (params.preferredMode === 'auto' && status.internetConnectivity === 'offline') {
-    if (!status.ollamaLocalConfigured) {
-      throw new Error('Internet connectivity is offline and Ollama Local is not configured. Cloud AI providers are unavailable.');
+    const hasConfiguredLocalWorker = status.ollamaWorkers.some(
+      (worker) => worker.configured && worker.kind === 'local'
+    );
+    if (!hasConfiguredLocalWorker) {
+      throw new Error('Internet connectivity is offline and no local Ollama workers are configured. Cloud AI providers are unavailable.');
     }
-    return runOllamaTurn(params, 'local');
+    return runOllamaTurn(params, 'offline');
   }
 
   if (params.preferredMode === 'claude-code-cli') {
@@ -1565,8 +1582,9 @@ export async function executeAssistantTurn(params: {
     return runClaudeCodeCliTurn(params);
   }
 
-  if (params.preferredMode === 'ollama-local') return runOllamaTurn(params, 'local');
-  if (params.preferredMode === 'ollama-cloud') return runOllamaTurn(params, 'cloud');
+  if (params.preferredMode === 'ollama') {
+    return runOllamaTurn(params, status.internetConnectivity);
+  }
   if (params.preferredMode === 'openrouter-claude') return runOpenRouterClaudeTurn(params);
   if (params.preferredMode === 'anthropic-api') return runAnthropicApiTurn(params);
 
@@ -1582,8 +1600,9 @@ export async function executeAssistantTurn(params: {
             if (params.allowClaudeCodeCli !== false && status.claudeCliAvailable && !needsPlaywright) return await runClaudeCodeCliTurn(params);
             break;
           case 'openrouter-claude': if (status.openRouterConfigured) return await runOpenRouterClaudeTurn(params); break;
-          case 'ollama-local': if (status.ollamaLocalConfigured) return await runOllamaTurn(params, 'local'); break;
-          case 'ollama-cloud': if (status.ollamaCloudConfigured) return await runOllamaTurn(params, 'cloud'); break;
+          case 'ollama':
+            if (status.ollamaConfigured) return await runOllamaTurn(params, status.internetConnectivity);
+            break;
           case 'anthropic-api': if (status.anthropicApiConfigured) return await runAnthropicApiTurn(params); break;
           case 'gemini-mcp':
             geminiAttempted = true;
