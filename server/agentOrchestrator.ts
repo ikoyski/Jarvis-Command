@@ -95,13 +95,22 @@ export function resolveAutoProviderCandidate(
   if (connectivity === 'offline') {
     for (const route of order) {
       const workerId = getOllamaWorkerIdFromRoute(route);
-      if (!workerId) continue;
-      const worker = readiness.ollamaWorkers.find((item) =>
-        item.id === workerId && item.configured && item.kind === 'local'
-      );
-      if (worker) return describeOllamaWorker(worker);
+      if (workerId) {
+        const worker = readiness.ollamaWorkers.find((item) =>
+          item.id === workerId && item.configured && item.kind === 'local'
+        );
+        if (worker) return describeOllamaWorker(worker);
+        continue;
+      }
+      if (route === 'claude-code-cli' && readiness.claudeCliAvailable) {
+        return 'Claude Code CLI Agent (' + (readiness.claudeCliVersion || 'installed') + ')';
+      }
+      if (route === 'ollama') {
+        const worker = readiness.ollamaWorkers.find((item) => item.configured && item.kind === 'local');
+        if (worker) return describeOllamaWorker(worker);
+      }
     }
-    return 'Internet offline · no local Ollama workers configured';
+    return 'Internet offline · no local AI providers available';
   }
 
   for (const provider of order) {
@@ -1576,23 +1585,50 @@ export async function executeAssistantTurn(params: {
     : shouldExposePlaywrightTools(params.prompt, params.history);
   const status = await getEngineStatus(params.preferredMode, params.autoProviderOrder, params.ollamaWorkerId);
 
-  // Auto mode deliberately uses only local Ollama workers during an internet outage.
-  // Cloud workers and cloud AI providers are skipped until Sentinel confirms recovery.
+  // During internet outages, Auto keeps the user's combined priority order
+  // but skips cloud Ollama workers and cloud AI providers. Local Ollama workers
+  // and the local Claude CLI remain eligible in the order configured by the user.
   if (params.preferredMode === 'auto' && status.internetConnectivity === 'offline') {
-    const hasConfiguredLocalWorker = status.ollamaWorkers.some(
-      (worker) => worker.configured && worker.kind === 'local'
-    );
-    if (!hasConfiguredLocalWorker) {
-      throw new Error('Internet connectivity is offline and no local Ollama workers are configured. Cloud AI providers are unavailable.');
-    }
-    const localWorkerPriority = normalizeAiProviderOrder(
+    let lastLocalProviderError: unknown;
+    let localProviderAttempted = false;
+    const providerOrder = normalizeAiProviderOrder(
       params.autoProviderOrder,
       status.ollamaWorkers.map((worker) => worker.id)
-    ).flatMap((route) => {
-      const workerId = getOllamaWorkerIdFromRoute(route);
-      return workerId ? [workerId] : [];
-    });
-    return runOllamaTurn(params, 'offline', localWorkerPriority);
+    );
+
+    for (const provider of providerOrder) {
+      const workerId = getOllamaWorkerIdFromRoute(provider);
+      if (workerId) {
+        const worker = status.ollamaWorkers.find((item) =>
+          item.id === workerId && item.configured && item.kind === 'local'
+        );
+        if (!worker) continue;
+        localProviderAttempted = true;
+        try {
+          return await runOllamaTurn(params, 'offline', workerId);
+        } catch (error) {
+          lastLocalProviderError = error;
+        }
+        continue;
+      }
+
+      if (provider === 'claude-code-cli'
+        && params.allowClaudeCodeCli !== false
+        && status.claudeCliAvailable
+        && !needsPlaywright) {
+        localProviderAttempted = true;
+        try {
+          return await runClaudeCodeCliTurn(params);
+        } catch (error) {
+          lastLocalProviderError = error;
+        }
+      }
+    }
+
+    if (lastLocalProviderError) throw lastLocalProviderError;
+    throw new Error(localProviderAttempted
+      ? 'All configured local AI providers failed while internet connectivity was offline.'
+      : 'Internet connectivity is offline and no configured local AI providers are available. Cloud AI providers are skipped.');
   }
 
   if (params.preferredMode === 'claude-code-cli') {
