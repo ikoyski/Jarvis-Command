@@ -8,6 +8,8 @@ interface EngineConfigViewProps {
   onChangeMode: (mode: EngineMode) => void;
   autoProviderOrder: AutoAiProviderId[];
   onChangeAutoProviderOrder: (order: AutoAiProviderId[]) => void;
+  manualOllamaWorkerId: string;
+  onChangeManualOllamaWorkerId: (workerId: string) => void;
   lastRuntime: string | null;
 }
 
@@ -34,7 +36,7 @@ const ENGINE_OPTIONS: Array<{
     mode: 'ollama',
     title: 'Ollama Agent',
     subtitle: 'Ordered Cloud and LAN worker registry',
-    detail: 'Uses one Ollama provider backed by the ordered OLLAMA_WORKERS registry. Jarvis tries each configured worker in order and falls back to the next worker when a request fails. The selected models must support tool calling.',
+    detail: 'Manual mode pins requests to the Ollama worker selected below and does not fall back to another worker. The selected model must support tool calling.',
   },
   {
     mode: 'openrouter-claude',
@@ -65,6 +67,8 @@ export function EngineConfigView({
   onChangeMode,
   autoProviderOrder,
   onChangeAutoProviderOrder,
+  manualOllamaWorkerId,
+  onChangeManualOllamaWorkerId,
   lastRuntime,
 }: EngineConfigViewProps) {
   return (
@@ -165,6 +169,44 @@ export function EngineConfigView({
           );
         })}
       </div>
+
+      {preferredMode === 'ollama' && (
+        <section className="p-5 rounded-xl border ui-surface space-y-3">
+          <div>
+            <h2 className="text-base font-semibold ui-text-primary">Manual Ollama Worker</h2>
+            <p className="text-xs ui-text-muted mt-1">
+              Manual mode sends requests only to the selected worker. It will not fall back to another Ollama worker or AI provider if that worker fails.
+            </p>
+          </div>
+          <label htmlFor="manual-ollama-worker" className="block text-xs ui-text-secondary">Selected model worker</label>
+          <select
+            id="manual-ollama-worker"
+            value={manualOllamaWorkerId}
+            onChange={(event) => onChangeManualOllamaWorkerId(event.target.value)}
+            className="w-full rounded-lg border ui-border ui-control px-3 py-2 text-sm ui-text-primary"
+            disabled={!status?.ollamaWorkers.length}
+          >
+            {!status?.ollamaWorkers.length && <option value="">No Ollama workers configured</option>}
+            {status?.ollamaWorkers.map((worker) => {
+              const eligible = worker.configured
+                && (status.internetConnectivity !== 'offline' || worker.kind === 'local');
+              return (
+                <option key={worker.id} value={worker.id} disabled={!eligible}>
+                  {worker.name} — {worker.model}{eligible ? '' : ' (unavailable)'}
+                </option>
+              );
+            })}
+          </select>
+          {status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId) && (
+            <p className="text-[11px] ui-text-muted">
+              {status.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.baseUrl}
+              {status.internetConnectivity === 'offline' && status.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.kind === 'cloud'
+                ? ' · Cloud workers are unavailable while internet connectivity is offline.'
+                : ''}
+            </p>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="p-5 rounded-xl border ui-surface space-y-2"><h2 className="text-base font-semibold ui-text-primary">Web Search Provider</h2><div className="flex items-center justify-between gap-3"><span className="text-sm ui-text-primary">Tavily</span><span className={status?.tavilyConfigured ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{status?.tavilyConfigured ? 'Configured' : 'Not configured'}</span></div><p className="text-xs ui-text-muted">Search providers are independent of AI providers. Additional search adapters can be added without changing the AI router.</p></div>
