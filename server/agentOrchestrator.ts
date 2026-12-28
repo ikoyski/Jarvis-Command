@@ -28,7 +28,7 @@ import { isValidCctvEntityId } from '../src/config/cctv.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
 import { getOllamaWorkerIdFromRoute, normalizeAiProviderOrder, type AutoAiProviderId } from '../src/types/providers.ts';
 import {
-  getEligibleOllamaWorkers,
+  getOllamaWorkersForRequest,
   getOllamaChatEndpoint,
   readOllamaWorkerRegistry,
   toOllamaWorkerStatus,
@@ -1460,15 +1460,7 @@ async function runOllamaTurn(
     throw new Error('Ollama worker registry is invalid: ' + registry.error);
   }
 
-  let workers = getEligibleOllamaWorkers(registry.workers, connectivity);
-  if (typeof workerSelection === 'string') {
-    workers = workers.filter((worker) => worker.id === workerSelection);
-  } else if (Array.isArray(workerSelection)) {
-    const priority = new Map(workerSelection.map((id, index) => [id, index]));
-    workers = workers
-      .filter((worker) => priority.has(worker.id))
-      .sort((a, b) => (priority.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (priority.get(b.id) ?? Number.MAX_SAFE_INTEGER));
-  }
+  const workers = getOllamaWorkersForRequest(registry.workers, connectivity, workerSelection);
   if (workers.length === 0) {
     if (typeof workerSelection === 'string') {
       const selected = registry.workers.find((worker) => worker.id === workerSelection);
