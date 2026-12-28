@@ -29,7 +29,7 @@ import {
   normalizeAiProviderOrder,
   migrateLegacyOllamaPreferences,
   normalizeTtsProviderOrder,
-  type AiProviderId,
+  type AutoAiProviderId,
   type TtsRouterSettings,
 } from './types/providers.ts';
 import { deriveSystemTelemetry } from './types/telemetry.ts';
@@ -93,7 +93,7 @@ export default function App() {
       return { mode: saved?.mode === 'elevenlabs' || saved?.mode === 'gemini' ? saved.mode : 'auto', priority: normalizeTtsProviderOrder(saved?.priority), elevenLabsVoiceId: typeof saved?.elevenLabsVoiceId === 'string' ? saved.elevenLabsVoiceId : '' };
     } catch { return DEFAULT_TTS_ROUTER_SETTINGS; }
   });
-  const [autoProviderOrder, setAutoProviderOrder] = useState<AiProviderId[]>(() => {
+  const [autoProviderOrder, setAutoProviderOrder] = useState<AutoAiProviderId[]>(() => {
     if (typeof window === 'undefined') return DEFAULT_AUTO_AI_PROVIDER_ORDER;
     try {
       migrateLegacyOllamaPreferences(window.localStorage);
@@ -331,6 +331,10 @@ export default function App() {
           claudeMcpConfig: Record<string, unknown>;
         };
         setEngineStatus(data.engine);
+        setAutoProviderOrder((current) => normalizeAiProviderOrder(
+          current,
+          data.engine.ollamaWorkers.map((worker) => worker.id)
+        ));
         setServers(data.servers);
         setRecentLogs(data.recentLogs);
         setHomeEntities(data.homeEntities);
