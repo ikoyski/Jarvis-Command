@@ -16,7 +16,7 @@ This guide covers a clean local installation and the supported Docker Compose de
 - A persistent Docker volume for `/data` (the supplied Compose file creates `jarvis_data`).
 - A LAN or HTTPS reverse-proxy address that browser clients and OAuth providers can reach as required.
 
-The supplied Dockerfile uses Node.js 22 Alpine. In the homelab deployment, the Microsoft Playwright MCP worker is managed by the util-pve Compose project and shared with Jarvis over the private `jarvis-internal` Docker bridge network. Start the util-pve worker first. Standalone deployments must provide their own reachable Playwright MCP endpoint and network.
+The supplied Dockerfile uses Node.js 22 Alpine. In the homelab deployment, the Microsoft Playwright MCP worker is managed by the util-pve Compose project and joins Jarvis's default Docker bridge network, `jarvis-command_default`. Jarvis's Compose project owns and creates that network. Standalone deployments must provide their own reachable Playwright MCP endpoint and network.
 
 ## 2. Get the code
 
@@ -125,17 +125,18 @@ JARVIS_PUBLIC_URL="https://jarvis.example.com:8087"
 
 Set this to the exact origin users enter in their browser. It also determines the OAuth callback URL (`<JARVIS_PUBLIC_URL>/auth/callback`) and whether secure session cookies are enabled. Do not use port 87; browsers such as Chrome treat it as an unsafe port. If you intentionally deploy without a reverse proxy, change the Compose port binding to a trusted interface and keep `JARVIS_PUBLIC_URL` consistent with that direct URL.
 
-For the homelab deployment, start or update the worker from the util-pve Compose project first, then start Jarvis from this repository:
+For the homelab deployment, update Jarvis first to create its default network and remove the old bundled Playwright container. Then start the util-pve-owned worker:
 
 ```sh
-cd /home/ikoyski/myhomelab/pve/util-pve
-docker compose up -d jarvis-playwright
-
 # In the Jarvis-Command repository
 docker compose up -d --build --remove-orphans jarvis-command
+
+# In /home/ikoyski/myhomelab/pve/util-pve
+cd /home/ikoyski/myhomelab/pve/util-pve
+docker compose up -d jarvis-playwright
 ```
 
-The application listens on container port `3000`, bound to host loopback at `127.0.0.1:8088`. The browser-facing HTTPS port is owned by the util-pve resident Caddy (8087). The Playwright worker listens on port `8931` only on the shared `jarvis-internal` Docker bridge; its port is not published on the host. The Jarvis container connects to `http://jarvis-playwright:8931/mcp`.
+After the worker starts, use **MCP Hub → Playwright Browser Automation → Retry** in Jarvis if its initial connection attempt occurred before the worker was ready. The application listens on container port `3000`, bound to host loopback at `127.0.0.1:8088`. The browser-facing HTTPS port is owned by the util-pve resident Caddy (8087). The Playwright worker listens on port `8931` only on the shared `jarvis-command_default` Docker bridge; its port is not published on the host. The Jarvis container connects to `http://jarvis-playwright:8931/mcp`.
 
 Useful operational commands:
 
@@ -194,6 +195,6 @@ Sentinel incident queue, deduplication state, connectivity state, and browser ev
 
 **A provider appears configured but requests fail.** Readiness only reflects configuration and limited checks; quotas, model access, tool-calling capability, rate limits, and upstream reachability can change.
 
-**Playwright appears disconnected after startup.** Confirm the util-pve worker is running and the Jarvis container is attached to `jarvis-internal`. The application retries the initial MCP handshake a few times; use the MCP Hub Retry control after checking worker logs if it remains disconnected.
+**Playwright appears disconnected after startup.** Confirm the util-pve worker is running and both containers are attached to `jarvis-command_default`. The application retries the initial MCP handshake a few times; use the MCP Hub Retry control after checking worker logs if it remains disconnected.
 
 For detailed diagnostics, see [Security and Operations](security-and-operations.md), [Provider Routing](provider-routing.md), and [Integrations](integrations.md).
