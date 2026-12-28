@@ -186,6 +186,21 @@ test('auto runtime candidate follows saved provider priority and skips unavailab
     resolveAutoProviderCandidate(readiness, ['ollama-worker:cloud', 'ollama-worker:laptop-gpu'], 'offline'),
     'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
   );
+  assert.equal(
+    resolveAutoProviderCandidate(
+      readiness,
+      ['ollama-worker:laptop-gpu', 'ollama-worker:ai-pve-cpu', 'ollama-worker:cloud']
+    ),
+    'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(
+      readiness,
+      ['ollama-worker:ai-pve-cpu', 'ollama-worker:laptop-gpu', 'ollama-worker:cloud'],
+      'offline'
+    ),
+    'Ollama Agent (ai-pve CPU · qwen3:0.6b)'
+  );
 });
 
 test('Playwright tools are exposed only for website-interaction tasks', () => {
