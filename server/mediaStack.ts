@@ -40,10 +40,12 @@ export interface MediaStackServiceUpdate {
   clearService?: boolean;
   authMode?: 'credentials' | 'api-key';
 }
+type HostLookup = (hostname: string) => Promise<Array<{ address: string; family: number }>>;
 interface StoreOptions {
   dataDir?: string;
   encryptionKey?: Buffer | null;
   fetchImpl?: typeof fetch;
+  lookupImpl?: HostLookup;
 }
 
 type ArrServiceId = 'radarr' | 'sonarr' | 'lidarr';
@@ -70,6 +72,10 @@ const PLAYABLE_JELLYFIN_ITEM_TYPES = new Set([
 ]);
 const VIDEO_JELLYFIN_ITEM_TYPES = new Set(['Movie', 'Episode', 'MusicVideo']);
 const AUDIO_JELLYFIN_ITEM_TYPES = new Set(['Audio', 'MusicAlbum']);
+
+// This exact HTTPS hostname is the homelab's public-DNS/internal-LAN split-horizon
+// entry point for the Media-PVE services. Do not broaden this to the parent domain.
+const TRUSTED_INTERNAL_HTTPS_HOSTNAMES = new Set(['media.pve.ikoyski.top']);
 
 const SERVICE_NAMES: Record<MediaStackServiceId, string> = {
   jellyfin: 'Jellyfin', sonarr: 'Sonarr', radarr: 'Radarr', lidarr: 'Lidarr', prowlarr: 'Prowlarr', qbittorrent: 'qBittorrent',
@@ -170,7 +176,7 @@ export function normalizeMediaServiceBaseUrl(raw: string): string {
   return parsed.toString();
 }
 
-async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
+async function assertResolvedHostAllowed(baseUrl: string, lookupImpl: HostLookup): Promise<void> {
   const parsed = new URL(baseUrl);
   const host = parsed.hostname.replace(/^\[|\]$/g, '');
   if (net.isIP(host)) {
@@ -182,8 +188,10 @@ async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
   }
 
   const localName = isLocalHostname(host);
+  const trustedInternalHttps = parsed.protocol === 'https:' &&
+    TRUSTED_INTERNAL_HTTPS_HOSTNAMES.has(host);
   try {
-    const records = await dns.lookup(host, { all: true });
+    const records = await lookupImpl(host);
     if (!records.length || records.some((record) => isUnsafeIp(record.address))) {
       throw new Error('The configured service hostname resolves to a blocked IP address.');
     }
@@ -192,11 +200,14 @@ async function assertResolvedHostAllowed(baseUrl: string): Promise<void> {
     if (parsed.protocol === 'http:' && !allPrivate) {
       throw new Error('Plain HTTP service hostnames must resolve only to private LAN addresses.');
     }
-    if (parsed.protocol === 'https:' && hasPrivate && !localName) {
+    if (trustedInternalHttps && !allPrivate) {
+      throw new Error('The trusted internal media hostname must resolve only to private LAN addresses.');
+    }
+    if (parsed.protocol === 'https:' && hasPrivate && !localName && !trustedInternalHttps) {
       throw new Error('A public HTTPS service hostname must not resolve to private LAN addresses.');
     }
   } catch (error) {
-    if (error instanceof Error && /blocked IP|Plain HTTP|public HTTPS/.test(error.message)) throw error;
+    if (error instanceof Error && /blocked IP|Plain HTTP|public HTTPS|trusted internal media hostname/.test(error.message)) throw error;
     throw new Error('The configured service hostname could not be resolved from the Jarvis server. Use a hostname reachable from the Jarvis container or a private LAN IP address.');
   }
 }
@@ -298,6 +309,7 @@ export class MediaStackConfigStore {
   private readonly registryFile: string;
   private readonly encryptionKey: Buffer | null;
   private readonly fetchImpl: typeof fetch;
+  private readonly lookupImpl: HostLookup;
   private initialized = false;
   private persistenceQueue: Promise<void> = Promise.resolve();
   private readonly pendingArrAdds = new Map<string, PendingArrAdd>();
@@ -306,6 +318,7 @@ export class MediaStackConfigStore {
     const dir = path.resolve(options.dataDir || process.env.JARVIS_DATA_DIR?.trim() || path.join(process.cwd(), 'data'));
     this.registryFile = path.join(dir, 'media-stack.enc');
     this.fetchImpl = options.fetchImpl || fetch;
+    this.lookupImpl = options.lookupImpl || ((hostname) => dns.lookup(hostname, { all: true }));
     if (options.encryptionKey !== undefined) {
       this.encryptionKey = options.encryptionKey;
     } else {
@@ -461,7 +474,7 @@ export class MediaStackConfigStore {
     options: { method?: string; headers?: Record<string, string>; body?: string; allowHttpErrors?: boolean; timeoutMs?: number; maxResponseBytes?: number } = {}
   ): Promise<{ response: Response; text: string }> {
     const config = this.requireConfigured(id);
-    await assertResolvedHostAllowed(config.baseUrl);
+    await assertResolvedHostAllowed(config.baseUrl, this.lookupImpl);
     const response = await this.fetchImpl(serviceUrl(config, endpoint), {
       method: options.method || 'GET',
       headers: { Accept: 'application/json', ...(options.headers || {}) },
