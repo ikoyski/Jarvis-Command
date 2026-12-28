@@ -69,13 +69,6 @@ export async function checkClaudeCli(): Promise<{ available: boolean; version: s
   }
 }
 
-function getOllamaTimeoutMs(): number {
-  const configuredTimeout = Number(process.env.OLLAMA_TIMEOUT_MS);
-  return Number.isFinite(configuredTimeout) && configuredTimeout >= 1_000
-    ? Math.min(configuredTimeout, 600_000)
-    : 120_000;
-}
-
 function describeOllamaWorker(worker: { name: string; model: string }): string {
   return `Ollama Agent (${worker.name} · ${worker.model})`;
 }
@@ -1452,7 +1445,6 @@ async function runOllamaTurn(
       : 'No configured Ollama workers are available. Check OLLAMA_WORKERS and its referenced secrets.');
   }
 
-  const configuredTimeout = getOllamaTimeoutMs();
   const failures: string[] = [];
 
   for (const worker of workers) {
@@ -1471,7 +1463,7 @@ async function runOllamaTurn(
             ? { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }
             : {}),
         },
-        timeoutMs: configuredTimeout,
+        timeoutMs: worker.timeoutMs,
         prompt: params.prompt,
         history: params.history,
         voicePersona: params.voicePersona,
