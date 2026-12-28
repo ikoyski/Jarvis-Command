@@ -31,10 +31,10 @@ const ENGINE_OPTIONS: Array<{
       'Runs the local `claude` executable in headless mode and passes connected MCP servers through a generated configuration. Claude Code manages its own MCP tool loop; it does not use Jarvis’s server-side tool loop or Dynamic WebUI tools.',
   },
   {
-    mode: 'ollama-local',
+    mode: 'ollama',
     title: 'Ollama Agent',
-    subtitle: 'Native Ollama Chat API · Local or Cloud',
-    detail: 'Uses the selected Ollama model with Jarvis-managed MCP tool execution and Dynamic WebUI presentation. Choose the local server or direct Ollama Cloud endpoint below. The selected model must support tool calling.',
+    subtitle: 'Ordered Cloud and LAN worker registry',
+    detail: 'Uses one Ollama provider backed by the ordered OLLAMA_WORKERS registry. Jarvis tries each configured worker in order and falls back to the next worker when a request fails. The selected models must support tool calling.',
   },
   {
     mode: 'openrouter-claude',
@@ -103,8 +103,8 @@ export function EngineConfigView({
         <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries providers when Agent Engine is set to Auto.</p></div>
           <span className={preferredMode === 'auto' ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{preferredMode === 'auto' ? 'Automatic routing active' : 'Manual provider selected'}</span></div>
         <div className="space-y-2">{autoProviderOrder.map((provider, index) => {
-          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI Agent', 'openrouter-claude': 'OpenRouter Agent', 'ollama-local': 'Ollama Local Agent', 'ollama-cloud': 'Ollama Cloud Agent', 'anthropic-api': 'Anthropic API Agent', 'gemini-mcp': 'Gemini Agent' };
-          const configured = provider === 'claude-code-cli' ? Boolean(status?.claudeCliAvailable) : provider === 'openrouter-claude' ? Boolean(status?.openRouterConfigured) : provider === 'ollama-local' ? Boolean(status?.ollamaLocalConfigured) : provider === 'ollama-cloud' ? Boolean(status?.ollamaCloudConfigured) : provider === 'anthropic-api' ? Boolean(status?.anthropicApiConfigured) : Boolean(status?.geminiConfigured);
+          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI Agent', 'openrouter-claude': 'OpenRouter Agent', 'ollama': 'Ollama Agent', 'anthropic-api': 'Anthropic API Agent', 'gemini-mcp': 'Gemini Agent' };
+          const configured = provider === 'claude-code-cli' ? Boolean(status?.claudeCliAvailable) : provider === 'openrouter-claude' ? Boolean(status?.openRouterConfigured) : provider === 'ollama' ? Boolean(status?.ollamaConfigured) : provider === 'anthropic-api' ? Boolean(status?.anthropicApiConfigured) : Boolean(status?.geminiConfigured);
           const move = (direction: -1 | 1) => { const next = [...autoProviderOrder]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; onChangeAutoProviderOrder(next); };
           return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 text-sm ui-text-primary">{labels[provider]}</span>
             <span className={configured ? 'text-[10px] ui-status-ok' : 'text-[10px] ui-text-muted'}>{configured ? 'Configured' : 'Unavailable'}</span>
@@ -115,43 +115,12 @@ export function EngineConfigView({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {ENGINE_OPTIONS.map((opt) => {
-          const isOllama = opt.mode === 'ollama-local';
-          const active = isOllama
-            ? preferredMode === 'ollama-local' || preferredMode === 'ollama-cloud'
-            : preferredMode === opt.mode;
+          const active = preferredMode === opt.mode;
           const unavailable =
             (opt.mode === 'claude-code-cli' && status && !status.claudeCliAvailable) ||
+            (opt.mode === 'ollama' && status && !status.ollamaConfigured) ||
             (opt.mode === 'openrouter-claude' && status && !status.openRouterConfigured) ||
             (opt.mode === 'anthropic-api' && status && !status.anthropicApiConfigured);
-
-          if (isOllama) {
-            return (
-              <div key="ollama-engine" className={`text-left p-5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${active ? 'ui-accent-soft' : 'ui-surface'}`}>
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Cpu className="w-4 h-4 ui-accent-text shrink-0" />
-                      <span className="text-sm font-semibold ui-text-primary">Ollama</span>
-                    </div>
-                    {active && <span className="text-xs font-medium ui-accent-text flex items-center gap-1 shrink-0"><Check className="w-3.5 h-3.5" />Selected</span>}
-                  </div>
-                  <div className="text-[11px] font-mono ui-text-muted mt-1.5">{opt.subtitle}</div>
-                  <p className="text-xs ui-text-secondary mt-2.5 leading-relaxed">{opt.detail}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button type="button" aria-pressed={preferredMode === 'ollama-local'} disabled={!status?.ollamaLocalConfigured} onClick={() => onChangeMode('ollama-local')} className={`min-w-0 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${preferredMode === 'ollama-local' ? 'ui-accent-soft' : 'ui-control'}`}>
-                    <span className="block text-xs font-semibold">Local</span>
-                    <span className="block truncate text-[10px] ui-text-muted mt-1">{status?.ollamaLocalModel || 'Not configured'}</span>
-                  </button>
-                  <button type="button" aria-pressed={preferredMode === 'ollama-cloud'} disabled={!status?.ollamaCloudConfigured} onClick={() => onChangeMode('ollama-cloud')} className={`min-w-0 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${preferredMode === 'ollama-cloud' ? 'ui-accent-soft' : 'ui-control'}`}>
-                    <span className="block text-xs font-semibold">Cloud</span>
-                    <span className="block truncate text-[10px] ui-text-muted mt-1">{status?.ollamaCloudConfigured ? status.ollamaCloudModel : 'Set OLLAMA_API_KEY'}</span>
-                  </button>
-                </div>
-                {status && !status.ollamaLocalConfigured && <div className="text-[11px] ui-status-warn">Configure OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.</div>}
-              </div>
-            );
-          }
 
           return (
             <button key={opt.mode} type="button" onClick={() => onChangeMode(opt.mode)} className={`text-left p-5 rounded-xl border transition-colors flex flex-col justify-between gap-3 ${active ? 'ui-accent-soft' : 'ui-surface hover:ui-accent-border'}`}>
@@ -165,6 +134,7 @@ export function EngineConfigView({
               </div>
               {unavailable && <div className="text-[11px] ui-status-warn pt-2 border-t ui-border">
                 {opt.mode === 'claude-code-cli' && 'No local `claude` binary on PATH.'}
+                {opt.mode === 'ollama' && (status?.ollamaConfigurationError || 'No configured Ollama workers. Configure OLLAMA_WORKERS in the private .env.')}
                 {opt.mode === 'openrouter-claude' && 'Set OPENROUTER_API_KEY in .env.'}
                 {opt.mode === 'anthropic-api' && 'Optional · ANTHROPIC_API_KEY not set.'}
               </div>}
@@ -192,26 +162,31 @@ export function EngineConfigView({
                     : 'ui-text-secondary'
               }>
                 {status?.internetConnectivity === 'online'
-                  ? 'Online · Cloud providers available'
+                  ? 'Online · Cloud and LAN workers eligible'
                   : status?.internetConnectivity === 'offline'
-                    ? status.ollamaLocalConfigured
-                      ? 'Offline · Ollama Local fallback active'
-                      : 'Offline · Ollama Local not configured'
+                    ? status.ollamaWorkers.some((worker) => worker.kind === 'local' && worker.configured)
+                      ? 'Offline · local Ollama workers eligible'
+                      : 'Offline · no configured local Ollama worker'
                     : 'Checking connectivity'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-3">
-              <span className="ui-text-muted">Ollama Local</span>
-              <span className={status?.ollamaLocalConfigured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
-                {status?.ollamaLocalConfigured ? `${status.ollamaLocalModel} · ${status.ollamaLocalBaseUrl}` : 'Not configured'}
+              <span className="ui-text-muted">Ollama worker registry</span>
+              <span className={status?.ollamaConfigured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
+                {status?.ollamaConfigured ? `${status.ollamaWorkers.filter((worker) => worker.configured).length} configured worker(s)` : status?.ollamaConfigurationError || 'Not configured'}
               </span>
             </div>
-            <div className="py-2.5 flex items-center justify-between gap-3">
-              <span className="ui-text-muted">Ollama Cloud</span>
-              <span className={status?.ollamaCloudConfigured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
-                {status?.ollamaCloudConfigured ? `Ready · ${status.ollamaCloudModel}` : 'Set OLLAMA_API_KEY'}
-              </span>
-            </div>
+            {status?.ollamaWorkers.map((worker) => (
+              <div key={worker.id} className="py-2.5 flex items-start justify-between gap-3">
+                <span className="ui-text-muted">{worker.name} · {worker.kind === 'cloud' ? 'Cloud' : 'LAN'}</span>
+                <span className={worker.configured ? 'ui-status-ok text-right' : 'ui-text-secondary text-right'}>
+                  {worker.configured ? `${worker.model} · ${worker.baseUrl}` : worker.detail || 'Not configured'}
+                </span>
+              </div>
+            ))}
+            {status?.ollamaConfigurationError && (
+              <div className="py-2.5 ui-status-warn">{status.ollamaConfigurationError}</div>
+            )}
             <div className="py-2.5 flex items-center justify-between">
               <span className="ui-text-muted">OpenRouter Agent</span>
               <span className={status?.openRouterConfigured ? 'ui-status-ok' : 'ui-text-secondary'}>

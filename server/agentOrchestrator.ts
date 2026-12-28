@@ -27,6 +27,12 @@ import { schedulerService } from './scheduler.ts';
 import { isValidCctvEntityId } from '../src/config/cctv.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
 import { normalizeAiProviderOrder, type AiProviderId } from '../src/types/providers.ts';
+import {
+  getEligibleOllamaWorkers,
+  getOllamaChatEndpoint,
+  readOllamaWorkerRegistry,
+  toOllamaWorkerStatus,
+} from './ollamaWorkers.ts';
 import { DASHBOARD_SHORTCUT_REGISTRY } from '../src/webui/registry.ts';
 import { parseGoogleWorkspaceDashboard } from '../src/webui/googleWorkspace.ts';
 import { getInternetConnectivityStatus } from './sentinel/connectivityMonitor.ts';
@@ -63,57 +69,15 @@ export async function checkClaudeCli(): Promise<{ available: boolean; version: s
   }
 }
 
-interface OllamaSettings {
-  localBaseUrl: string;
-  localModel: string;
-  cloudModel: string;
-  apiKey: string;
-  timeoutMs: number;
-  localConfigured: boolean;
-  cloudConfigured: boolean;
-}
-
-function getOllamaSettings(): OllamaSettings {
-  const rawLocalBase = process.env.OLLAMA_BASE_URL?.trim().replace(/\/+$/, '') || '';
-  const localModel =
-    process.env.OLLAMA_LOCAL_MODEL?.trim() || process.env.OLLAMA_MODEL?.trim() || 'qwen3.5:0.8b';
-  const cloudModel = process.env.OLLAMA_CLOUD_MODEL?.trim() || 'gemma4:31b';
-  const apiKey = process.env.OLLAMA_API_KEY?.trim() || '';
-  const configuredTimeout = Number(process.env.OLLAMA_TIMEOUT_MS);
-  const timeoutMs =
-    Number.isFinite(configuredTimeout) && configuredTimeout >= 1000
-      ? Math.min(configuredTimeout, 600_000)
-      : 120_000;
-
-  let validLocalUrl = false;
-  if (rawLocalBase) {
-    try {
-      const parsed = new URL(rawLocalBase);
-      validLocalUrl =
-        (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
-    } catch {
-      validLocalUrl = false;
-    }
-  }
-
-  return {
-    localBaseUrl: validLocalUrl ? rawLocalBase : '',
-    localModel,
-    cloudModel,
-    apiKey,
-    timeoutMs,
-    localConfigured: validLocalUrl && Boolean(localModel),
-    cloudConfigured: Boolean(apiKey && cloudModel),
-  };
+function describeOllamaWorker(worker: { name: string; model: string }): string {
+  return `Ollama Agent (${worker.name} · ${worker.model})`;
 }
 
 type AutoProviderReadiness = Pick<AgentEngineStatus,
   | 'claudeCliAvailable'
   | 'claudeCliVersion'
-  | 'ollamaLocalConfigured'
-  | 'ollamaLocalModel'
-  | 'ollamaCloudConfigured'
-  | 'ollamaCloudModel'
+  | 'ollamaConfigured'
+  | 'ollamaWorkers'
   | 'openRouterConfigured'
   | 'openRouterModel'
   | 'anthropicApiConfigured'
@@ -125,11 +89,16 @@ export function resolveAutoProviderCandidate(
   providerOrder?: AiProviderId[],
   connectivity: 'unknown' | 'online' | 'offline' = 'unknown'
 ): string {
+  const eligibleOllamaWorker = readiness.ollamaWorkers.find((worker) =>
+    worker.configured && (connectivity !== 'offline' || worker.kind === 'local')
+  );
+
   if (connectivity === 'offline') {
-    return readiness.ollamaLocalConfigured
-      ? 'Ollama Local Agent (' + readiness.ollamaLocalModel + ')'
-      : 'Internet offline · Ollama Local not configured';
+    return eligibleOllamaWorker
+      ? describeOllamaWorker(eligibleOllamaWorker)
+      : 'Internet offline · no local Ollama workers configured';
   }
+
   for (const provider of normalizeAiProviderOrder(providerOrder)) {
     switch (provider) {
       case 'claude-code-cli':
@@ -140,11 +109,10 @@ export function resolveAutoProviderCandidate(
       case 'openrouter-claude':
         if (readiness.openRouterConfigured) return 'OpenRouter Agent (' + readiness.openRouterModel + ')';
         break;
-      case 'ollama-local':
-        if (readiness.ollamaLocalConfigured) return 'Ollama Local Agent (' + readiness.ollamaLocalModel + ')';
-        break;
-      case 'ollama-cloud':
-        if (readiness.ollamaCloudConfigured) return 'Ollama Cloud Agent (' + readiness.ollamaCloudModel + ')';
+      case 'ollama':
+        if (readiness.ollamaConfigured && eligibleOllamaWorker) {
+          return describeOllamaWorker(eligibleOllamaWorker);
+        }
         break;
       case 'anthropic-api':
         if (readiness.anthropicApiConfigured) return 'Anthropic API Agent';
@@ -166,7 +134,9 @@ export async function getEngineStatus(
   autoProviderOrder?: AiProviderId[]
 ): Promise<AgentEngineStatus> {
   const cli = await checkClaudeCli();
-  const ollama = getOllamaSettings();
+  const ollamaRegistry = readOllamaWorkerRegistry();
+  const ollamaWorkers = ollamaRegistry.workers.map(toOllamaWorkerStatus);
+  const ollamaConfigured = ollamaWorkers.some((worker) => worker.configured);
   const openRouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
   const openRouterModel = process.env.OPENROUTER_MODEL?.trim() || 'anthropic/claude-sonnet-4';
   const anthropicConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
@@ -178,10 +148,8 @@ export async function getEngineStatus(
   const autoProviderCandidate = resolveAutoProviderCandidate({
     claudeCliAvailable: cli.available,
     claudeCliVersion: cli.version,
-    ollamaLocalConfigured: ollama.localConfigured,
-    ollamaLocalModel: ollama.localModel,
-    ollamaCloudConfigured: ollama.cloudConfigured,
-    ollamaCloudModel: ollama.cloudModel,
+    ollamaConfigured,
+    ollamaWorkers,
     openRouterConfigured,
     openRouterModel,
     anthropicApiConfigured: anthropicConfigured,
@@ -191,10 +159,13 @@ export async function getEngineStatus(
   let effectiveEngine = 'Gemini Agent (gemini-4-hydrogen)';
   if (preferredMode === 'claude-code-cli' && cli.available) {
     effectiveEngine = 'Claude Code CLI Agent (' + cli.version + ')';
-  } else if (preferredMode === 'ollama-local' && ollama.localConfigured) {
-    effectiveEngine = 'Ollama Local Agent (' + ollama.localModel + ')';
-  } else if (preferredMode === 'ollama-cloud' && ollama.cloudConfigured) {
-    effectiveEngine = 'Ollama Cloud Agent (' + ollama.cloudModel + ')';
+  } else if (preferredMode === 'ollama') {
+    const selectedWorker = ollamaWorkers.find((worker) =>
+      worker.configured && (internetConnectivity !== 'offline' || worker.kind === 'local')
+    );
+    effectiveEngine = selectedWorker
+      ? describeOllamaWorker(selectedWorker)
+      : (ollamaRegistry.error || 'Ollama Agent (no eligible workers)');
   } else if (preferredMode === 'openrouter-claude' && openRouterConfigured) {
     effectiveEngine = 'OpenRouter Agent (' + openRouterModel + ')';
   } else if (preferredMode === 'anthropic-api' && anthropicConfigured) {
@@ -210,11 +181,9 @@ export async function getEngineStatus(
     autoProviderCandidate,
     claudeCliAvailable: cli.available,
     claudeCliVersion: cli.version,
-    ollamaLocalConfigured: ollama.localConfigured,
-    ollamaLocalBaseUrl: ollama.localBaseUrl,
-    ollamaLocalModel: ollama.localModel,
-    ollamaCloudConfigured: ollama.cloudConfigured,
-    ollamaCloudModel: ollama.cloudModel,
+    ollamaConfigured,
+    ollamaWorkers,
+    ollamaConfigurationError: ollamaRegistry.error,
     openRouterConfigured,
     openRouterModel,
     anthropicApiConfigured: anthropicConfigured,
@@ -1462,42 +1431,55 @@ async function runOllamaTurn(
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     voicePersona: VoicePersona;
   } & AgentExecutionOptions,
-  connection: 'local' | 'cloud'
+  connectivity: 'unknown' | 'online' | 'offline'
 ): Promise<OrchestratorTurnResult> {
-  const settings = getOllamaSettings();
-  const isCloud = connection === 'cloud';
-  const model = isCloud ? settings.cloudModel : settings.localModel;
-  if (isCloud && !settings.apiKey) {
-    throw new Error('OLLAMA_API_KEY is required for direct Ollama Cloud access.');
+  const registry = readOllamaWorkerRegistry();
+  if (registry.error) {
+    throw new Error('Ollama worker registry is invalid: ' + registry.error);
   }
-  if (!isCloud && !settings.localConfigured) {
-    throw new Error('Configure a valid OLLAMA_BASE_URL and OLLAMA_LOCAL_MODEL.');
-  }
-  const localBaseUrl = settings.localBaseUrl.replace(/\/+$/, '');
-  const localApiBaseUrl = /\/api$/i.test(localBaseUrl) ? localBaseUrl : `${localBaseUrl}/api`;
-  const endpoint = (isCloud ? 'https://ollama.com/api' : localApiBaseUrl).replace(/\/+$/, '') + '/chat';
 
-  return runOpenAiStyleToolTurn({
-    endpoint,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(isCloud ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
-    },
-    engineUsed: isCloud ? `Ollama Cloud Agent (${model})` : `Ollama Local Agent (${model})`,
-    bodyBase: {
-      model,
-      stream: false,
-      ...(isCloud ? {} : { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }),
-    },
-    timeoutMs: settings.timeoutMs,
-    prompt: params.prompt,
-    history: params.history,
-    voicePersona: params.voicePersona,
-    responseMode: 'ollama',
-    errorPrefix: isCloud ? 'Ollama Cloud' : 'Ollama Local',
-    toolsEnabled: params.toolsEnabled,
-    systemInstructionOverride: params.systemInstructionOverride,
-  });
+  const workers = getEligibleOllamaWorkers(registry.workers, connectivity);
+  if (workers.length === 0) {
+    throw new Error(connectivity === 'offline'
+      ? 'Internet connectivity is offline and no configured local Ollama workers are available.'
+      : 'No configured Ollama workers are available. Check OLLAMA_WORKERS and its referenced secrets.');
+  }
+
+  const failures: string[] = [];
+
+  for (const worker of workers) {
+    try {
+      return await runOpenAiStyleToolTurn({
+        endpoint: getOllamaChatEndpoint(worker.baseUrl),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(worker.apiKey ? { Authorization: `Bearer ${worker.apiKey}` } : {}),
+        },
+        engineUsed: describeOllamaWorker(worker),
+        bodyBase: {
+          model: worker.model,
+          stream: false,
+          ...(worker.kind === 'local'
+            ? { keep_alive: process.env.OLLAMA_KEEP_ALIVE?.trim() || '30m' }
+            : {}),
+        },
+        timeoutMs: worker.timeoutMs,
+        prompt: params.prompt,
+        history: params.history,
+        voicePersona: params.voicePersona,
+        responseMode: 'ollama',
+        errorPrefix: 'Ollama ' + worker.name,
+        toolsEnabled: params.toolsEnabled,
+        systemInstructionOverride: params.systemInstructionOverride,
+      });
+    } catch (error) {
+      failures.push(
+        worker.name + ': ' + (error instanceof Error ? error.message : 'request failed')
+      );
+    }
+  }
+
+  throw new Error('All eligible Ollama workers failed. ' + failures.join(' | '));
 }
 
 async function runOpenRouterClaudeTurn(params: {
@@ -1562,13 +1544,16 @@ export async function executeAssistantTurn(params: {
     : shouldExposePlaywrightTools(params.prompt, params.history);
   const status = await getEngineStatus(params.preferredMode, params.autoProviderOrder);
 
-  // Auto mode deliberately uses only the local model during an internet outage.
-  // Cloud fallbacks are not attempted until Sentinel confirms connectivity recovery.
+  // Auto mode deliberately uses only local Ollama workers during an internet outage.
+  // Cloud workers and cloud AI providers are skipped until Sentinel confirms recovery.
   if (params.preferredMode === 'auto' && status.internetConnectivity === 'offline') {
-    if (!status.ollamaLocalConfigured) {
-      throw new Error('Internet connectivity is offline and Ollama Local is not configured. Cloud AI providers are unavailable.');
+    const hasConfiguredLocalWorker = status.ollamaWorkers.some(
+      (worker) => worker.configured && worker.kind === 'local'
+    );
+    if (!hasConfiguredLocalWorker) {
+      throw new Error('Internet connectivity is offline and no local Ollama workers are configured. Cloud AI providers are unavailable.');
     }
-    return runOllamaTurn(params, 'local');
+    return runOllamaTurn(params, 'offline');
   }
 
   if (params.preferredMode === 'claude-code-cli') {
@@ -1588,8 +1573,9 @@ export async function executeAssistantTurn(params: {
     return runClaudeCodeCliTurn(params);
   }
 
-  if (params.preferredMode === 'ollama-local') return runOllamaTurn(params, 'local');
-  if (params.preferredMode === 'ollama-cloud') return runOllamaTurn(params, 'cloud');
+  if (params.preferredMode === 'ollama') {
+    return runOllamaTurn(params, status.internetConnectivity);
+  }
   if (params.preferredMode === 'openrouter-claude') return runOpenRouterClaudeTurn(params);
   if (params.preferredMode === 'anthropic-api') return runAnthropicApiTurn(params);
 
@@ -1605,8 +1591,9 @@ export async function executeAssistantTurn(params: {
             if (params.allowClaudeCodeCli !== false && status.claudeCliAvailable && !needsPlaywright) return await runClaudeCodeCliTurn(params);
             break;
           case 'openrouter-claude': if (status.openRouterConfigured) return await runOpenRouterClaudeTurn(params); break;
-          case 'ollama-local': if (status.ollamaLocalConfigured) return await runOllamaTurn(params, 'local'); break;
-          case 'ollama-cloud': if (status.ollamaCloudConfigured) return await runOllamaTurn(params, 'cloud'); break;
+          case 'ollama':
+            if (status.ollamaConfigured) return await runOllamaTurn(params, status.internetConnectivity);
+            break;
           case 'anthropic-api': if (status.anthropicApiConfigured) return await runAnthropicApiTurn(params); break;
           case 'gemini-mcp':
             geminiAttempted = true;

@@ -9,7 +9,7 @@ Jarvis Command is a full-stack TypeScript voice-first AI command console built w
 Current application capabilities:
 
 1. Voice capture (Push-to-Talk and Open Convo adaptive VAD), 11 built-in personas, Custom Voice Designer, independent ElevenLabs/Gemini TTS routing, Gemini transcription, Web Audio DSP, and browser speech playback fallback.
-2. AI agent orchestration across Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, and Gemini Agent.
+2. AI agent orchestration across Claude Code CLI Agent, OpenRouter Agent, the worker-routed Ollama Agent, Anthropic API Agent, and Gemini Agent.
 3. Ten themes: Dark, Light, Dark v2, Light v2, Matrix, Star Trek LCARS, Stark HUD, StarCraft Terran, Zerg, and Protoss.
 4. A collapsible Dynamic WebUI stage for dashboards, maps, analytics, code workspaces, briefings, YouTube, and verified webpage embeds.
 5. MCP Hub with six built-ins, Playwright browser automation, remote MCP transports, provider-neutral OAuth 2.1 + PKCE, Direct Tool Runner, and recent tool logs.
@@ -70,7 +70,7 @@ Always run `npm run lint`, `npm test`, and `npm run build` after modifying TypeS
 ### 1. Keep capability-specific routers independent
 
 Do not conflate:
-- AI Agent provider routing (Claude Code CLI Agent, OpenRouter Agent, Ollama Local/Cloud Agents, Anthropic API Agent, Gemini Agent).
+- AI Agent provider routing (Claude Code CLI Agent, OpenRouter Agent, Ollama Agent with ordered Cloud/LAN workers, Anthropic API Agent, Gemini Agent).
 - TTS routing (ElevenLabs and Gemini).
 - STT (currently Gemini).
 - Web Search (Tavily).
@@ -116,8 +116,10 @@ Do not make Playwright a web search provider or use Browser Control for page-ele
 ### 6. Provider routing
 
 - Keep AI provider IDs and TTS provider IDs in `src/types/providers.ts`; normalize preferences against registered providers.
-- The Auto AI default order is Claude Code CLI Agent → OpenRouter Agent → Ollama Local Agent → Ollama Cloud Agent → Anthropic API Agent → Gemini Agent.
-- Local Ollama must remain opt-in; never reintroduce a hard-coded LAN fallback.
+- The Auto AI default order is Claude Code CLI Agent → OpenRouter Agent → Ollama Agent → Anthropic API Agent → Gemini Agent.
+- Ollama is a single provider backed by the ordered server-side `OLLAMA_WORKERS` JSON array. Worker definitions carry an ID, name, kind, base URL, and model; Cloud workers reference a secret through `apiKeyEnv`. Never place API-key values in the JSON or expose them in status responses.
+- When an Ollama worker fails, try the next eligible worker in registry order. When connectivity is offline, exclude Cloud workers and try local workers in registry order (laptop GPU, then CT102 CPU in the homelab deployment).
+- Keep legacy `OLLAMA_BASE_URL` / `OLLAMA_LOCAL_MODEL` and `OLLAMA_API_KEY` / `OLLAMA_CLOUD_MODEL` support during migration; browser preferences for old Ollama modes must migrate to the single `ollama` mode.
 - Gemini TTS uses `GEMINI_TTS_API_KEY`; do not silently fall back to `GEMINI_API_KEY`.
 - Browser `speechSynthesis` remains the client playback fallback, not a server provider.
 

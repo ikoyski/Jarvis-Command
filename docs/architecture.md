@@ -94,7 +94,7 @@ Jarvis has distinct execution paths for separate capabilities:
 | Visual presentation | `present_webui` payload and shared renderer. |
 | Sentinel diagnosis | Existing Auto AI router in text-only mode, without tool execution. |
 
-Offline connectivity monitoring can constrain Auto agent selection to configured local Ollama when the external connectivity state is offline. Manual provider selection remains an explicit override.
+Ollama is one Agent Engine provider backed by the server-side `OLLAMA_WORKERS` registry. The ordered registry contains Cloud and local worker definitions; each entry selects its own endpoint and model, and Cloud credentials are resolved from a named environment variable. Worker secrets are never returned to the browser. When a worker fails, the Ollama adapter tries the next eligible worker. Offline connectivity excludes Cloud workers and tries local workers in registry order, including the laptop GPU and Proxmox CT102 CPU endpoints.
 
 ## Persistent and transient state
 

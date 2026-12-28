@@ -27,6 +27,7 @@ import {
   DEFAULT_AUTO_AI_PROVIDER_ORDER,
   DEFAULT_TTS_ROUTER_SETTINGS,
   normalizeAiProviderOrder,
+  migrateLegacyOllamaPreferences,
   normalizeTtsProviderOrder,
   type AiProviderId,
   type TtsRouterSettings,
@@ -94,8 +95,10 @@ export default function App() {
   });
   const [autoProviderOrder, setAutoProviderOrder] = useState<AiProviderId[]>(() => {
     if (typeof window === 'undefined') return DEFAULT_AUTO_AI_PROVIDER_ORDER;
-    try { return normalizeAiProviderOrder(JSON.parse(window.localStorage.getItem('jarvis-ai-provider-order') || 'null')); }
-    catch { return DEFAULT_AUTO_AI_PROVIDER_ORDER; }
+    try {
+      migrateLegacyOllamaPreferences(window.localStorage);
+      return normalizeAiProviderOrder(JSON.parse(window.localStorage.getItem('jarvis-ai-provider-order') || 'null'));
+    } catch { return DEFAULT_AUTO_AI_PROVIDER_ORDER; }
   });
 
   // Engine & MCP state
@@ -106,8 +109,7 @@ export default function App() {
       const supportedModes: EngineMode[] = [
         'auto',
         'claude-code-cli',
-        'ollama-local',
-        'ollama-cloud',
+        'ollama',
         'openrouter-claude',
         'anthropic-api',
         'gemini-mcp',

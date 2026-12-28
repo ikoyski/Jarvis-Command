@@ -473,14 +473,21 @@ test('connectivity monitor requires consecutive failures and successes before sw
   monitor.stop();
 });
 
-test('Auto AI routing prefers Ollama Local when Sentinel reports internet offline', () => {
+test('Auto AI routing prefers a configured local Ollama worker when Sentinel reports internet offline', () => {
   const readiness = {
     claudeCliAvailable: true,
     claudeCliVersion: 'installed',
-    ollamaLocalConfigured: true,
-    ollamaLocalModel: 'qwen3.5:0.8b',
-    ollamaCloudConfigured: true,
-    ollamaCloudModel: 'gemma4:31b',
+    ollamaConfigured: true,
+    ollamaWorkers: [
+      {
+        id: 'ai-pve-cpu',
+        name: 'ai-pve CPU',
+        kind: 'local' as const,
+        baseUrl: 'http://192.168.0.29:11434',
+        model: 'qwen3:0.6b',
+        configured: true,
+      },
+    ],
     openRouterConfigured: true,
     openRouterModel: 'openrouter/free',
     anthropicApiConfigured: true,
@@ -488,7 +495,7 @@ test('Auto AI routing prefers Ollama Local when Sentinel reports internet offlin
   };
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['openrouter-claude'], 'offline'),
-    'Ollama Local Agent (qwen3.5:0.8b)'
+    'Ollama Agent (ai-pve CPU · qwen3:0.6b)'
   );
 });
 
