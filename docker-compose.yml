@@ -7,9 +7,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8088:3000"
-    networks:
-      - default
-      - jarvis-internal
     environment:
       - NODE_ENV=production
       - PORT=3000
@@ -59,11 +56,6 @@ services:
     # The application is loopback-bound on host port 8088; a trusted reverse
     # proxy should terminate TLS on the browser-facing port and set JARVIS_PUBLIC_URL.
 
-
-networks:
-  jarvis-internal:
-    external: true
-    name: jarvis-internal
 
 volumes:
   jarvis_data:

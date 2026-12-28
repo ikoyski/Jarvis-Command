@@ -37,9 +37,9 @@ The Jarvis application Compose project contains:
 
 - `jarvis-command` — Express/React application on container port 3000, bound to host loopback as `127.0.0.1:8088`; a trusted reverse proxy owns the browser-facing HTTPS listener.
 - `jarvis_data` — persistent volume mounted at `/data`.
-- An attachment to the external `jarvis-internal` Docker bridge network.
+- An attachment to the Jarvis Compose project's default Docker bridge network, `jarvis-command_default`.
 
-The separate `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. It is attached to `jarvis-internal`, exposes port 8931 only to Docker peers, and has no host-published port. Start it from util-pve before Jarvis. It uses a 1 GB shared-memory allocation, dropped Linux capabilities, `no-new-privileges`, and a temporary `/tmp` filesystem. These reduce exposure but do not make browser automation a hard security sandbox.
+The separate `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. It is attached to the existing `jarvis-command_default` network, exposes port 8931 only to Docker peers, and has no host-published port. On first deployment, create the network by updating Jarvis first, then start the worker from util-pve. It uses a 1 GB shared-memory allocation, dropped Linux capabilities, `no-new-privileges`, and a temporary `/tmp` filesystem. These reduce exposure but do not make browser automation a hard security sandbox.
 
 Use:
 ```sh
