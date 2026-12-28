@@ -50,11 +50,7 @@ A worker entry has an `id`, display `name`, `kind` (`cloud` or `local`), server-
 Example structure (keep actual secrets in the private `.env`):
 
 ```dotenv
-OLLAMA_WORKERS='[
-  {"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"gemma4:31b","timeoutMs":120000,"apiKeyEnv":"OLLAMA_API_KEY"},
-  {"id":"laptop-gpu","name":"Laptop RTX 2050","kind":"local","baseUrl":"http://192.168.0.131:11434","model":"your-laptop-model","timeoutMs":600000},
-  {"id":"ai-pve-cpu","name":"ai-pve CPU","kind":"local","baseUrl":"http://192.168.0.29:11434","model":"qwen3:0.6b","timeoutMs":120000}
-]'
+OLLAMA_WORKERS='[{"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"gemma4:31b","timeoutMs":120000,"apiKeyEnv":"OLLAMA_API_KEY"},{"id":"laptop-gpu","name":"Laptop RTX 2050","kind":"local","baseUrl":"http://192.168.0.131:11434","model":"your-laptop-model","timeoutMs":600000},{"id":"ai-pve-cpu","name":"ai-pve CPU","kind":"local","baseUrl":"http://192.168.0.29:11434","model":"qwen3:0.6b","timeoutMs":120000}]'
 OLLAMA_API_KEY=""
 ```
 
@@ -68,9 +64,9 @@ All API-based engines receive the shared connected-MCP tool catalog through prov
 
 ## Offline behavior
 
-Sentinel's local connectivity monitor checks two independent public endpoints and requires consecutive failures or successes before changing state. When the connectivity state is offline and Agent Engine is Auto, Jarvis routes to configured Ollama Local and skips cloud providers. If local Ollama is not configured, it returns an availability error rather than continuing to call cloud providers while offline. Manual selection remains an explicit override.
+Sentinel's local connectivity monitor checks two independent public endpoints and requires consecutive failures or successes before changing state. When connectivity is offline, Agent Engine Auto routes directly to the first configured local Ollama worker and excludes Cloud workers and other cloud AI providers. Local workers are attempted in registry order. If no local Ollama worker is configured, Auto returns an availability error rather than continuing to call cloud providers while offline. Manual Ollama selection follows the same local-only worker rule while offline.
 
-When connectivity is online, normal Auto priority applies. A provider may still fail because of quotas, model access, API rate limits, or tool-calling errors.
+When connectivity is online or unknown, an Ollama turn attempts all configured workers in registry order, including Cloud. A failed or unavailable worker is skipped in favor of the next eligible worker. If all Ollama workers fail, Auto continues to the next AI provider. A provider may still fail because of quotas, model access, API rate limits, or tool-calling errors.
 
 ## Text-to-speech router
 
