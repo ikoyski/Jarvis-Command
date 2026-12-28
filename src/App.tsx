@@ -100,6 +100,11 @@ export default function App() {
       return normalizeAiProviderOrder(JSON.parse(window.localStorage.getItem('jarvis-ai-provider-order') || 'null'));
     } catch { return DEFAULT_AUTO_AI_PROVIDER_ORDER; }
   });
+  const [manualOllamaWorkerId, setManualOllamaWorkerId] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try { return window.localStorage.getItem('jarvis-manual-ollama-worker-id') || ''; }
+    catch { return ''; }
+  });
 
   // Engine & MCP state
   const [preferredMode, setPreferredMode] = useState<EngineMode>(() => {
@@ -208,6 +213,10 @@ export default function App() {
   useEffect(() => {
     try { window.localStorage.setItem('jarvis-ai-provider-order', JSON.stringify(autoProviderOrder)); } catch { /* keep priority in memory */ }
   }, [autoProviderOrder]);
+  useEffect(() => {
+    try { window.localStorage.setItem('jarvis-manual-ollama-worker-id', manualOllamaWorkerId); }
+    catch { /* keep manual worker selection in memory */ }
+  }, [manualOllamaWorkerId]);
   useEffect(() => {
     try { window.localStorage.setItem('jarvis-webui-layout', webUiLayout); } catch { /* keep the layout in memory */ }
   }, [webUiLayout]);
@@ -321,7 +330,7 @@ export default function App() {
     async (modeOverride?: EngineMode) => {
       try {
         const mode = modeOverride ?? preferredMode;
-        const res = await fetch(`/api/status?mode=${encodeURIComponent(mode)}&providers=${encodeURIComponent(autoProviderOrder.join(','))}`);
+        const res = await fetch(`/api/status?mode=${encodeURIComponent(mode)}&providers=${encodeURIComponent(autoProviderOrder.join(','))}&ollamaWorkerId=${encodeURIComponent(manualOllamaWorkerId)}`);
         if (!res.ok) return;
         const data = (await res.json()) as {
           engine: AgentEngineStatus;
@@ -331,6 +340,14 @@ export default function App() {
           claudeMcpConfig: Record<string, unknown>;
         };
         setEngineStatus(data.engine);
+        setManualOllamaWorkerId((current) => {
+          if (current && data.engine.ollamaWorkers.some((worker) => worker.id === current)) return current;
+          const firstEligible = data.engine.ollamaWorkers.find((worker) =>
+            worker.configured
+              && (data.engine.internetConnectivity !== 'offline' || worker.kind === 'local')
+          );
+          return firstEligible?.id || '';
+        });
         setAutoProviderOrder((current) => {
           const next = normalizeAiProviderOrder(
             current,
@@ -348,7 +365,7 @@ export default function App() {
         // ignore transient network check on initial boot
       }
     },
-    [autoProviderOrder, preferredMode]
+    [autoProviderOrder, preferredMode, manualOllamaWorkerId]
   );
 
   useEffect(() => {
@@ -521,6 +538,7 @@ export default function App() {
               : undefined,
             engineMode: preferredMode,
             autoProviderOrder,
+            ollamaWorkerId: manualOllamaWorkerId,
           }),
         });
 
@@ -1229,6 +1247,8 @@ export default function App() {
           preferredMode={preferredMode}
           autoProviderOrder={autoProviderOrder}
           onChangeAutoProviderOrder={setAutoProviderOrder}
+          manualOllamaWorkerId={manualOllamaWorkerId}
+          onChangeManualOllamaWorkerId={setManualOllamaWorkerId}
           lastRuntime={lastRuntime}
           onChangeMode={(mode) => {
             setPreferredMode(mode);
