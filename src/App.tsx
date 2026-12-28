@@ -331,10 +331,15 @@ export default function App() {
           claudeMcpConfig: Record<string, unknown>;
         };
         setEngineStatus(data.engine);
-        setAutoProviderOrder((current) => normalizeAiProviderOrder(
-          current,
-          data.engine.ollamaWorkers.map((worker) => worker.id)
-        ));
+        setAutoProviderOrder((current) => {
+          const next = normalizeAiProviderOrder(
+            current,
+            data.engine.ollamaWorkers.map((worker) => worker.id)
+          );
+          return next.length === current.length && next.every((item, index) => item === current[index])
+            ? current
+            : next;
+        });
         setServers(data.servers);
         setRecentLogs(data.recentLogs);
         setHomeEntities(data.homeEntities);
