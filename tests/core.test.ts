@@ -289,7 +289,7 @@ test('getEngineStatus reports the single Ollama provider and worker registry wit
     assert.equal(configured.ollamaWorkers.length, 2);
     assert.equal(configured.ollamaWorkers[0].model, 'gemma4:31b');
     assert.equal(configured.ollamaWorkers[1].baseUrl, 'http://192.168.0.29:11434');
-    assert.match(configured.effectiveEngine, /Ollama Cloud/);
+    assert.match(configured.effectiveEngine, /Ollama Agent/);
     assert.doesNotMatch(JSON.stringify(configured.ollamaWorkers), /unit-test-secret/);
   } finally {
     for (const key of keys) {
