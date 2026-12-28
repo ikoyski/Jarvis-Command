@@ -14,6 +14,7 @@ const workerRegistry = [
     kind: 'cloud',
     baseUrl: 'https://ollama.com',
     model: 'gemma4:31b',
+    timeoutMs: 120_000,
     apiKeyEnv: 'OLLAMA_CLOUD_TEST_KEY',
   },
   {
@@ -22,6 +23,7 @@ const workerRegistry = [
     kind: 'local',
     baseUrl: 'http://192.168.0.131:11434',
     model: 'gemma4-local',
+    timeoutMs: 600_000,
   },
   {
     id: 'ai-pve-cpu',
@@ -29,6 +31,7 @@ const workerRegistry = [
     kind: 'local',
     baseUrl: 'http://192.168.0.29:11434',
     model: 'qwen3:0.6b',
+    timeoutMs: 120_000,
   },
 ];
 
@@ -45,7 +48,9 @@ test('Ollama worker registry preserves configured order and resolves server-side
     'ai-pve-cpu',
   ]);
   assert.equal(registry.workers[0].apiKey, 'private-test-value');
+  assert.equal(registry.workers[0].timeoutMs, 120_000);
   assert.equal(registry.workers[1].apiKey, '');
+  assert.equal(registry.workers[1].timeoutMs, 600_000);
   assert.equal(registry.workers.every((worker) => worker.configured), true);
 
   const publicStatuses = registry.workers.map(toOllamaWorkerStatus);
