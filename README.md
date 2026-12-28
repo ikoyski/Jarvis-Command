@@ -17,7 +17,7 @@ Jarvis is not one model, one MCP server, or one chat window. It is an applicatio
 
 | Area | Current capability |
 | --- | --- |
-| Agent Engine | Auto priority and fallback, or manual selection across five agent providers, including one worker-routed Ollama provider. |
+| Agent Engine | Auto priority and fallback across AI providers and individually reorderable Ollama workers, or manual engine selection. |
 | Voice Studio | ElevenLabs and Gemini TTS routing, 11 voice personas, custom voice styling, Gemini transcription, and optional wake-phrase gating. |
 | MCP Hub | Built-in integrations, remote MCP connections, OAuth 2.1 with PKCE, tool discovery, direct tool execution, and connection controls. |
 | Smart home | Live Home Assistant entity discovery, device controls, scenes, Area-aware dashboards, and protected power-off confirmation. |
