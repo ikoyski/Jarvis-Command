@@ -33,7 +33,7 @@ The user can reorder this list. Provider order and mode are stored in browser lo
 | --- | --- | --- |
 | Claude Code CLI Agent | `CLAUDE_CODE_PATH` (default `claude`) | Runs a local CLI process with generated MCP configuration. The stock Docker image does not install Claude Code CLI. |
 | OpenRouter Agent | `OPENROUTER_API_KEY`, optional `OPENROUTER_MODEL` | OpenAI-compatible tool-calling loop managed by Jarvis. Current default model is `anthropic/claude-sonnet-4`; model availability depends on OpenRouter. |
-| Ollama Agent | `OLLAMA_WORKERS`, optional `OLLAMA_TIMEOUT_MS`, `OLLAMA_KEEP_ALIVE` | One provider backed by an ordered JSON worker registry. Worker failures fall through to the next eligible worker; each model must support tool calling. |
+| Ollama Agent | `OLLAMA_WORKERS`, optional `OLLAMA_TIMEOUT_MS`, `OLLAMA_KEEP_ALIVE` | One provider backed by an ordered JSON worker registry. Each worker may override `timeoutMs`; failures fall through to the next eligible worker. Each model must support tool calling. |
 | Anthropic API Agent | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Direct Anthropic Messages API with Jarvis-managed tool execution. |
 | Gemini Agent | `GEMINI_API_KEY` | Gemini function-calling loop; also used for current speech transcription. |
 
@@ -45,15 +45,15 @@ Set `OLLAMA_WORKERS` in the private server-side `.env` as a JSON array. The arra
 2. The laptop Ollama server (RTX 2050).
 3. The Proxmox CT102 `ai-pve` CPU worker.
 
-A worker entry has an `id`, display `name`, `kind` (`cloud` or `local`), server-root `baseUrl`, and `model`. Cloud entries must use HTTPS and provide `apiKeyEnv`, which names an environment variable containing the secret. Do not place API-key values inside the JSON registry. Status responses expose worker identity, endpoint, model, and readiness only; they never expose key values.
+A worker entry has an `id`, display `name`, `kind` (`cloud` or `local`), server-root `baseUrl`, and `model`. Optional `timeoutMs` can be set from 1000 to 600000 milliseconds; otherwise the worker inherits `OLLAMA_TIMEOUT_MS` (default 120000). Cloud entries must use HTTPS and provide `apiKeyEnv`, which names an environment variable containing the secret. Do not place API-key values inside the JSON registry. Status responses expose worker identity, endpoint, model, and readiness only; they never expose key values.
 
 Example structure (keep actual secrets in the private `.env`):
 
 ```dotenv
 OLLAMA_WORKERS='[
-  {"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"gemma4:31b","apiKeyEnv":"OLLAMA_API_KEY"},
-  {"id":"laptop-gpu","name":"Laptop RTX 2050","kind":"local","baseUrl":"http://192.168.0.131:11434","model":"your-laptop-model"},
-  {"id":"ai-pve-cpu","name":"ai-pve CPU","kind":"local","baseUrl":"http://192.168.0.29:11434","model":"qwen3:0.6b"}
+  {"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"gemma4:31b","timeoutMs":120000,"apiKeyEnv":"OLLAMA_API_KEY"},
+  {"id":"laptop-gpu","name":"Laptop RTX 2050","kind":"local","baseUrl":"http://192.168.0.131:11434","model":"your-laptop-model","timeoutMs":600000},
+  {"id":"ai-pve-cpu","name":"ai-pve CPU","kind":"local","baseUrl":"http://192.168.0.29:11434","model":"qwen3:0.6b","timeoutMs":120000}
 ]'
 OLLAMA_API_KEY=""
 ```
