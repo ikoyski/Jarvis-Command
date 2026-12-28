@@ -27,7 +27,7 @@ The default Auto priority is:
 4. Anthropic API Agent
 5. Gemini Agent
 
-Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider, so an Auto sequence can try Cloud, then OpenRouter, then the laptop, for example. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for Cloud, Laptop, or ai-pve. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
+Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider. For example, put the RTX laptop first, ai-pve second, and Cloud last to use local capacity before spending Cloud credits. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for Cloud, Laptop, or ai-pve. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
 
 | Provider | Environment | Notes |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ All API-based engines receive the shared connected-MCP tool catalog through prov
 
 ## Offline behavior
 
-Sentinel's local connectivity monitor checks two independent public endpoints and requires consecutive failures or successes before changing state. When connectivity is offline, Agent Engine Auto excludes Cloud workers and other cloud AI providers. It tries configured local Ollama workers in their relative order from the saved Auto priority list. If no local Ollama worker is configured, Auto returns an availability error rather than continuing to call cloud providers while offline. Manual Ollama mode permits selecting only configured local workers while offline; if Cloud is selected when connectivity is offline, the request reports that it is unavailable rather than silently switching models.
+Sentinel's local connectivity monitor checks two independent public endpoints and requires consecutive failures or successes before changing state. When connectivity is offline, Agent Engine Auto preserves the combined priority list but skips Cloud workers and other cloud AI providers. It tries configured local Ollama workers in their saved relative order and may also use Claude Code CLI when it is available and eligible. If no local provider is available, Auto returns an availability error rather than calling cloud providers. Manual Ollama mode permits selecting only configured local workers while offline; if Cloud is selected when connectivity is offline, the request reports that it is unavailable rather than silently switching models.
 
 When connectivity is online or unknown, Auto attempts each configured Ollama worker at its own position in the shared provider priority list. If a worker fails, routing continues to the next entry, which may be another Ollama worker or a different AI provider. Manual Ollama mode calls only the selected worker, including Cloud when online. A provider may still fail because of quotas, model access, API rate limits, or tool-calling errors.
 
