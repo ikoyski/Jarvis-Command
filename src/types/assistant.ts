@@ -365,11 +365,20 @@ export type WebUiPayload =
 export type EngineMode =
   | 'auto'
   | 'claude-code-cli'
-  | 'ollama-local'
-  | 'ollama-cloud'
+  | 'ollama'
   | 'openrouter-claude'
   | 'anthropic-api'
   | 'gemini-mcp';
+
+export interface OllamaWorkerStatus {
+  id: string;
+  name: string;
+  kind: 'cloud' | 'local';
+  baseUrl: string;
+  model: string;
+  configured: boolean;
+  detail?: string;
+}
 
 export interface AgentEngineStatus {
   preferredMode: EngineMode;
@@ -378,11 +387,9 @@ export interface AgentEngineStatus {
   autoProviderCandidate: string;
   claudeCliAvailable: boolean;
   claudeCliVersion: string | null;
-  ollamaLocalConfigured: boolean;
-  ollamaLocalBaseUrl: string;
-  ollamaLocalModel: string;
-  ollamaCloudConfigured: boolean;
-  ollamaCloudModel: string;
+  ollamaConfigured: boolean;
+  ollamaWorkers: OllamaWorkerStatus[];
+  ollamaConfigurationError: string | null;
   openRouterConfigured: boolean;
   openRouterModel: string;
   anthropicApiConfigured: boolean;
