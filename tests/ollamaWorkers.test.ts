@@ -95,6 +95,16 @@ test('Manual Ollama worker selection is exclusive and never falls back', () => {
 
   const offlineCloud = getOllamaWorkersForRequest(registry.workers, 'offline', 'cloud');
   assert.deepEqual(offlineCloud, []);
+
+  const offlineAuto = getOllamaWorkersForRequest(
+    registry.workers,
+    'offline',
+    ['laptop-gpu', 'ai-pve-cpu', 'cloud']
+  );
+  assert.deepEqual(offlineAuto.map((worker) => worker.id), [
+    'laptop-gpu',
+    'ai-pve-cpu',
+  ]);
 });
 
 test('Auto worker routing respects the interleaved worker priority supplied by the browser', () => {
