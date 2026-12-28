@@ -1470,6 +1470,15 @@ async function runOllamaTurn(
       .sort((a, b) => (priority.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (priority.get(b.id) ?? Number.MAX_SAFE_INTEGER));
   }
   if (workers.length === 0) {
+    if (typeof workerSelection === 'string') {
+      const selected = registry.workers.find((worker) => worker.id === workerSelection);
+      if (!selected) throw new Error('The selected Ollama worker "' + workerSelection + '" is not present in OLLAMA_WORKERS.');
+      if (!selected.configured) throw new Error(selected.detail || 'The selected Ollama worker is not configured.');
+      if (connectivity === 'offline' && selected.kind === 'cloud') {
+        throw new Error('The selected Ollama Cloud worker is unavailable while internet connectivity is offline. Select a local worker or restore connectivity.');
+      }
+      throw new Error('The selected Ollama worker is not eligible for this request.');
+    }
     throw new Error(connectivity === 'offline'
       ? 'Internet connectivity is offline and no configured local Ollama workers are available.'
       : 'No configured Ollama workers are available. Check OLLAMA_WORKERS and its referenced secrets.');
