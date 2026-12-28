@@ -98,6 +98,31 @@ test('AI and TTS provider priorities are normalized and completed with registere
   assert.deepEqual(normalizeTtsProviderOrder(['gemini', 'gemini', 'unknown']), ['gemini', 'elevenlabs']);
 });
 
+test('Auto priority expands the Ollama entry into individual configured workers', () => {
+  assert.deepEqual(
+    normalizeAiProviderOrder(
+      ['ollama', 'openrouter-claude'],
+      ['cloud', 'laptop-gpu', 'ai-pve-cpu']
+    ),
+    [
+      'ollama-worker:cloud',
+      'ollama-worker:laptop-gpu',
+      'ollama-worker:ai-pve-cpu',
+      'openrouter-claude',
+      'claude-code-cli',
+      'anthropic-api',
+      'gemini-mcp',
+    ]
+  );
+  assert.deepEqual(
+    normalizeAiProviderOrder(
+      ['ollama-worker:ai-pve-cpu', 'openrouter-claude', 'ollama-worker:cloud'],
+      ['cloud', 'laptop-gpu', 'ai-pve-cpu']
+    ).slice(0, 3),
+    ['ollama-worker:ai-pve-cpu', 'openrouter-claude', 'ollama-worker:cloud']
+  );
+});
+
 test('legacy Ollama modes and priorities migrate to one provider', () => {
   const values = new Map<string, string>([
     ['jarvis-engine-mode', 'ollama-cloud'],
@@ -112,7 +137,7 @@ test('legacy Ollama modes and priorities migrate to one provider', () => {
   assert.deepEqual(JSON.parse(values.get('jarvis-ai-provider-order') || '[]'), [
     'ollama', 'openrouter-claude', 'claude-code-cli', 'anthropic-api', 'gemini-mcp',
   ]);
-  assert.equal(values.get('jarvis-ollama-routing-version'), '3');
+  assert.equal(values.get('jarvis-ollama-routing-version'), '4');
   migrateLegacyOllamaPreferences(storage);
   assert.equal(values.get('jarvis-engine-mode'), 'ollama');
 });
@@ -148,6 +173,33 @@ test('auto runtime candidate follows saved provider priority and skips unavailab
   assert.equal(
     resolveAutoProviderCandidate(readiness, ['ollama'], 'offline'),
     'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['ollama-worker:laptop-gpu', 'openrouter-claude']),
+    'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['openrouter-claude', 'ollama-worker:laptop-gpu']),
+    'OpenRouter Agent (openrouter/free)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['ollama-worker:cloud', 'ollama-worker:laptop-gpu'], 'offline'),
+    'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(
+      readiness,
+      ['ollama-worker:laptop-gpu', 'ollama-worker:ai-pve-cpu', 'ollama-worker:cloud']
+    ),
+    'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(
+      readiness,
+      ['ollama-worker:ai-pve-cpu', 'ollama-worker:laptop-gpu', 'ollama-worker:cloud'],
+      'offline'
+    ),
+    'Ollama Agent (ai-pve CPU · qwen3:0.6b)'
   );
 });
 

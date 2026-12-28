@@ -26,9 +26,9 @@ import { mcpManager } from './mcpManager.ts';
 import { schedulerService } from './scheduler.ts';
 import { isValidCctvEntityId } from '../src/config/cctv.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
-import { normalizeAiProviderOrder, type AiProviderId } from '../src/types/providers.ts';
+import { getOllamaWorkerIdFromRoute, normalizeAiProviderOrder, type AutoAiProviderId } from '../src/types/providers.ts';
 import {
-  getEligibleOllamaWorkers,
+  getOllamaWorkersForRequest,
   getOllamaChatEndpoint,
   readOllamaWorkerRegistry,
   toOllamaWorkerStatus,
@@ -86,20 +86,43 @@ type AutoProviderReadiness = Pick<AgentEngineStatus,
 
 export function resolveAutoProviderCandidate(
   readiness: AutoProviderReadiness,
-  providerOrder?: AiProviderId[],
+  providerOrder?: AutoAiProviderId[],
   connectivity: 'unknown' | 'online' | 'offline' = 'unknown'
 ): string {
-  const eligibleOllamaWorker = readiness.ollamaWorkers.find((worker) =>
-    worker.configured && (connectivity !== 'offline' || worker.kind === 'local')
-  );
+  const workerIds = readiness.ollamaWorkers.map((worker) => worker.id);
+  const order = normalizeAiProviderOrder(providerOrder, workerIds);
 
   if (connectivity === 'offline') {
-    return eligibleOllamaWorker
-      ? describeOllamaWorker(eligibleOllamaWorker)
-      : 'Internet offline · no local Ollama workers configured';
+    for (const route of order) {
+      const workerId = getOllamaWorkerIdFromRoute(route);
+      if (workerId) {
+        const worker = readiness.ollamaWorkers.find((item) =>
+          item.id === workerId && item.configured && item.kind === 'local'
+        );
+        if (worker) return describeOllamaWorker(worker);
+        continue;
+      }
+      if (route === 'claude-code-cli' && readiness.claudeCliAvailable) {
+        return 'Claude Code CLI Agent (' + (readiness.claudeCliVersion || 'installed') + ')';
+      }
+      if (route === 'ollama') {
+        const worker = readiness.ollamaWorkers.find((item) => item.configured && item.kind === 'local');
+        if (worker) return describeOllamaWorker(worker);
+      }
+    }
+    return 'Internet offline · no local AI providers available';
   }
 
-  for (const provider of normalizeAiProviderOrder(providerOrder)) {
+  for (const provider of order) {
+    const workerId = getOllamaWorkerIdFromRoute(provider);
+    if (workerId) {
+      const worker = readiness.ollamaWorkers.find((item) =>
+        item.id === workerId && item.configured
+      );
+      if (worker) return describeOllamaWorker(worker);
+      continue;
+    }
+
     switch (provider) {
       case 'claude-code-cli':
         if (readiness.claudeCliAvailable) {
@@ -109,11 +132,11 @@ export function resolveAutoProviderCandidate(
       case 'openrouter-claude':
         if (readiness.openRouterConfigured) return 'OpenRouter Agent (' + readiness.openRouterModel + ')';
         break;
-      case 'ollama':
-        if (readiness.ollamaConfigured && eligibleOllamaWorker) {
-          return describeOllamaWorker(eligibleOllamaWorker);
-        }
+      case 'ollama': {
+        const worker = readiness.ollamaWorkers.find((item) => item.configured);
+        if (readiness.ollamaConfigured && worker) return describeOllamaWorker(worker);
         break;
+      }
       case 'anthropic-api':
         if (readiness.anthropicApiConfigured) return 'Anthropic API Agent';
         break;
@@ -131,7 +154,8 @@ export function resolveAutoProviderCandidate(
 
 export async function getEngineStatus(
   preferredMode: EngineMode,
-  autoProviderOrder?: AiProviderId[]
+  autoProviderOrder?: AutoAiProviderId[],
+  manualOllamaWorkerId?: string
 ): Promise<AgentEngineStatus> {
   const cli = await checkClaudeCli();
   const ollamaRegistry = readOllamaWorkerRegistry();
@@ -160,12 +184,18 @@ export async function getEngineStatus(
   if (preferredMode === 'claude-code-cli' && cli.available) {
     effectiveEngine = 'Claude Code CLI Agent (' + cli.version + ')';
   } else if (preferredMode === 'ollama') {
-    const selectedWorker = ollamaWorkers.find((worker) =>
-      worker.configured && (internetConnectivity !== 'offline' || worker.kind === 'local')
-    );
-    effectiveEngine = selectedWorker
-      ? describeOllamaWorker(selectedWorker)
-      : (ollamaRegistry.error || 'Ollama Agent (no eligible workers)');
+    const selectedWorker = manualOllamaWorkerId
+      ? ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)
+      : ollamaWorkers.find((worker) =>
+          worker.configured && (internetConnectivity !== 'offline' || worker.kind === 'local')
+        );
+    if (selectedWorker?.configured && (internetConnectivity !== 'offline' || selectedWorker.kind === 'local')) {
+      effectiveEngine = describeOllamaWorker(selectedWorker);
+    } else if (selectedWorker && internetConnectivity === 'offline' && selectedWorker.kind === 'cloud') {
+      effectiveEngine = 'Ollama Agent (' + selectedWorker.name + ' unavailable while offline)';
+    } else {
+      effectiveEngine = ollamaRegistry.error || 'Ollama Agent (no eligible selected worker)';
+    }
   } else if (preferredMode === 'openrouter-claude' && openRouterConfigured) {
     effectiveEngine = 'OpenRouter Agent (' + openRouterModel + ')';
   } else if (preferredMode === 'anthropic-api' && anthropicConfigured) {
@@ -1431,15 +1461,25 @@ async function runOllamaTurn(
     history: Array<{ role: 'user' | 'assistant'; text: string }>;
     voicePersona: VoicePersona;
   } & AgentExecutionOptions,
-  connectivity: 'unknown' | 'online' | 'offline'
+  connectivity: 'unknown' | 'online' | 'offline',
+  workerSelection?: string | readonly string[]
 ): Promise<OrchestratorTurnResult> {
   const registry = readOllamaWorkerRegistry();
   if (registry.error) {
     throw new Error('Ollama worker registry is invalid: ' + registry.error);
   }
 
-  const workers = getEligibleOllamaWorkers(registry.workers, connectivity);
+  const workers = getOllamaWorkersForRequest(registry.workers, connectivity, workerSelection);
   if (workers.length === 0) {
+    if (typeof workerSelection === 'string') {
+      const selected = registry.workers.find((worker) => worker.id === workerSelection);
+      if (!selected) throw new Error('The selected Ollama worker "' + workerSelection + '" is not present in OLLAMA_WORKERS.');
+      if (!selected.configured) throw new Error(selected.detail || 'The selected Ollama worker is not configured.');
+      if (connectivity === 'offline' && selected.kind === 'cloud') {
+        throw new Error('The selected Ollama Cloud worker is unavailable while internet connectivity is offline. Select a local worker or restore connectivity.');
+      }
+      throw new Error('The selected Ollama worker is not eligible for this request.');
+    }
     throw new Error(connectivity === 'offline'
       ? 'Internet connectivity is offline and no configured local Ollama workers are available.'
       : 'No configured Ollama workers are available. Check OLLAMA_WORKERS and its referenced secrets.');
@@ -1518,7 +1558,8 @@ export async function executeAssistantTurn(params: {
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   voicePersona: VoicePersona;
   preferredMode: EngineMode;
-  autoProviderOrder?: AiProviderId[];
+  autoProviderOrder?: AutoAiProviderId[];
+  ollamaWorkerId?: string;
   toolsEnabled?: boolean;
   allowClaudeCodeCli?: boolean;
   systemInstructionOverride?: string;
@@ -1542,18 +1583,52 @@ export async function executeAssistantTurn(params: {
   const needsPlaywright = params.toolsEnabled === false
     ? false
     : shouldExposePlaywrightTools(params.prompt, params.history);
-  const status = await getEngineStatus(params.preferredMode, params.autoProviderOrder);
+  const status = await getEngineStatus(params.preferredMode, params.autoProviderOrder, params.ollamaWorkerId);
 
-  // Auto mode deliberately uses only local Ollama workers during an internet outage.
-  // Cloud workers and cloud AI providers are skipped until Sentinel confirms recovery.
+  // During internet outages, Auto keeps the user's combined priority order
+  // but skips cloud Ollama workers and cloud AI providers. Local Ollama workers
+  // and the local Claude CLI remain eligible in the order configured by the user.
   if (params.preferredMode === 'auto' && status.internetConnectivity === 'offline') {
-    const hasConfiguredLocalWorker = status.ollamaWorkers.some(
-      (worker) => worker.configured && worker.kind === 'local'
+    let lastLocalProviderError: unknown;
+    let localProviderAttempted = false;
+    const providerOrder = normalizeAiProviderOrder(
+      params.autoProviderOrder,
+      status.ollamaWorkers.map((worker) => worker.id)
     );
-    if (!hasConfiguredLocalWorker) {
-      throw new Error('Internet connectivity is offline and no local Ollama workers are configured. Cloud AI providers are unavailable.');
+
+    for (const provider of providerOrder) {
+      const workerId = getOllamaWorkerIdFromRoute(provider);
+      if (workerId) {
+        const worker = status.ollamaWorkers.find((item) =>
+          item.id === workerId && item.configured && item.kind === 'local'
+        );
+        if (!worker) continue;
+        localProviderAttempted = true;
+        try {
+          return await runOllamaTurn(params, 'offline', workerId);
+        } catch (error) {
+          lastLocalProviderError = error;
+        }
+        continue;
+      }
+
+      if (provider === 'claude-code-cli'
+        && params.allowClaudeCodeCli !== false
+        && status.claudeCliAvailable
+        && !needsPlaywright) {
+        localProviderAttempted = true;
+        try {
+          return await runClaudeCodeCliTurn(params);
+        } catch (error) {
+          lastLocalProviderError = error;
+        }
+      }
     }
-    return runOllamaTurn(params, 'offline');
+
+    if (lastLocalProviderError) throw lastLocalProviderError;
+    throw new Error(localProviderAttempted
+      ? 'All configured local AI providers failed while internet connectivity was offline.'
+      : 'Internet connectivity is offline and no configured local AI providers are available. Cloud AI providers are skipped.');
   }
 
   if (params.preferredMode === 'claude-code-cli') {
@@ -1574,7 +1649,17 @@ export async function executeAssistantTurn(params: {
   }
 
   if (params.preferredMode === 'ollama') {
-    return runOllamaTurn(params, status.internetConnectivity);
+    const selectedWorkerId = params.ollamaWorkerId
+      || status.ollamaWorkers.find((worker) =>
+        worker.configured && (status.internetConnectivity !== 'offline' || worker.kind === 'local')
+      )?.id;
+    if (!selectedWorkerId) {
+      throw new Error(status.internetConnectivity === 'offline'
+        ? 'No configured local Ollama worker is available while internet connectivity is offline.'
+        : 'No configured Ollama worker is available.');
+    }
+    // Manual Ollama mode is pinned to one selected worker; it never falls back.
+    return runOllamaTurn(params, status.internetConnectivity, selectedWorkerId);
   }
   if (params.preferredMode === 'openrouter-claude') return runOpenRouterClaudeTurn(params);
   if (params.preferredMode === 'anthropic-api') return runAnthropicApiTurn(params);
@@ -1584,8 +1669,24 @@ export async function executeAssistantTurn(params: {
   if (params.preferredMode === 'auto') {
     let geminiAttempted = false;
     let lastProviderError: unknown;
-    for (const provider of normalizeAiProviderOrder(params.autoProviderOrder)) {
+    const providerOrder = normalizeAiProviderOrder(
+      params.autoProviderOrder,
+      status.ollamaWorkers.map((worker) => worker.id)
+    );
+    for (const provider of providerOrder) {
       try {
+        const workerId = getOllamaWorkerIdFromRoute(provider);
+        if (workerId) {
+          const worker = status.ollamaWorkers.find((item) =>
+            item.id === workerId && item.configured
+              && (status.internetConnectivity !== 'offline' || item.kind === 'local')
+          );
+          if (worker) {
+            return await runOllamaTurn(params, status.internetConnectivity, workerId);
+          }
+          continue;
+        }
+
         switch (provider) {
           case 'claude-code-cli':
             if (params.allowClaudeCodeCli !== false && status.claudeCliAvailable && !needsPlaywright) return await runClaudeCodeCliTurn(params);

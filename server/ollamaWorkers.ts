@@ -211,6 +211,32 @@ export function getEligibleOllamaWorkers(
   );
 }
 
+/**
+ * Applies an explicit worker selection or priority list to the eligible registry.
+ * A string selection is intentionally exclusive for Manual mode: it returns at
+ * most that one worker and never substitutes another worker on failure/unavailability.
+ */
+export function getOllamaWorkersForRequest(
+  workers: readonly OllamaWorker[],
+  connectivity: 'unknown' | 'online' | 'offline',
+  selection?: string | readonly string[]
+): OllamaWorker[] {
+  const eligible = getEligibleOllamaWorkers(workers, connectivity);
+  if (typeof selection === 'string') {
+    return eligible.filter((worker) => worker.id === selection);
+  }
+  if (Array.isArray(selection)) {
+    const priority = new Map(selection.map((id, index) => [id, index]));
+    return eligible
+      .filter((worker) => priority.has(worker.id))
+      .sort((a, b) =>
+        (priority.get(a.id) ?? Number.MAX_SAFE_INTEGER)
+        - (priority.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      );
+  }
+  return eligible;
+}
+
 export function toOllamaWorkerStatus(worker: OllamaWorker): OllamaWorkerStatus {
   return {
     id: worker.id,

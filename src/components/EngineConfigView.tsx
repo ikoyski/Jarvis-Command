@@ -1,13 +1,15 @@
 import { ArrowDown, ArrowUp, Check, Cpu } from 'lucide-react';
-import { normalizeAgentRuntimeLabel, type AiProviderId } from '../types/providers.ts';
+import { getOllamaWorkerIdFromRoute, normalizeAgentRuntimeLabel, type AutoAiProviderId } from '../types/providers.ts';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
 interface EngineConfigViewProps {
   status: AgentEngineStatus | null;
   preferredMode: EngineMode;
   onChangeMode: (mode: EngineMode) => void;
-  autoProviderOrder: AiProviderId[];
-  onChangeAutoProviderOrder: (order: AiProviderId[]) => void;
+  autoProviderOrder: AutoAiProviderId[];
+  onChangeAutoProviderOrder: (order: AutoAiProviderId[]) => void;
+  manualOllamaWorkerId: string;
+  onChangeManualOllamaWorkerId: (workerId: string) => void;
   lastRuntime: string | null;
 }
 
@@ -34,7 +36,7 @@ const ENGINE_OPTIONS: Array<{
     mode: 'ollama',
     title: 'Ollama Agent',
     subtitle: 'Ordered Cloud and LAN worker registry',
-    detail: 'Uses one Ollama provider backed by the ordered OLLAMA_WORKERS registry. Jarvis tries each configured worker in order and falls back to the next worker when a request fails. The selected models must support tool calling.',
+    detail: 'Manual mode pins requests to the Ollama worker selected below and does not fall back to another worker. The selected model must support tool calling.',
   },
   {
     mode: 'openrouter-claude',
@@ -65,6 +67,8 @@ export function EngineConfigView({
   onChangeMode,
   autoProviderOrder,
   onChangeAutoProviderOrder,
+  manualOllamaWorkerId,
+  onChangeManualOllamaWorkerId,
   lastRuntime,
 }: EngineConfigViewProps) {
   return (
@@ -100,17 +104,40 @@ export function EngineConfigView({
       </div>
 
       <section className="p-5 rounded-xl border ui-surface space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries providers when Agent Engine is set to Auto.</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries AI providers and individual Ollama workers when Agent Engine is set to Auto.</p></div>
           <span className={preferredMode === 'auto' ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{preferredMode === 'auto' ? 'Automatic routing active' : 'Manual provider selected'}</span></div>
         <div className="space-y-2">{autoProviderOrder.map((provider, index) => {
-          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI Agent', 'openrouter-claude': 'OpenRouter Agent', 'ollama': 'Ollama Agent', 'anthropic-api': 'Anthropic API Agent', 'gemini-mcp': 'Gemini Agent' };
-          const configured = provider === 'claude-code-cli' ? Boolean(status?.claudeCliAvailable) : provider === 'openrouter-claude' ? Boolean(status?.openRouterConfigured) : provider === 'ollama' ? Boolean(status?.ollamaConfigured) : provider === 'anthropic-api' ? Boolean(status?.anthropicApiConfigured) : Boolean(status?.geminiConfigured);
+          const workerId = getOllamaWorkerIdFromRoute(provider);
+          const worker = workerId
+            ? status?.ollamaWorkers.find((item) => item.id === workerId)
+            : undefined;
+          const labels: Record<string, string> = {
+            'claude-code-cli': 'Claude Code CLI Agent',
+            'openrouter-claude': 'OpenRouter Agent',
+            'ollama': 'Ollama Agent',
+            'anthropic-api': 'Anthropic API Agent',
+            'gemini-mcp': 'Gemini Agent',
+          };
+          const label = worker?.name || (workerId ? 'Ollama worker (' + workerId + ')' : labels[provider] || provider);
+          const configured = worker
+            ? worker.configured
+            : provider === 'claude-code-cli'
+              ? Boolean(status?.claudeCliAvailable)
+              : provider === 'openrouter-claude'
+                ? Boolean(status?.openRouterConfigured)
+                : provider === 'ollama'
+                  ? Boolean(status?.ollamaConfigured)
+                  : provider === 'anthropic-api'
+                    ? Boolean(status?.anthropicApiConfigured)
+                    : provider === 'gemini-mcp'
+                      ? Boolean(status?.geminiConfigured)
+                      : false;
           const move = (direction: -1 | 1) => { const next = [...autoProviderOrder]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; onChangeAutoProviderOrder(next); };
-          return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 text-sm ui-text-primary">{labels[provider]}</span>
+          return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 min-w-0"><span className="block text-sm ui-text-primary">{label}</span>{worker && <span className="block text-[10px] ui-text-muted">{worker.kind === 'cloud' ? 'Ollama Cloud' : 'Ollama LAN'} · {worker.model}</span>}</span>
             <span className={configured ? 'text-[10px] ui-status-ok' : 'text-[10px] ui-text-muted'}>{configured ? 'Configured' : 'Unavailable'}</span>
-            <button type="button" aria-label={'Move ' + labels[provider] + ' up'} disabled={index === 0} onClick={() => move(-1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowUp className="w-3.5 h-3.5" /></button>
-            <button type="button" aria-label={'Move ' + labels[provider] + ' down'} disabled={index === autoProviderOrder.length - 1} onClick={() => move(1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowDown className="w-3.5 h-3.5" /></button></div>;
-        })}</div><p className="text-[11px] ui-text-muted">The first choice follows your saved order and configured provider readiness. Task-specific constraints or provider errors can move execution to a later fallback. Last Runtime records the engine that handled the most recent completed request. Priority is saved in this browser.</p>
+            <button type="button" aria-label={'Move ' + label + ' up'} disabled={index === 0} onClick={() => move(-1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowUp className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-label={'Move ' + label + ' down'} disabled={index === autoProviderOrder.length - 1} onClick={() => move(1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowDown className="w-3.5 h-3.5" /></button></div>;
+        })}</div><p className="text-[11px] ui-text-muted">Each Ollama worker has its own place in this shared priority list. If a worker fails, Jarvis continues to the next entry. Offline, cloud providers are skipped and local Ollama workers retain their relative saved order. Last Runtime records the engine that handled the most recent completed request. Priority is saved in this browser.</p>
       </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -142,6 +169,44 @@ export function EngineConfigView({
           );
         })}
       </div>
+
+      {preferredMode === 'ollama' && (
+        <section className="p-5 rounded-xl border ui-surface space-y-3">
+          <div>
+            <h2 className="text-base font-semibold ui-text-primary">Manual Ollama Worker</h2>
+            <p className="text-xs ui-text-muted mt-1">
+              Manual mode sends requests only to the selected worker. It will not fall back to another Ollama worker or AI provider if that worker fails.
+            </p>
+          </div>
+          <label htmlFor="manual-ollama-worker" className="block text-xs ui-text-secondary">Selected model worker</label>
+          <select
+            id="manual-ollama-worker"
+            value={manualOllamaWorkerId}
+            onChange={(event) => onChangeManualOllamaWorkerId(event.target.value)}
+            className="w-full rounded-lg border ui-border ui-control px-3 py-2 text-sm ui-text-primary"
+            disabled={!status?.ollamaWorkers.length}
+          >
+            {!status?.ollamaWorkers.length && <option value="">No Ollama workers configured</option>}
+            {status?.ollamaWorkers.map((worker) => {
+              const eligible = worker.configured
+                && (status?.internetConnectivity !== 'offline' || worker.kind === 'local');
+              return (
+                <option key={worker.id} value={worker.id} disabled={!eligible}>
+                  {worker.name} — {worker.model}{eligible ? '' : ' (unavailable)'}
+                </option>
+              );
+            })}
+          </select>
+          {status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId) && (
+            <p className="text-[11px] ui-text-muted">
+              {status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.baseUrl}
+              {status?.internetConnectivity === 'offline' && status?.ollamaWorkers.find((worker) => worker.id === manualOllamaWorkerId)?.kind === 'cloud'
+                ? ' · Cloud workers are unavailable while internet connectivity is offline.'
+                : ''}
+            </p>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="p-5 rounded-xl border ui-surface space-y-2"><h2 className="text-base font-semibold ui-text-primary">Web Search Provider</h2><div className="flex items-center justify-between gap-3"><span className="text-sm ui-text-primary">Tavily</span><span className={status?.tavilyConfigured ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{status?.tavilyConfigured ? 'Configured' : 'Not configured'}</span></div><p className="text-xs ui-text-muted">Search providers are independent of AI providers. Additional search adapters can be added without changing the AI router.</p></div>

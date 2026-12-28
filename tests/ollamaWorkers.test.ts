@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   getEligibleOllamaWorkers,
+  getOllamaWorkersForRequest,
   getOllamaChatEndpoint,
   readOllamaWorkerRegistry,
   toOllamaWorkerStatus,
@@ -76,6 +77,52 @@ test('Ollama offline eligibility skips cloud and preserves local worker order', 
     'cloud',
     'laptop-gpu',
     'ai-pve-cpu',
+  ]);
+});
+
+test('Manual Ollama worker selection is exclusive and never falls back', () => {
+  const registry = readOllamaWorkerRegistry({
+    OLLAMA_WORKERS: JSON.stringify(workerRegistry),
+    OLLAMA_CLOUD_TEST_KEY: 'private-test-value',
+  });
+  assert.equal(registry.error, null);
+
+  const selected = getOllamaWorkersForRequest(registry.workers, 'online', 'ai-pve-cpu');
+  assert.deepEqual(selected.map((worker) => worker.id), ['ai-pve-cpu']);
+
+  const missing = getOllamaWorkersForRequest(registry.workers, 'online', 'not-configured');
+  assert.deepEqual(missing, []);
+
+  const offlineCloud = getOllamaWorkersForRequest(registry.workers, 'offline', 'cloud');
+  assert.deepEqual(offlineCloud, []);
+
+  const offlineAuto = getOllamaWorkersForRequest(
+    registry.workers,
+    'offline',
+    ['laptop-gpu', 'ai-pve-cpu', 'cloud']
+  );
+  assert.deepEqual(offlineAuto.map((worker) => worker.id), [
+    'laptop-gpu',
+    'ai-pve-cpu',
+  ]);
+});
+
+test('Auto worker routing respects the interleaved worker priority supplied by the browser', () => {
+  const registry = readOllamaWorkerRegistry({
+    OLLAMA_WORKERS: JSON.stringify(workerRegistry),
+    OLLAMA_CLOUD_TEST_KEY: 'private-test-value',
+  });
+  assert.equal(registry.error, null);
+
+  const prioritized = getOllamaWorkersForRequest(registry.workers, 'online', [
+    'ai-pve-cpu',
+    'cloud',
+    'laptop-gpu',
+  ]);
+  assert.deepEqual(prioritized.map((worker) => worker.id), [
+    'ai-pve-cpu',
+    'cloud',
+    'laptop-gpu',
   ]);
 });
 

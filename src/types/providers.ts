@@ -5,6 +5,11 @@ export type AiProviderId =
   | 'anthropic-api'
   | 'gemini-mcp';
 
+export type AutoAiProviderId =
+  | Exclude<AiProviderId, 'ollama'>
+  | 'ollama'
+  | `ollama-worker:${string}`;
+
 export const DEFAULT_AUTO_AI_PROVIDER_ORDER: AiProviderId[] = [
   'claude-code-cli',
   'openrouter-claude',
@@ -14,6 +19,17 @@ export const DEFAULT_AUTO_AI_PROVIDER_ORDER: AiProviderId[] = [
 ];
 
 const AI_PROVIDER_IDS = new Set<AiProviderId>(DEFAULT_AUTO_AI_PROVIDER_ORDER);
+const OLLAMA_WORKER_ROUTE_PREFIX = 'ollama-worker:';
+
+export function getOllamaWorkerRouteId(workerId: string): AutoAiProviderId {
+  return (OLLAMA_WORKER_ROUTE_PREFIX + workerId) as AutoAiProviderId;
+}
+
+export function getOllamaWorkerIdFromRoute(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.startsWith(OLLAMA_WORKER_ROUTE_PREFIX)) return null;
+  const workerId = value.slice(OLLAMA_WORKER_ROUTE_PREFIX.length);
+  return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(workerId) ? workerId : null;
+}
 
 function migrateLegacyOllamaProviderId(value: unknown): unknown {
   return value === 'ollama-local' || value === 'ollama-cloud' || value === 'ollama-lan'
@@ -21,26 +37,60 @@ function migrateLegacyOllamaProviderId(value: unknown): unknown {
     : value;
 }
 
-export function normalizeAiProviderOrder(value: unknown): AiProviderId[] {
-  const requested = Array.isArray(value)
-    ? value
-        .map(migrateLegacyOllamaProviderId)
-        .filter((item): item is AiProviderId =>
-          typeof item === 'string' && AI_PROVIDER_IDS.has(item as AiProviderId))
-    : [];
-  return [...new Set([...requested, ...DEFAULT_AUTO_AI_PROVIDER_ORDER])];
+/**
+ * Normalizes the combined Auto routing list. The former single Ollama entry is
+ * expanded in place into the configured worker entries, preserving the user's
+ * position for Ollama relative to other providers.
+ */
+export function normalizeAiProviderOrder(
+  value: unknown,
+  ollamaWorkerIds?: string[]
+): AutoAiProviderId[] {
+  const knownWorkerIds = ollamaWorkerIds === undefined
+    ? undefined
+    : [...new Set(ollamaWorkerIds.filter((id) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)))];
+  const workerRoutes = (knownWorkerIds || []).map(getOllamaWorkerRouteId);
+  const expandLegacyOllama = (): AutoAiProviderId[] =>
+    workerRoutes.length > 0 ? workerRoutes : ['ollama'];
+
+  const requested: AutoAiProviderId[] = [];
+  if (Array.isArray(value)) {
+    for (const raw of value) {
+      const item = migrateLegacyOllamaProviderId(raw);
+      if (item === 'ollama') {
+        requested.push(...expandLegacyOllama());
+        continue;
+      }
+      const workerId = getOllamaWorkerIdFromRoute(item);
+      if (workerId) {
+        if (knownWorkerIds === undefined || (knownWorkerIds.length > 0 && knownWorkerIds.includes(workerId))) {
+          requested.push(getOllamaWorkerRouteId(workerId));
+        }
+        continue;
+      }
+      if (typeof item === 'string' && AI_PROVIDER_IDS.has(item as AiProviderId) && item !== 'ollama') {
+        requested.push(item as AutoAiProviderId);
+      }
+    }
+  }
+
+  const defaults: AutoAiProviderId[] = DEFAULT_AUTO_AI_PROVIDER_ORDER.flatMap((provider) =>
+    provider === 'ollama' ? expandLegacyOllama() : [provider]
+  );
+  return [...new Set([...requested, ...defaults])];
 }
 
 /**
- * Collapses the former separate Ollama modes into the single worker-routed
- * Ollama provider while preserving each browser's other provider priorities.
+ * Migrates the former separate Ollama modes into the worker-routed experience.
+ * Existing Auto ordering keeps its Ollama position; configured workers are
+ * expanded into individual entries after the registry is loaded.
  */
 export function migrateLegacyOllamaPreferences(storage: {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }): void {
   const versionKey = 'jarvis-ollama-routing-version';
-  if (storage.getItem(versionKey) === '3') return;
+  if (storage.getItem(versionKey) === '4') return;
 
   const mode = storage.getItem('jarvis-engine-mode');
   if (mode === 'ollama-local' || mode === 'ollama-cloud' || mode === 'ollama-lan') {
@@ -59,7 +109,7 @@ export function migrateLegacyOllamaPreferences(storage: {
       // Leave malformed preferences untouched; the normalizer restores defaults.
     }
   }
-  storage.setItem(versionKey, '3');
+  storage.setItem(versionKey, '4');
 }
 
 export type TtsProviderId = 'elevenlabs' | 'gemini';

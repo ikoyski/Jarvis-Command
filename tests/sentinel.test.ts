@@ -473,7 +473,7 @@ test('connectivity monitor requires consecutive failures and successes before sw
   monitor.stop();
 });
 
-test('Auto AI routing prefers a configured local Ollama worker when Sentinel reports internet offline', () => {
+test('Auto AI routing honors the saved local provider priority when Sentinel reports internet offline', () => {
   const readiness = {
     claudeCliAvailable: true,
     claudeCliVersion: 'installed',
@@ -494,7 +494,7 @@ test('Auto AI routing prefers a configured local Ollama worker when Sentinel rep
     geminiConfigured: true,
   };
   assert.equal(
-    resolveAutoProviderCandidate(readiness, ['openrouter-claude'], 'offline'),
+    resolveAutoProviderCandidate(readiness, ['ollama-worker:ai-pve-cpu', 'claude-code-cli'], 'offline'),
     'Ollama Agent (ai-pve CPU · qwen3:0.6b)'
   );
 });

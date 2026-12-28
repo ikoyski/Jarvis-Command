@@ -23,11 +23,11 @@ The default Auto priority is:
 
 1. Claude Code CLI Agent
 2. OpenRouter Agent
-3. Ollama Agent
+3. Ollama workers (expanded individually in the order listed in `OLLAMA_WORKERS`)
 4. Anthropic API Agent
 5. Gemini Agent
 
-The user can reorder this list. Provider order and mode are stored in browser local storage. Auto skips providers that are not configured or unavailable and continues after provider execution errors. Manual selection invokes the chosen engine; Ollama itself uses its configured worker fallback policy.
+Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider. For example, put the RTX laptop first, ai-pve second, and Cloud last to use local capacity before spending Cloud credits. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for Cloud, Laptop, or ai-pve. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
 
 | Provider | Environment | Notes |
 | --- | --- | --- |
@@ -39,11 +39,13 @@ The user can reorder this list. Provider order and mode are stored in browser lo
 
 ### Ollama worker registry
 
-Set `OLLAMA_WORKERS` in the private server-side `.env` as a JSON array. The array order is the request order:
+Set `OLLAMA_WORKERS` in the private server-side `.env` as a JSON array. The array defines the available workers and their initial Auto ordering:
 
 1. Ollama Cloud at `https://ollama.com`, authenticated with a key referenced by `apiKeyEnv`.
 2. The laptop Ollama server (RTX 2050).
 3. The Proxmox CT102 `ai-pve` CPU worker.
+
+After the registry loads, Agent Engine expands these workers into individual entries in **Auto AI Provider Router**. The browser's saved priority controls Auto order and can interleave workers with other providers. The registry array order supplies the initial Auto order before a browser preference is saved. Manual Ollama mode has a separate browser-saved worker selection and invokes only that selected worker.
 
 A worker entry has an `id`, display `name`, `kind` (`cloud` or `local`), server-root `baseUrl`, and `model`. Optional `timeoutMs` can be set from 1000 to 600000 milliseconds; otherwise the worker inherits `OLLAMA_TIMEOUT_MS` (default 120000). Cloud entries must use HTTPS and provide `apiKeyEnv`, which names an environment variable containing the secret. Do not place API-key values inside the JSON registry. Status responses expose worker identity, endpoint, model, and readiness only; they never expose key values.
 
@@ -54,7 +56,7 @@ OLLAMA_WORKERS='[{"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"h
 OLLAMA_API_KEY=""
 ```
 
-When an Ollama request fails, Jarvis attempts the next configured, eligible worker. If connectivity is offline, cloud workers are excluded and local workers are attempted in registry order (laptop first, then CT102 in the example). The same no-cloud-while-offline rule applies to manual Ollama mode. If every eligible worker fails, Auto proceeds to the next AI provider.
+In Auto mode, a failed worker falls through to the next entry in the combined priority list, which may be another Ollama worker or a different AI provider. If connectivity is offline, cloud workers are excluded and local workers are attempted in their saved Auto priority order. Manual Ollama mode calls only the selected worker; while offline, Cloud is unavailable and the user must select a local worker. If the selected manual worker fails, Jarvis reports the failure without switching models.
 
 For backward compatibility, if `OLLAMA_WORKERS` is unset, Jarvis still reads `OLLAMA_BASE_URL` / `OLLAMA_LOCAL_MODEL` and `OLLAMA_API_KEY` / `OLLAMA_CLOUD_MODEL`. New deployments should use the registry.
 
@@ -64,9 +66,9 @@ All API-based engines receive the shared connected-MCP tool catalog through prov
 
 ## Offline behavior
 
-Sentinel's local connectivity monitor checks two independent public endpoints and requires consecutive failures or successes before changing state. When connectivity is offline, Agent Engine Auto routes directly to the first configured local Ollama worker and excludes Cloud workers and other cloud AI providers. Local workers are attempted in registry order. If no local Ollama worker is configured, Auto returns an availability error rather than continuing to call cloud providers while offline. Manual Ollama selection follows the same local-only worker rule while offline.
+Sentinel's local connectivity monitor checks two independent public endpoints and requires consecutive failures or successes before changing state. When connectivity is offline, Agent Engine Auto preserves the combined priority list but skips Cloud workers and other cloud AI providers. It tries configured local Ollama workers in their saved relative order and may also use Claude Code CLI when it is available and eligible. If no local provider is available, Auto returns an availability error rather than calling cloud providers. Manual Ollama mode permits selecting only configured local workers while offline; if Cloud is selected when connectivity is offline, the request reports that it is unavailable rather than silently switching models.
 
-When connectivity is online or unknown, an Ollama turn attempts all configured workers in registry order, including Cloud. A failed or unavailable worker is skipped in favor of the next eligible worker. If all Ollama workers fail, Auto continues to the next AI provider. A provider may still fail because of quotas, model access, API rate limits, or tool-calling errors.
+When connectivity is online or unknown, Auto attempts each configured Ollama worker at its own position in the shared provider priority list. If a worker fails, routing continues to the next entry, which may be another Ollama worker or a different AI provider. Manual Ollama mode calls only the selected worker, including Cloud when online. A provider may still fail because of quotas, model access, API rate limits, or tool-calling errors.
 
 ## Text-to-speech router
 
