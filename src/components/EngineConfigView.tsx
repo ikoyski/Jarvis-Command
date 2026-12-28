@@ -1,13 +1,13 @@
 import { ArrowDown, ArrowUp, Check, Cpu } from 'lucide-react';
-import { normalizeAgentRuntimeLabel, type AiProviderId } from '../types/providers.ts';
+import { getOllamaWorkerIdFromRoute, normalizeAgentRuntimeLabel, type AutoAiProviderId } from '../types/providers.ts';
 import type { AgentEngineStatus, EngineMode } from '../types/assistant.ts';
 
 interface EngineConfigViewProps {
   status: AgentEngineStatus | null;
   preferredMode: EngineMode;
   onChangeMode: (mode: EngineMode) => void;
-  autoProviderOrder: AiProviderId[];
-  onChangeAutoProviderOrder: (order: AiProviderId[]) => void;
+  autoProviderOrder: AutoAiProviderId[];
+  onChangeAutoProviderOrder: (order: AutoAiProviderId[]) => void;
   lastRuntime: string | null;
 }
 
@@ -100,17 +100,40 @@ export function EngineConfigView({
       </div>
 
       <section className="p-5 rounded-xl border ui-surface space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries providers when Agent Engine is set to Auto.</p></div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-base font-semibold ui-text-primary">Auto AI Provider Router</h2><p className="text-xs ui-text-muted mt-1">Choose the order Jarvis tries AI providers and individual Ollama workers when Agent Engine is set to Auto.</p></div>
           <span className={preferredMode === 'auto' ? 'text-xs ui-status-ok' : 'text-xs ui-text-muted'}>{preferredMode === 'auto' ? 'Automatic routing active' : 'Manual provider selected'}</span></div>
         <div className="space-y-2">{autoProviderOrder.map((provider, index) => {
-          const labels: Record<AiProviderId, string> = { 'claude-code-cli': 'Claude Code CLI Agent', 'openrouter-claude': 'OpenRouter Agent', 'ollama': 'Ollama Agent', 'anthropic-api': 'Anthropic API Agent', 'gemini-mcp': 'Gemini Agent' };
-          const configured = provider === 'claude-code-cli' ? Boolean(status?.claudeCliAvailable) : provider === 'openrouter-claude' ? Boolean(status?.openRouterConfigured) : provider === 'ollama' ? Boolean(status?.ollamaConfigured) : provider === 'anthropic-api' ? Boolean(status?.anthropicApiConfigured) : Boolean(status?.geminiConfigured);
+          const workerId = getOllamaWorkerIdFromRoute(provider);
+          const worker = workerId
+            ? status?.ollamaWorkers.find((item) => item.id === workerId)
+            : undefined;
+          const labels: Record<string, string> = {
+            'claude-code-cli': 'Claude Code CLI Agent',
+            'openrouter-claude': 'OpenRouter Agent',
+            'ollama': 'Ollama Agent',
+            'anthropic-api': 'Anthropic API Agent',
+            'gemini-mcp': 'Gemini Agent',
+          };
+          const label = worker?.name || (workerId ? 'Ollama worker (' + workerId + ')' : labels[provider] || provider);
+          const configured = worker
+            ? worker.configured
+            : provider === 'claude-code-cli'
+              ? Boolean(status?.claudeCliAvailable)
+              : provider === 'openrouter-claude'
+                ? Boolean(status?.openRouterConfigured)
+                : provider === 'ollama'
+                  ? Boolean(status?.ollamaConfigured)
+                  : provider === 'anthropic-api'
+                    ? Boolean(status?.anthropicApiConfigured)
+                    : provider === 'gemini-mcp'
+                      ? Boolean(status?.geminiConfigured)
+                      : false;
           const move = (direction: -1 | 1) => { const next = [...autoProviderOrder]; const target = index + direction; if (target < 0 || target >= next.length) return; [next[index], next[target]] = [next[target], next[index]]; onChangeAutoProviderOrder(next); };
-          return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 text-sm ui-text-primary">{labels[provider]}</span>
+          return <div key={provider} className="flex items-center gap-3 rounded-lg border ui-border px-3 py-2"><span className="w-5 text-xs font-mono ui-text-muted">{index + 1}.</span><span className="flex-1 min-w-0"><span className="block text-sm ui-text-primary">{label}</span>{worker && <span className="block text-[10px] ui-text-muted">{worker.kind === 'cloud' ? 'Ollama Cloud' : 'Ollama LAN'} · {worker.model}</span>}</span>
             <span className={configured ? 'text-[10px] ui-status-ok' : 'text-[10px] ui-text-muted'}>{configured ? 'Configured' : 'Unavailable'}</span>
-            <button type="button" aria-label={'Move ' + labels[provider] + ' up'} disabled={index === 0} onClick={() => move(-1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowUp className="w-3.5 h-3.5" /></button>
-            <button type="button" aria-label={'Move ' + labels[provider] + ' down'} disabled={index === autoProviderOrder.length - 1} onClick={() => move(1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowDown className="w-3.5 h-3.5" /></button></div>;
-        })}</div><p className="text-[11px] ui-text-muted">The first choice follows your saved order and configured provider readiness. Task-specific constraints or provider errors can move execution to a later fallback. Last Runtime records the engine that handled the most recent completed request. Priority is saved in this browser.</p>
+            <button type="button" aria-label={'Move ' + label + ' up'} disabled={index === 0} onClick={() => move(-1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowUp className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-label={'Move ' + label + ' down'} disabled={index === autoProviderOrder.length - 1} onClick={() => move(1)} className="p-1 ui-control rounded disabled:opacity-30"><ArrowDown className="w-3.5 h-3.5" /></button></div>;
+        })}</div><p className="text-[11px] ui-text-muted">Each Ollama worker has its own place in this shared priority list. If a worker fails, Jarvis continues to the next entry. Offline, cloud providers are skipped and local Ollama workers retain their relative saved order. Last Runtime records the engine that handled the most recent completed request. Priority is saved in this browser.</p>
       </section>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
