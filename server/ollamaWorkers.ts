@@ -6,6 +6,7 @@ export interface OllamaWorker {
   kind: OllamaWorkerKind;
   baseUrl: string;
   model: string;
+  timeoutMs: number;
   apiKey: string;
   configured: boolean;
   detail?: string;
@@ -86,6 +87,18 @@ function parseWorker(value: unknown, index: number, env: Environment): OllamaWor
     throw new Error('Cloud workers must use HTTPS.');
   }
 
+  const configuredDefaultTimeout = Number(env.OLLAMA_TIMEOUT_MS);
+  const defaultTimeoutMs = Number.isFinite(configuredDefaultTimeout) && configuredDefaultTimeout >= 1_000
+    ? Math.min(configuredDefaultTimeout, 600_000)
+    : 120_000;
+  let timeoutMs = defaultTimeoutMs;
+  if (entry.timeoutMs !== undefined) {
+    if (typeof entry.timeoutMs !== 'number' || !Number.isFinite(entry.timeoutMs) || entry.timeoutMs < 1_000 || entry.timeoutMs > 600_000) {
+      throw new Error('workers[' + index + '].timeoutMs must be a number from 1000 to 600000.');
+    }
+    timeoutMs = entry.timeoutMs;
+  }
+
   let apiKeyEnv = '';
   if (entry.apiKeyEnv !== undefined) {
     if (typeof entry.apiKeyEnv !== 'string' || !/^[A-Z][A-Z0-9_]{0,63}$/.test(entry.apiKeyEnv.trim())) {
@@ -106,6 +119,7 @@ function parseWorker(value: unknown, index: number, env: Environment): OllamaWor
     kind,
     baseUrl,
     model,
+    timeoutMs,
     apiKey,
     configured,
     ...(configured ? {} : { detail: 'Set ' + apiKeyEnv + ' in the private environment.' }),
