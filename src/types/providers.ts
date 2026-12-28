@@ -1,26 +1,65 @@
 export type AiProviderId =
   | 'claude-code-cli'
   | 'openrouter-claude'
-  | 'ollama-local'
-  | 'ollama-cloud'
+  | 'ollama'
   | 'anthropic-api'
   | 'gemini-mcp';
 
 export const DEFAULT_AUTO_AI_PROVIDER_ORDER: AiProviderId[] = [
   'claude-code-cli',
   'openrouter-claude',
-  'ollama-local',
-  'ollama-cloud',
+  'ollama',
   'anthropic-api',
   'gemini-mcp',
 ];
 
 const AI_PROVIDER_IDS = new Set<AiProviderId>(DEFAULT_AUTO_AI_PROVIDER_ORDER);
 
+function migrateLegacyOllamaProviderId(value: unknown): unknown {
+  return value === 'ollama-local' || value === 'ollama-cloud' || value === 'ollama-lan'
+    ? 'ollama'
+    : value;
+}
+
 export function normalizeAiProviderOrder(value: unknown): AiProviderId[] {
-  const requested = Array.isArray(value) ? value.filter((item): item is AiProviderId =>
-    typeof item === 'string' && AI_PROVIDER_IDS.has(item as AiProviderId)) : [];
+  const requested = Array.isArray(value)
+    ? value
+        .map(migrateLegacyOllamaProviderId)
+        .filter((item): item is AiProviderId =>
+          typeof item === 'string' && AI_PROVIDER_IDS.has(item as AiProviderId))
+    : [];
   return [...new Set([...requested, ...DEFAULT_AUTO_AI_PROVIDER_ORDER])];
+}
+
+/**
+ * Collapses the former separate Ollama modes into the single worker-routed
+ * Ollama provider while preserving each browser's other provider priorities.
+ */
+export function migrateLegacyOllamaPreferences(storage: {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}): void {
+  const versionKey = 'jarvis-ollama-routing-version';
+  if (storage.getItem(versionKey) === '3') return;
+
+  const mode = storage.getItem('jarvis-engine-mode');
+  if (mode === 'ollama-local' || mode === 'ollama-cloud' || mode === 'ollama-lan') {
+    storage.setItem('jarvis-engine-mode', 'ollama');
+  }
+
+  const orderKey = 'jarvis-ai-provider-order';
+  const rawOrder = storage.getItem(orderKey);
+  if (rawOrder) {
+    try {
+      const parsed: unknown = JSON.parse(rawOrder);
+      if (Array.isArray(parsed)) {
+        storage.setItem(orderKey, JSON.stringify(normalizeAiProviderOrder(parsed)));
+      }
+    } catch {
+      // Leave malformed preferences untouched; the normalizer restores defaults.
+    }
+  }
+  storage.setItem(versionKey, '3');
 }
 
 export type TtsProviderId = 'elevenlabs' | 'gemini';
@@ -58,8 +97,8 @@ export function normalizeAgentRuntimeLabel(label: string): string {
   const legacyModelLabels: Array<[RegExp, string]> = [
     [/^Claude Code CLI \((.+)\)$/, 'Claude Code CLI Agent ($1)'],
     [/^OpenRouter \((.+)\)$/, 'OpenRouter Agent ($1)'],
-    [/^Ollama Local \((.+)\)$/, 'Ollama Local Agent ($1)'],
-    [/^Ollama Cloud \((.+)\)$/, 'Ollama Cloud Agent ($1)'],
+    [/^Ollama (?:Local|Cloud|LAN)(?: Agent)? \((.+)\)$/, 'Ollama Agent ($1)'],
+    [/^Ollama (?:Local|Cloud|LAN) Agent \((.+)\)$/, 'Ollama Agent ($1)'],
   ];
 
   for (const [pattern, replacement] of legacyModelLabels) {
