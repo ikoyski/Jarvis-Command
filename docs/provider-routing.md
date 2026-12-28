@@ -6,7 +6,7 @@ Jarvis chooses providers independently for agent reasoning, speech synthesis, tr
 
 | Capability | Current implementation | Configuration |
 | --- | --- | --- |
-| AI Agent | Claude Code CLI, OpenRouter, Ollama Local, Ollama Cloud, Anthropic API, Gemini Agent | Agent Engine; Auto priority or manual selection |
+| AI Agent | Claude Code CLI, OpenRouter, Ollama Agent, Anthropic API, Gemini Agent | Agent Engine; Auto priority or manual selection |
 | Text-to-speech | ElevenLabs and Gemini TTS, with browser speech fallback | Voice Studio; Auto priority or manual selection |
 | Speech-to-text | Gemini transcription models | `GEMINI_API_KEY` |
 | Web Search | Tavily search | `TAVILY_API_KEY` |
@@ -23,21 +23,44 @@ The default Auto priority is:
 
 1. Claude Code CLI Agent
 2. OpenRouter Agent
-3. Ollama Local Agent
-4. Ollama Cloud Agent
-5. Anthropic API Agent
-6. Gemini Agent
+3. Ollama Agent
+4. Anthropic API Agent
+5. Gemini Agent
 
-The user can reorder this list. Provider order and mode are stored in browser local storage. Auto skips providers that are not configured or unavailable and continues after provider execution errors. Manual selection invokes only the chosen engine; it does not silently fall back.
+The user can reorder this list. Provider order and mode are stored in browser local storage. Auto skips providers that are not configured or unavailable and continues after provider execution errors. Manual selection invokes the chosen engine; Ollama itself uses its configured worker fallback policy.
 
 | Provider | Environment | Notes |
 | --- | --- | --- |
 | Claude Code CLI Agent | `CLAUDE_CODE_PATH` (default `claude`) | Runs a local CLI process with generated MCP configuration. The stock Docker image does not install Claude Code CLI. |
 | OpenRouter Agent | `OPENROUTER_API_KEY`, optional `OPENROUTER_MODEL` | OpenAI-compatible tool-calling loop managed by Jarvis. Current default model is `anthropic/claude-sonnet-4`; model availability depends on OpenRouter. |
-| Ollama Local Agent | `OLLAMA_BASE_URL`, optional `OLLAMA_LOCAL_MODEL` | Opt-in; no hard-coded LAN URL. The model must support tool calling. |
-| Ollama Cloud Agent | `OLLAMA_API_KEY`, optional `OLLAMA_CLOUD_MODEL` | Bearer-authenticated Ollama Cloud API with Jarvis-managed tool calls. |
+| Ollama Agent | `OLLAMA_WORKERS`, optional `OLLAMA_TIMEOUT_MS`, `OLLAMA_KEEP_ALIVE` | One provider backed by an ordered JSON worker registry. Worker failures fall through to the next eligible worker; each model must support tool calling. |
 | Anthropic API Agent | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | Direct Anthropic Messages API with Jarvis-managed tool execution. |
 | Gemini Agent | `GEMINI_API_KEY` | Gemini function-calling loop; also used for current speech transcription. |
+
+### Ollama worker registry
+
+Set `OLLAMA_WORKERS` in the private server-side `.env` as a JSON array. The array order is the request order:
+
+1. Ollama Cloud at `https://ollama.com`, authenticated with a key referenced by `apiKeyEnv`.
+2. The laptop Ollama server (RTX 2050).
+3. The Proxmox CT102 `ai-pve` CPU worker.
+
+A worker entry has an `id`, display `name`, `kind` (`cloud` or `local`), server-root `baseUrl`, and `model`. Cloud entries must use HTTPS and provide `apiKeyEnv`, which names an environment variable containing the secret. Do not place API-key values inside the JSON registry. Status responses expose worker identity, endpoint, model, and readiness only; they never expose key values.
+
+Example structure (keep actual secrets in the private `.env`):
+
+```dotenv
+OLLAMA_WORKERS='[
+  {"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"gemma4:31b","apiKeyEnv":"OLLAMA_API_KEY"},
+  {"id":"laptop-gpu","name":"Laptop RTX 2050","kind":"local","baseUrl":"http://192.168.0.131:11434","model":"your-laptop-model"},
+  {"id":"ai-pve-cpu","name":"ai-pve CPU","kind":"local","baseUrl":"http://192.168.0.29:11434","model":"qwen3:0.6b"}
+]'
+OLLAMA_API_KEY=""
+```
+
+When an Ollama request fails, Jarvis attempts the next configured, eligible worker. If connectivity is offline, cloud workers are excluded and local workers are attempted in registry order (laptop first, then CT102 in the example). The same no-cloud-while-offline rule applies to manual Ollama mode. If every eligible worker fails, Auto proceeds to the next AI provider.
+
+For backward compatibility, if `OLLAMA_WORKERS` is unset, Jarvis still reads `OLLAMA_BASE_URL` / `OLLAMA_LOCAL_MODEL` and `OLLAMA_API_KEY` / `OLLAMA_CLOUD_MODEL`. New deployments should use the registry.
 
 All API-based engines receive the shared connected-MCP tool catalog through provider-specific adapters. Claude Code CLI receives a generated MCP config and manages its own MCP interaction. Playwright tools are exposed to supported API engines only when the current request context indicates website interaction; the CLI path does not use the built-in Playwright client.
 
