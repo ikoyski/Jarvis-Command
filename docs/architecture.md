@@ -24,7 +24,7 @@ Browser
 
 Separate util-pve Compose service
   └─ Microsoft Playwright MCP worker (headless Chromium)
-       └─ Private shared Docker bridge: jarvis-internal (no host-published port)
+       └─ Jarvis Compose default bridge: jarvis-command_default (no host-published port)
 
 External services
   ├─ AI and speech providers
@@ -120,7 +120,7 @@ The Jarvis repository's supplied `docker-compose.yml` defines:
 - `jarvis_data`: persistent named volume for server-managed data.
 - An attachment to the external Docker bridge network `jarvis-internal`.
 
-The `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. That project creates `jarvis-internal` and attaches the worker to it; Jarvis joins the same network and connects to `http://jarvis-playwright:8931/mcp`. Start the util-pve worker before starting Jarvis. The worker port is not published on the host and is not routed through Caddy.
+The `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. Jarvis's Compose project creates its default network, `jarvis-command_default`; util-pve joins that existing network as external and attaches the worker to it. Jarvis connects to `http://jarvis-playwright:8931/mcp`. On a first deployment, update Jarvis first to create the network, then start the worker and retry the MCP connection. The worker port is not published on the host and is not routed through Caddy.
 
 The optional `docker-compose.sentinel.yml` overlay connects the Jarvis application to an already-existing `utility_default` network for a same-network Homelab MCP route. It is not required by the default application stack or by basic Grafana webhook processing.
 
