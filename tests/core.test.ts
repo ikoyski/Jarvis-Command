@@ -16,7 +16,7 @@ import {
 } from '../server/agentOrchestrator.ts';
 import { AppAuthGate } from '../server/authGate.ts';
 import { resolveDirectBrowserCommand } from '../server/browserControl.ts';
-import { normalizeAgentRuntimeLabel, normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
+import { migrateLegacyOllamaPreferences, normalizeAgentRuntimeLabel, normalizeAiProviderOrder, normalizeTtsProviderOrder } from '../src/types/providers.ts';
 import { deriveSystemTelemetry } from '../src/types/telemetry.ts';
 import type { AgentEngineStatus, McpServerSummary, ToolExecutionLog } from '../src/types/assistant.ts';
 import { DEFAULT_TTS_ROUTER_SETTINGS } from '../src/types/providers.ts';
@@ -85,26 +85,48 @@ test('persisted legacy runtime labels are displayed with standardized agent name
   assert.equal(normalizeAgentRuntimeLabel('Gemini 3.1 Flash Lite + MCP Orchestrator'), 'Gemini Agent (gemini-3.1-flash-lite)');
   assert.equal(normalizeAgentRuntimeLabel('Anthropic Claude API + MCP'), 'Anthropic API Agent');
   assert.equal(normalizeAgentRuntimeLabel('OpenRouter (openrouter/free)'), 'OpenRouter Agent (openrouter/free)');
-  assert.equal(normalizeAgentRuntimeLabel('Ollama Local (qwen3.5:0.8b)'), 'Ollama Local Agent (qwen3.5:0.8b)');
+  assert.equal(normalizeAgentRuntimeLabel('Ollama Local (qwen3.5:0.8b)'), 'Ollama Agent (qwen3.5:0.8b)');
+  assert.equal(normalizeAgentRuntimeLabel('Ollama Cloud Agent (gemma4:31b)'), 'Ollama Agent (gemma4:31b)');
   assert.equal(normalizeAgentRuntimeLabel('Claude Code CLI'), 'Claude Code CLI Agent');
   assert.equal(normalizeAgentRuntimeLabel('Browser Control'), 'Browser Control');
 });
 
 test('AI and TTS provider priorities are normalized and completed with registered providers', () => {
-  assert.deepEqual(normalizeAiProviderOrder(['ollama-local', 'openrouter-claude', 'ollama-local', 'unknown']), [
-    'ollama-local', 'openrouter-claude', 'claude-code-cli', 'ollama-cloud', 'anthropic-api', 'gemini-mcp',
+  assert.deepEqual(normalizeAiProviderOrder(['ollama-local', 'openrouter-claude', 'ollama-cloud', 'ollama-lan', 'unknown']), [
+    'ollama', 'openrouter-claude', 'claude-code-cli', 'anthropic-api', 'gemini-mcp',
   ]);
   assert.deepEqual(normalizeTtsProviderOrder(['gemini', 'gemini', 'unknown']), ['gemini', 'elevenlabs']);
+});
+
+test('legacy Ollama modes and priorities migrate to one provider', () => {
+  const values = new Map<string, string>([
+    ['jarvis-engine-mode', 'ollama-cloud'],
+    ['jarvis-ai-provider-order', JSON.stringify(['ollama-local', 'openrouter-claude', 'ollama-cloud'])],
+  ]);
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+  migrateLegacyOllamaPreferences(storage);
+  assert.equal(values.get('jarvis-engine-mode'), 'ollama');
+  assert.deepEqual(JSON.parse(values.get('jarvis-ai-provider-order') || '[]'), [
+    'ollama', 'openrouter-claude', 'claude-code-cli', 'anthropic-api', 'gemini-mcp',
+  ]);
+  assert.equal(values.get('jarvis-ollama-routing-version'), '3');
+  migrateLegacyOllamaPreferences(storage);
+  assert.equal(values.get('jarvis-engine-mode'), 'ollama');
 });
 
 test('auto runtime candidate follows saved provider priority and skips unavailable providers', () => {
   const readiness = {
     claudeCliAvailable: false,
     claudeCliVersion: null,
-    ollamaLocalConfigured: true,
-    ollamaLocalModel: 'qwen3.5:0.8b',
-    ollamaCloudConfigured: true,
-    ollamaCloudModel: 'gemma4:31b',
+    ollamaConfigured: true,
+    ollamaWorkers: [
+      { id: 'cloud', name: 'Ollama Cloud', kind: 'cloud' as const, baseUrl: 'https://ollama.com', model: 'gemma4:31b', configured: true },
+      { id: 'laptop-gpu', name: 'Laptop RTX 2050', kind: 'local' as const, baseUrl: 'http://192.168.0.131:11434', model: 'gemma4-local', configured: true },
+      { id: 'ai-pve-cpu', name: 'ai-pve CPU', kind: 'local' as const, baseUrl: 'http://192.168.0.29:11434', model: 'qwen3:0.6b', configured: true },
+    ],
     openRouterConfigured: true,
     openRouterModel: 'openrouter/free',
     anthropicApiConfigured: true,
@@ -120,8 +142,12 @@ test('auto runtime candidate follows saved provider priority and skips unavailab
     'OpenRouter Agent (openrouter/free)'
   );
   assert.equal(
-    resolveAutoProviderCandidate(readiness, ['ollama-local', 'openrouter-claude']),
-    'Ollama Local Agent (qwen3.5:0.8b)'
+    resolveAutoProviderCandidate(readiness, ['ollama', 'openrouter-claude']),
+    'Ollama Agent (Ollama Cloud · gemma4:31b)'
+  );
+  assert.equal(
+    resolveAutoProviderCandidate(readiness, ['ollama'], 'offline'),
+    'Ollama Agent (Laptop RTX 2050 · gemma4-local)'
   );
 });
 
@@ -243,26 +269,34 @@ test('trusted internal MCP bypass requires an exact explicitly configured URL', 
   assert.equal(isTrustedInternalMcpUrl('https://homelab-mcp.ikoyski.top/mcp/', routes), false);
 });
 
-test('getEngineStatus requires explicit OLLAMA_BASE_URL without hardcoded LAN IP fallback', async () => {
-  const prevBase = process.env.OLLAMA_BASE_URL;
-  const prevModel = process.env.OLLAMA_LOCAL_MODEL;
+test('getEngineStatus reports the single Ollama provider and worker registry without exposing keys', async () => {
+  const keys = ['OLLAMA_WORKERS', 'OLLAMA_BASE_URL', 'OLLAMA_LOCAL_MODEL', 'OLLAMA_API_KEY', 'OLLAMA_CLOUD_MODEL'] as const;
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
   try {
-    delete process.env.OLLAMA_BASE_URL;
+    for (const key of keys) delete process.env[key];
     const unconfigured = await getEngineStatus('auto');
-    assert.equal(unconfigured.ollamaLocalConfigured, false);
-    assert.equal(unconfigured.ollamaLocalBaseUrl, '');
+    assert.equal(unconfigured.ollamaConfigured, false);
+    assert.deepEqual(unconfigured.ollamaWorkers, []);
+    assert.equal(unconfigured.ollamaConfigurationError, null);
 
-    process.env.OLLAMA_BASE_URL = 'http://192.168.50.10:11434/';
-    process.env.OLLAMA_LOCAL_MODEL = 'qwen3.5:0.8b';
-    const configured = await getEngineStatus('ollama-local');
-    assert.equal(configured.ollamaLocalConfigured, true);
-    assert.equal(configured.ollamaLocalBaseUrl, 'http://192.168.50.10:11434');
-    assert.match(configured.effectiveEngine, /Ollama Local/);
+    process.env.OLLAMA_API_KEY = 'unit-test-secret';
+    process.env.OLLAMA_WORKERS = JSON.stringify([
+      { id: 'cloud', name: 'Ollama Cloud', kind: 'cloud', baseUrl: 'https://ollama.com', model: 'gemma4:31b', apiKeyEnv: 'OLLAMA_API_KEY' },
+      { id: 'ai-pve-cpu', name: 'ai-pve CPU', kind: 'local', baseUrl: 'http://192.168.0.29:11434', model: 'qwen3:0.6b' },
+    ]);
+    const configured = await getEngineStatus('ollama');
+    assert.equal(configured.ollamaConfigured, true);
+    assert.equal(configured.ollamaWorkers.length, 2);
+    assert.equal(configured.ollamaWorkers[0].model, 'gemma4:31b');
+    assert.equal(configured.ollamaWorkers[1].baseUrl, 'http://192.168.0.29:11434');
+    assert.match(configured.effectiveEngine, /Ollama Cloud/);
+    assert.doesNotMatch(JSON.stringify(configured.ollamaWorkers), /unit-test-secret/);
   } finally {
-    if (prevBase === undefined) delete process.env.OLLAMA_BASE_URL;
-    else process.env.OLLAMA_BASE_URL = prevBase;
-    if (prevModel === undefined) delete process.env.OLLAMA_LOCAL_MODEL;
-    else process.env.OLLAMA_LOCAL_MODEL = prevModel;
+    for (const key of keys) {
+      const value = previous.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 
@@ -574,11 +608,9 @@ test('system telemetry derives truthful engine, MCP, voice, and recent activity 
     autoProviderCandidate: 'Gemini Agent',
     claudeCliAvailable: false,
     claudeCliVersion: null,
-    ollamaLocalConfigured: false,
-    ollamaLocalBaseUrl: '',
-    ollamaLocalModel: '',
-    ollamaCloudConfigured: false,
-    ollamaCloudModel: '',
+    ollamaConfigured: false,
+    ollamaWorkers: [],
+    ollamaConfigurationError: null,
     openRouterConfigured: true,
     openRouterModel: '',
     anthropicApiConfigured: false,
@@ -701,11 +733,9 @@ test('system telemetry keeps missing status unknown and separates manually selec
       autoProviderCandidate: 'Gemini Agent',
       claudeCliAvailable: false,
       claudeCliVersion: null,
-      ollamaLocalConfigured: false,
-      ollamaLocalBaseUrl: '',
-      ollamaLocalModel: '',
-      ollamaCloudConfigured: false,
-      ollamaCloudModel: '',
+      ollamaConfigured: false,
+      ollamaWorkers: [],
+      ollamaConfigurationError: null,
       openRouterConfigured: false,
       openRouterModel: '',
       anthropicApiConfigured: true,
