@@ -6,7 +6,7 @@
  * before the URL is configured), do not send an invalid or guessed referer.
  */
 export function getOpenRouterAttributionHeaders(
-  env: Pick<NodeJS.ProcessEnv, 'JARVIS_PUBLIC_URL'> = process.env
+  env: NodeJS.ProcessEnv = process.env
 ): Record<string, string> {
   const referer = env.JARVIS_PUBLIC_URL?.trim();
   if (!referer) {
