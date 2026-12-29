@@ -94,7 +94,7 @@ Jarvis has distinct execution paths for separate capabilities:
 | Visual presentation | `present_webui` payload and shared renderer. |
 | Sentinel diagnosis | Existing Auto AI router in text-only mode, without tool execution. |
 
-Ollama is one Agent Engine provider backed by the server-side `OLLAMA_WORKERS` registry. The ordered registry contains Cloud and local worker definitions; each entry selects its own endpoint and model, and Cloud credentials are resolved from a named environment variable. Worker secrets are never returned to the browser. When a worker fails, the Ollama adapter tries the next eligible worker. Offline connectivity excludes Cloud workers and tries configured local workers in registry order. The planned CT102 `ai-pve` endpoint must not be treated as available until that guest is deployed, firewall-restricted and its inference path is verified; the registry's presence alone does not prove reachability.
+Ollama is one Agent Engine provider backed by the server-side `OLLAMA_WORKERS` registry. The ordered registry contains Cloud and local worker definitions; each entry selects its own endpoint and model, and Cloud credentials are resolved from a named environment variable. Worker secrets are never returned to the browser. When a worker fails, the Ollama adapter tries the next eligible worker. Offline connectivity excludes Cloud workers and tries configured local workers in registry order. The planned CT102 `ai-pve` Ollama endpoint is `http://192.168.0.29:11434`; it must not be treated as available until that guest is deployed, firewall-restricted to CT100 (`192.168.0.22`) and its inference path is verified; the registry's presence alone does not prove reachability.
 
 ## Persistent and transient state
 
