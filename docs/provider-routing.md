@@ -27,7 +27,7 @@ The default Auto priority is:
 4. Anthropic API Agent
 5. Gemini Agent
 
-Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider. For example, prioritize a configured local laptop worker before Cloud. Add another local worker only after its host is provisioned, its API is reachable from Jarvis, and the network policy explicitly allows that source. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for Cloud, Laptop, or ai-pve. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
+Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider. For example, prioritize a configured local laptop worker before Cloud. Add another local worker only after its host is provisioned, its API is reachable from Jarvis, and the network policy explicitly allows that source. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for the workers present in the configured registry. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
 
 | Provider | Environment | Notes |
 | --- | --- | --- |
