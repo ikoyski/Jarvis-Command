@@ -14,7 +14,12 @@ function jsonResponse(value: unknown, status = 200): Response {
   });
 }
 
-async function withStore(run: (store: MediaStackConfigStore, requests: Array<{ path: string; method: string; body?: string }>) => Promise<void>) {
+type TestLookupImpl = (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+
+async function withStore(
+  run: (store: MediaStackConfigStore, requests: Array<{ path: string; method: string; body?: string }>) => Promise<void>,
+  options: { lookupImpl?: TestLookupImpl } = {},
+) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jarvis-media-stack-test-'));
   const requests: Array<{ path: string; method: string; body?: string }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -57,7 +62,10 @@ async function withStore(run: (store: MediaStackConfigStore, requests: Array<{ p
     if (url.pathname.endsWith('/api/v1/system/status')) return jsonResponse({ version: '2.0.0' });
     return jsonResponse({ message: 'Unexpected test route: ' + method + ' ' + url.pathname }, 404);
   };
-  const store = new MediaStackConfigStore({ dataDir, encryptionKey: null, fetchImpl });
+  const store = new MediaStackConfigStore({
+    dataDir, encryptionKey: null, fetchImpl,
+    ...(options.lookupImpl ? { lookupImpl: options.lookupImpl } : {}),
+  });
   try {
     await run(store, requests);
   } finally {
@@ -148,5 +156,76 @@ test('Lidarr service connection test uses the v1 system status API', async () =>
     const result = await store.testService('lidarr');
     assert.equal(result.connected, true);
     assert.match(result.detail, /Lidarr 2\.0\.0 is reachable/);
+  });
+});
+
+
+test('Media-PVE HTTPS hostname is allowed only when DNS resolves exclusively to private LAN addresses', async () => {
+  const lookedUp: string[] = [];
+  await withStore(async (store, requests) => {
+    await store.updateService('lidarr', {
+      baseUrl: 'https://media.pve.ikoyski.top:8686',
+      apiKey: 'test-key',
+    });
+    const result = await store.testService('lidarr');
+    assert.equal(result.connected, true);
+    assert.match(result.detail, /Lidarr 2\.0\.0 is reachable/);
+    assert.deepEqual(lookedUp, ['media.pve.ikoyski.top']);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0]?.path, '/api/v1/system/status');
+  }, {
+    lookupImpl: async (hostname) => {
+      lookedUp.push(hostname);
+      return [{ address: '192.168.0.23', family: 4 }];
+    },
+  });
+});
+
+test('Media-PVE trusted HTTPS hostname rejects public or mixed DNS answers before making a request', async (t) => {
+  const cases = [
+    {
+      name: 'public address only',
+      records: [{ address: '8.8.8.8', family: 4 }],
+    },
+    {
+      name: 'mixed private and public addresses',
+      records: [
+        { address: '192.168.0.23', family: 4 },
+        { address: '8.8.8.8', family: 4 },
+      ],
+    },
+  ];
+  for (const entry of cases) {
+    await t.test(entry.name, async () => {
+      await withStore(async (store, requests) => {
+        await store.updateService('lidarr', {
+          baseUrl: 'https://media.pve.ikoyski.top:8686',
+          apiKey: 'test-key',
+        });
+        await assert.rejects(
+          store.testService('lidarr'),
+          /trusted internal media hostname must resolve only to private LAN addresses/i,
+        );
+        assert.equal(requests.length, 0);
+      }, {
+        lookupImpl: async () => entry.records,
+      });
+    });
+  }
+});
+
+test('a different ikoyski.top hostname does not inherit the Media-PVE private-DNS exception', async () => {
+  await withStore(async (store, requests) => {
+    await store.updateService('lidarr', {
+      baseUrl: 'https://other.pve.ikoyski.top:8686',
+      apiKey: 'test-key',
+    });
+    await assert.rejects(
+      store.testService('lidarr'),
+      /public HTTPS service hostname must not resolve to private LAN addresses/i,
+    );
+    assert.equal(requests.length, 0);
+  }, {
+    lookupImpl: async () => [{ address: '192.168.0.23', family: 4 }],
   });
 });
