@@ -27,7 +27,7 @@ The default Auto priority is:
 4. Anthropic API Agent
 5. Gemini Agent
 
-Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider. For example, put the RTX laptop first, ai-pve second, and Cloud last to use local capacity before spending Cloud credits. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for Cloud, Laptop, or ai-pve. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
+Each configured Ollama worker appears as its own entry in the same reorderable list. You can move a worker above or below any other AI provider. For example, prioritize a configured local laptop worker before Cloud. Add another local worker only after its host is provisioned, its API is reachable from Jarvis, and the network policy explicitly allows that source. Provider order and mode are stored in browser local storage. Auto skips entries that are not configured or eligible and continues after request failures. Selecting **Manual — Ollama Agent** exposes a separate worker selector for Cloud, Laptop, or ai-pve. Manual Ollama sends requests only to the selected worker and does not fall back to another worker or provider.
 
 | Provider | Environment | Notes |
 | --- | --- | --- |
@@ -43,16 +43,17 @@ Set `OLLAMA_WORKERS` in the private server-side `.env` as a JSON array. The arra
 
 1. Ollama Cloud at `https://ollama.com`, authenticated with a key referenced by `apiKeyEnv`.
 2. The laptop Ollama server (RTX 2050).
-3. The Proxmox CT102 `ai-pve` CPU worker.
 
-After the registry loads, Agent Engine expands these workers into individual entries in **Auto AI Provider Router**. The browser's saved priority controls Auto order and can interleave workers with other providers. The registry array order supplies the initial Auto order before a browser preference is saved. Manual Ollama mode has a separate browser-saved worker selection and invokes only that selected worker.
+The planned CT102 `ai-pve` guest is not an available Ollama worker until it has been provisioned, the API and model are verified, and CT100-to-CT102 firewall access is explicitly enabled. Do not add a guessed guest IP or mark it eligible before those checks pass.
+
+After the registry loads, Agent Engine expands these workers into individual entries in **Auto AI Provider Router**. The browser's saved priority controls Auto order and can interleave workers with other providers. The registry array order supplies the initial Auto order before a browser preference is saved. Manual Ollama mode has a separate browser-saved worker selection and invokes only the selected configured worker.
 
 A worker entry has an `id`, display `name`, `kind` (`cloud` or `local`), server-root `baseUrl`, and `model`. Optional `timeoutMs` can be set from 1000 to 600000 milliseconds; otherwise the worker inherits `OLLAMA_TIMEOUT_MS` (default 120000). Cloud entries must use HTTPS and provide `apiKeyEnv`, which names an environment variable containing the secret. Do not place API-key values inside the JSON registry. Status responses expose worker identity, endpoint, model, and readiness only; they never expose key values.
 
 Example structure (keep actual secrets in the private `.env`):
 
 ```dotenv
-OLLAMA_WORKERS='[{"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"gemma4:31b","timeoutMs":120000,"apiKeyEnv":"OLLAMA_API_KEY"},{"id":"laptop-gpu","name":"Laptop RTX 2050","kind":"local","baseUrl":"http://192.168.0.131:11434","model":"your-laptop-model","timeoutMs":600000},{"id":"ai-pve-cpu","name":"ai-pve CPU","kind":"local","baseUrl":"http://192.168.0.29:11434","model":"qwen3:0.6b","timeoutMs":120000}]'
+OLLAMA_WORKERS='[{"id":"cloud","name":"Ollama Cloud","kind":"cloud","baseUrl":"https://ollama.com","model":"your-cloud-model","timeoutMs":120000,"apiKeyEnv":"OLLAMA_API_KEY"},{"id":"laptop-gpu","name":"Laptop GPU","kind":"local","baseUrl":"<LAPTOP_OLLAMA_URL>","model":"your-local-model","timeoutMs":600000}]'
 OLLAMA_API_KEY=""
 ```
 
