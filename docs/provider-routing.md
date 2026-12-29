@@ -44,7 +44,7 @@ Set `OLLAMA_WORKERS` in the private server-side `.env` as a JSON array. The arra
 1. Ollama Cloud at `https://ollama.com`, authenticated with a key referenced by `apiKeyEnv`.
 2. The laptop Ollama server (RTX 2050).
 
-The planned CT102 `ai-pve` guest is not an available Ollama worker until it has been provisioned, the API and model are verified, and CT100-to-CT102 firewall access is explicitly enabled. Do not add a guessed guest IP or mark it eligible before those checks pass.
+The planned CT102 `ai-pve` guest has assigned LAN address `192.168.0.29`. Its Ollama endpoint will be `http://192.168.0.29:11434`. It is not an available worker until CT102 has been provisioned, Ollama and the selected model pass an inference test, and the Proxmox firewall explicitly allows CT100 (`192.168.0.22`) to reach TCP/11434. Do not enable or prioritize this worker before those checks pass.
 
 After the registry loads, Agent Engine expands these workers into individual entries in **Auto AI Provider Router**. The browser's saved priority controls Auto order and can interleave workers with other providers. The registry array order supplies the initial Auto order before a browser preference is saved. Manual Ollama mode has a separate browser-saved worker selection and invokes only the selected configured worker.
 
