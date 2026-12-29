@@ -53,7 +53,7 @@ Edit `.env`. The most important settings are:
 | `GEMINI_API_KEY` | Gemini Agent or speech transcription | Gemini API key for the agent and current STT implementation. |
 | `GEMINI_TTS_API_KEY` | Gemini speech synthesis | Dedicated Gemini TTS key; it is intentionally separate from `GEMINI_API_KEY`. |
 | `TAVILY_API_KEY` | Web Search and Web Research | Server-side Tavily access. |
-| `OPENROUTER_API_KEY` | OpenRouter Agent | OpenRouter access. |
+| `OPENROUTER_API_KEY` | OpenRouter Agent | OpenRouter access. Requests are attributed as Jarvis Command using `JARVIS_PUBLIC_URL` and hidden from public rankings. |
 | `ANTHROPIC_API_KEY` | Anthropic API Agent | Direct Anthropic API access. |
 | `OLLAMA_WORKERS` | Ollama Agent | Ordered JSON worker registry. Each worker defines its kind, base URL, model, and optional timeout. |
 | `OLLAMA_API_KEY` | Ollama Agent | Optional Cloud worker key referenced by `apiKeyEnv` in `OLLAMA_WORKERS`. |
