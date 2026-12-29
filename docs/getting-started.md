@@ -171,7 +171,7 @@ Provider keys remain server-side. Agent mode, provider priorities, selected voic
 - **Home Assistant:** set `HOME_ASSISTANT_URL` and `HOME_ASSISTANT_TOKEN`. This enables live entities, scenes, device controls, camera discovery, and scheduled device actions.
 - **Media Stack:** configure Jellyfin, Sonarr, Radarr, Lidarr, Prowlarr, and qBittorrent from the Media Stack panel in MCP Hub.
 - **Remote MCP:** connect a Streamable HTTP, stateless HTTP, or SSE server. OAuth-capable servers can use OAuth 2.1 authorization with PKCE. A Stdio entry is an exportable Claude Code configuration; Jarvis does not launch arbitrary Stdio commands itself.
-- **Sentinel Homelab evidence:** optional. It requires an existing authorized Homelab MCP OAuth connection. The supplied `docker-compose.sentinel.yml` overlay is for deployments where the Homelab MCP container is already attached to `utility_default`; it is not needed for Grafana webhook-only Sentinel operation.
+- **Sentinel Homelab evidence:** optional. It requires an existing authorized Homelab MCP OAuth connection. The optional `docker-compose.sentinel.yml` overlay supplies an exact-URL allowlist and connection settings for the canonical HTTPS Homelab MCP resource; it does not join a shared Docker network, deploy the MCP server, publish a port or create OAuth authorization. It is not needed for Grafana webhook-only Sentinel operation.
 
 ## 8. Persistent data and backups
 

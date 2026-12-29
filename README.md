@@ -71,7 +71,7 @@ docker compose up -d --build --remove-orphans jarvis-command
 
 The application listens on port 3000 inside the container and is bound to host loopback at `127.0.0.1:8088`. Put a trusted reverse proxy in front of it; for the util-pve deployment, Caddy terminates HTTPS on host port `8087` and forwards to this loopback backend. Set `JARVIS_PUBLIC_URL` to the exact browser-facing HTTPS URL, including scheme and port. The Playwright worker is managed separately by the util-pve Compose project and joins Jarvis's existing default Docker bridge network, `jarvis-command_default`. The Jarvis Compose project owns and creates this network. On first deployment, update Jarvis first, then start the util-pve worker. The worker does not publish a host port.
 
-For the optional same-network route to a Homelab MCP container on an existing `utility_default` network, see [Sentinel Operations](docs/sentinel.md). The overlay is not required for the normal application.
+For optional read-only Homelab MCP evidence, Jarvis uses its separately authorized OAuth connection to the canonical HTTPS MCP resource. It does not depend on a shared Docker network. See [Sentinel Operations](docs/sentinel.md) for the current integration boundary and configuration.
 
 ## Documentation
 

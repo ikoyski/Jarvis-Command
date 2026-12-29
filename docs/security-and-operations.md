@@ -52,7 +52,7 @@ docker compose ps jarvis-playwright
 docker compose logs --since 15m jarvis-playwright
 ```
 
-The optional `docker-compose.sentinel.yml` overlay attaches only Jarvis to an existing `utility_default` network for an internal Homelab MCP transport. It does not deploy that MCP service or establish OAuth authorization.
+The optional `docker-compose.sentinel.yml` overlay supplies the exact-URL allowlist and connection settings for Jarvis to use the canonical HTTPS Homelab MCP resource. It does not attach Jarvis to a shared Docker network, deploy that MCP service, publish a port or establish OAuth authorization. The resource is reached through its separately authorized OAuth connection.
 
 ## Remote MCP and OAuth
 

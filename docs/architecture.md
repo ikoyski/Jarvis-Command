@@ -94,7 +94,7 @@ Jarvis has distinct execution paths for separate capabilities:
 | Visual presentation | `present_webui` payload and shared renderer. |
 | Sentinel diagnosis | Existing Auto AI router in text-only mode, without tool execution. |
 
-Ollama is one Agent Engine provider backed by the server-side `OLLAMA_WORKERS` registry. The ordered registry contains Cloud and local worker definitions; each entry selects its own endpoint and model, and Cloud credentials are resolved from a named environment variable. Worker secrets are never returned to the browser. When a worker fails, the Ollama adapter tries the next eligible worker. Offline connectivity excludes Cloud workers and tries local workers in registry order, including the laptop GPU and Proxmox CT102 CPU endpoints.
+Ollama is one Agent Engine provider backed by the server-side `OLLAMA_WORKERS` registry. The ordered registry contains Cloud and local worker definitions; each entry selects its own endpoint and model, and Cloud credentials are resolved from a named environment variable. Worker secrets are never returned to the browser. When a worker fails, the Ollama adapter tries the next eligible worker. Offline connectivity excludes Cloud workers and tries configured local workers in registry order. CT102 `ai-pve` is deployed (operator-confirmed), with intended Ollama endpoint `http://192.168.0.29:11434`. Do not treat this endpoint as an available worker until the Ollama listener and selected model pass an inference test, the firewall restricts access to CT100 (`192.168.0.22`), and the CT100-to-CT102 path is verified; guest deployment or registry presence alone does not prove reachability.
 
 ## Persistent and transient state
 
@@ -118,11 +118,11 @@ The Jarvis repository's supplied `docker-compose.yml` defines:
 
 - `jarvis-command`: Express/React application on container port 3000, bound to host loopback at `127.0.0.1:8088`.
 - `jarvis_data`: persistent named volume for server-managed data.
-- An attachment to the external Docker bridge network `jarvis-internal`.
+- The Compose project's default bridge network, `jarvis-command_default`, which is created by this application stack. The util-pve Compose project attaches its Playwright worker to this network as an external network.
 
 The `jarvis-playwright` Microsoft MCP worker is owned by the util-pve Compose project. Jarvis's Compose project creates its default network, `jarvis-command_default`; util-pve joins that existing network as external and attaches the worker to it. Jarvis connects to `http://jarvis-playwright:8931/mcp`. On a first deployment, update Jarvis first to create the network, then start the worker and retry the MCP connection. The worker port is not published on the host and is not routed through Caddy.
 
-The optional `docker-compose.sentinel.yml` overlay connects the Jarvis application to an already-existing `utility_default` network for a same-network Homelab MCP route. It is not required by the default application stack or by basic Grafana webhook processing.
+The optional `docker-compose.sentinel.yml` overlay supplies exact-URL allowlist and Sentinel Homelab MCP connection settings. It does not create or join a shared Docker network. The current homelab route uses the canonical HTTPS Homelab MCP resource with its own OAuth authorization; Jarvis and Homelab MCP remain on separate guest/ingress boundaries.
 
 ## Reliability model
 

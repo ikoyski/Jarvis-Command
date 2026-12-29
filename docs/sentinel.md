@@ -47,36 +47,44 @@ The firing and recovery path has been verified in real browser sessions on both 
 
 Sentinel is not a durable incident-management system. Queue, deduplication, event listeners, and connectivity state are in memory. There is no incident history browser, webhook replay log, or persistent incident database. A process restart clears pending/in-flight Sentinel work.
 
-## SavageEditor production notifications
+## Playframe production notifications
 
-SavageEditor can send a small authenticated event to Jarvis when an autonomous export completes or fails. Jarvis publishes that event to the existing Console event stream, where it appears as an assistant message and can be spoken by Audio Alerts. This is a notification-only integration: Jarvis does not receive the source video, the MP3 music files, or render output contents.
+Playframe can send an authenticated event to Jarvis when an export completes or fails, or when autonomous preparation stops safely. This is a notification-only integration. Jarvis does not receive raw gameplay recordings, source audio, music files or rendered video contents.
 
-### Configure the shared secret
+### Configure the connection
 
-Generate a separate secret; do not reuse the Grafana Sentinel secret:
+Generate a dedicated shared secret. Do not reuse the Grafana Sentinel secret:
 
 ```sh
 openssl rand -hex 32
 ```
 
-Set the value privately in both deployments:
+Set the same secret privately in both deployments:
 
-- Jarvis: `SAVAGE_EDITOR_WEBHOOK_SECRET`
-- SavageEditor: `JARVIS_WEBHOOK_SECRET`
+- Jarvis: `PLAYFRAME_WEBHOOK_SECRET`
+- Playframe: `JARVIS_WEBHOOK_SECRET`
 
-Set SavageEditor's `JARVIS_WEBHOOK_URL` to the Jarvis browser-facing base URL followed by `/api/savage-editor/events`. Use the exact public or internally reachable address appropriate for the SavageEditor server. Do not use the Grafana endpoint.
+On Playframe, set `JARVIS_WEBHOOK_URL` to the Jarvis browser-facing base URL followed by `/api/playframe/events`. Do not use the Grafana endpoint or reuse `SENTINEL_WEBHOOK_SECRET`.
 
-Recreate both containers after changing their environment. The integration is disabled if the secret is missing. Jarvis validates the Bearer token using a constant-time comparison and rejects malformed event payloads. Event IDs are deduplicated in memory for 24 hours (up to 1,000 entries) so sender retries do not normally produce repeated announcements. A Jarvis process restart clears this in-memory deduplication window.
+Recreate both applications after changing environment values. The integration is optional; missing configuration must not affect Playframe render completion.
 
-### Event behavior
+### Delivery and event behavior
 
-- A completed export publishes a short “Your export is ready” notification.
-- A failed autonomous workflow or render publishes a concise failure notification.
-- Notifications are published to connected Jarvis Console clients and spoken only on devices that have independently enabled and unlocked Audio Alerts.
-- Jarvis does not queue or persist these notifications for disconnected browsers. If no browser is connected at delivery time, the event is not replayed after reconnect.
-- SavageEditor should retry failed HTTP deliveries with the same event ID; duplicate accepted event IDs receive a successful duplicate response.
+- Playframe persists outbound events in its SQLite outbox and retries failed deliveries with exponential backoff (up to 12 attempts).
+- Events use stable IDs so retry requests can be deduplicated by Jarvis.
+- Jarvis authenticates the Bearer secret and publishes accepted events to connected Console clients.
+- Jarvis-side event deduplication is in memory and is cleared by a Jarvis process restart.
+- A disconnected browser does not receive a durable replay from Jarvis. Playframe's outbox confirms delivery to Jarvis, not that a particular browser spoke or displayed the notification.
+- Event payloads contain status/text and job/render identifiers, with an optional relative output path. They do not contain media contents.
 
-The dedicated endpoint is `POST /api/savage-editor/events`. It uses `SAVAGE_EDITOR_WEBHOOK_SECRET` and does not reuse `SENTINEL_WEBHOOK_SECRET`.
+### Manual verification
+
+1. Confirm Playframe Studio reports the Jarvis notification integration as configured.
+2. Enable and unlock Audio Alerts in a Jarvis browser.
+3. Produce a controlled completed event and confirm Jarvis announces the export.
+4. Test a controlled failure event in a safe test environment.
+5. Temporarily make Jarvis unavailable, generate an event, restore Jarvis and confirm Playframe retries its outbox.
+6. Confirm duplicate event IDs do not produce repeated announcements while Jarvis remains running.
 
 ## Configure the Grafana webhook
 
