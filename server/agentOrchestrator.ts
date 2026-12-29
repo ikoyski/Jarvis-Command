@@ -23,6 +23,7 @@ import {
   withExponentialBackoff,
 } from './geminiClient.ts';
 import { mcpManager } from './mcpManager.ts';
+import { getOpenRouterAttributionHeaders } from './openRouterAttribution.ts';
 import { schedulerService } from './scheduler.ts';
 import { isValidCctvEntityId } from '../src/config/cctv.ts';
 import { resolveDirectBrowserCommand } from './browserControl.ts';
@@ -1538,7 +1539,7 @@ async function runOpenRouterClaudeTurn(params: {
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
-      'X-Title': 'Jarvis Command',
+      ...getOpenRouterAttributionHeaders(),
     },
     engineUsed: `OpenRouter Agent (${model})`,
     bodyBase: { model },
